@@ -205,7 +205,7 @@ export default defineCheck({
         return workSnapshot
       },
       'work.details': startDetails,
-      'work.itemWorkspace': { workspace: null, unsupported: null },
+      'work.itemWorkspace': { workspace: null },
       'work.startRepos': startRepos
     }
   },

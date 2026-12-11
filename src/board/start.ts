@@ -43,7 +43,7 @@ export interface StartRequests {
 }
 
 export interface StartState {
-  lookup: { status: 'loading' } | { status: 'ready'; workspace: WorkspaceRef | null; unsupported: string | null }
+  lookup: { status: 'loading' } | { status: 'ready'; workspace: WorkspaceRef | null }
   busy: boolean
   notice: StartNotice | null
   shortened: boolean
@@ -118,11 +118,11 @@ export function createStart(deps: StartDeps): Start {
   const isLinked = () => current.lookup.status === 'ready' && current.lookup.workspace !== null
 
   function linked(workspace: WorkspaceRef): Partial<StartState> {
-    return { lookup: { status: 'ready', workspace, unsupported: current.lookup.status === 'ready' ? current.lookup.unsupported : null }, picker: null }
+    return { lookup: { status: 'ready', workspace }, picker: null }
   }
 
-  function wait(waitFor: Waiting): StartState['waiting'] {
-    const waiting = { ...waitFor, answered: false }
+  function wait(waitFor: Waiting, answered: boolean): StartState['waiting'] {
+    const waiting = { ...waitFor, answered }
     late = timers.setTimeout(() => update({ waiting: { ...waiting, answered: true }, notice: lateNotice(id, waiting) }), waiting.lateMs)
     return waiting
   }
@@ -134,7 +134,8 @@ export function createStart(deps: StartDeps): Start {
       notice: outcome.notice,
       shortened: outcome.shortened,
       setupSkipped: outcome.setupSkipped,
-      waiting: outcome.waitFor ? wait(outcome.waitFor) : null,
+      // A created workspace is already there, so only the agent is awaited.
+      waiting: outcome.waitFor ? wait(outcome.waitFor, outcome.linked !== null) : null,
     }
   }
 
@@ -183,10 +184,10 @@ export function createStart(deps: StartDeps): Start {
 
   requests.itemWorkspace({ org, id }).then(
     found => {
-      update({ lookup: { status: 'ready', workspace: found.workspace, unsupported: found.unsupported } })
-      if (found.workspace === null && found.unsupported === null) offer()
+      update({ lookup: { status: 'ready', workspace: found.workspace } })
+      if (found.workspace === null) offer()
     },
-    () => update({ lookup: { status: 'ready', workspace: null, unsupported: null } })
+    () => update({ lookup: { status: 'ready', workspace: null } })
   )
 
   return {
@@ -238,22 +239,20 @@ export function startSection(state: StartState, itemUrl: string, handlers: Start
   const off = disabled || state.busy
   const starting = off || state.waiting?.answered === false
   const found = state.lookup.status === 'ready' ? state.lookup : null
-  const unsupported = found?.unsupported ?? null
   const workspace = found?.workspace ?? null
   if (workspace) {
     node.append(
-      control('agent', button(START_LABELS.agent, () => handlers.startAgent()), starting || unsupported !== null),
+      control('agent', button(START_LABELS.agent, () => handlers.startAgent()), starting),
       control('workspace', button(START_LABELS.workspace, () => handlers.show(workspace), 'button secondary'), off)
     )
   } else {
     const picked = state.picker === null || pickOf(state.picker) !== null
     if (state.picker) node.append(repoPicker(state.picker, starting, handlers))
-    node.append(control('work', button(START_LABELS.work, () => handlers.startWork()), starting || found === null || unsupported !== null || !picked))
+    node.append(control('work', button(START_LABELS.work, () => handlers.startWork()), starting || found === null || !picked))
   }
   const link = linkTo(itemUrl, OPEN_IN_ADO, handlers.open)
   link.dataset.start = 'link'
   node.append(link)
-  if (unsupported) node.append(el('p', 'muted', unsupported))
   if (state.notice) node.append(noticeOf(state.notice, handlers))
   if (state.setupSkipped) node.append(noticeOf({ tone: 'warning', text: SETUP_SKIPPED }, handlers))
   if (state.shortened) node.append(noticeOf({ tone: 'warning', text: SHORTENED }, handlers))

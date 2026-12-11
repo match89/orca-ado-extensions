@@ -18,7 +18,8 @@ const ITEM_INFO_TIMEOUT_MS = 1_000
 
 export function registerWorkspaceHooks(orca: OrcaWorkerApi, deps: WorkspaceHookDeps): void {
   orca.hooks.on('workspace.create.before', (event, next) => {
-    if (event.kind !== 'worktree' || (event.branch !== undefined && deps.pending.awaits(event.branch))) return
+    // The plugin's own workspace.create names the branch only in `name`.
+    if (event.kind !== 'worktree' || deps.pending.awaits(event.branch ?? event.name)) return
     const armed = deps.arm.take()
     if (!armed) return
     return next({ ...event, branch: armed.branch, name: armed.branch, base: armed.base })

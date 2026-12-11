@@ -12,7 +12,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 CASES_JS = r"""
-const { cloneCommand, createCommand, launchCommand, NEW_REPO_SETUP, START_FILES_FOLDER } = await import('./worker/workspace/command.ts')
+const { cloneCommand, NEW_REPO_SETUP, START_FILES_FOLDER } = await import('./worker/workspace/command.ts')
 const hostile = [
   `[ADO Bug #12: it's "quoted"](https://dev.azure.com/contoso/Fabrikam%20Web/_workitems/edit/12)\n\n## Description\n\nSteps:\ntouch PWNED`,
   "x'; touch PWNED; echo '\n\\' '\\'' trailing \\",
@@ -30,19 +30,11 @@ const orca = (...args) => ['orca', '', ...args]
 const createdIn = full => orca('worktree', 'create', '--repo', `path:${folder}`, '--name', 'feature/12-x', '--branch', 'feature/12-x', '--agent', 'claude', '--prompt', sent(full), ...setup, '--no-parent', '--activate')
 const cases = hostile.flatMap((full, index) => [
   {
-    built: createCommand({ fileId: fileId(index * 4), branch: 'feature/12-x', agent: 'claude', prompts: { full, short: 's' } }),
-    expected: [orca('worktree', 'create', '--name', 'feature/12-x', '--branch', 'feature/12-x', '--agent', 'claude', '--prompt', sent(full), '--no-parent', '--activate')]
-  },
-  {
-    built: launchCommand({ fileId: fileId(index * 4 + 1), workspaceId: "repo::/repos/it's here", agent: 'claude', prompts: { full, short: 's' } }),
-    expected: [orca('agent', 'launch', '--agent', 'claude', '--worktree', "id:repo::/repos/it's here", '--prompt', sent(full), '--focus')]
-  },
-  {
-    built: cloneCommand({ fileId: fileId(index * 4 + 2), url, folder, branch: 'feature/12-x', agent: 'claude', prompts: { full, short: 's' } }),
+    built: cloneCommand({ fileId: fileId(index * 2), url, folder, branch: 'feature/12-x', agent: 'claude', prompts: { full, short: 's' } }),
     expected: [['git', 'https:ssh', 'clone', '--', url, folder], orca('repo', 'add', '--path', folder), createdIn(full)]
   },
   {
-    built: cloneCommand({ fileId: fileId(index * 4 + 3), url: null, folder, branch: 'feature/12-x', agent: 'claude', prompts: { full, short: 's' } }),
+    built: cloneCommand({ fileId: fileId(index * 2 + 1), url: null, folder, branch: 'feature/12-x', agent: 'claude', prompts: { full, short: 's' } }),
     expected: [orca('repo', 'add', '--path', folder), createdIn(full)]
   }
 ])

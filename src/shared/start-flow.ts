@@ -29,6 +29,7 @@ export interface Waiting {
   workspace: WorkspaceRef
   awaited: string
   lateMs: number
+  typed: boolean
 }
 
 export type StartOutcome =
@@ -44,20 +45,28 @@ const refusedOutcome = (result: StartRefused): StartOutcome => noticeOnly({ tone
 type Sent = Extract<StartWorkResult, { status: 'sent' }>
 
 function sentNotice({ branch, repo, workspace, clone }: Sent): StartNotice {
-  if (!clone) return { tone: 'accent', text: `Creating ${branch} in ${repo}. Orca opens it when it's ready.` }
   const doing = clone.fresh ? `Cloning ${repo} into ${clone.folder}` : `Adding ${clone.folder} to Orca`
   return { tone: 'accent', text: shownText(`${doing}, then creating ${branch}. Orca opens it when it's ready.`), show: workspace }
 }
 
 export function startWorkOutcome(result: StartWorkResult): StartOutcome {
   switch (result.status) {
+    case 'created':
+      return {
+        kind: 'notice',
+        notice: readyNotice(result.branch, result.agent),
+        shortened: result.shortened,
+        setupSkipped: false,
+        waitFor: agentWait(result.agent, result.workspace),
+        linked: result.workspace
+      }
     case 'sent':
       return {
         kind: 'notice',
         notice: sentNotice(result),
         shortened: result.shortened,
-        setupSkipped: result.clone?.setupSkipped ?? false,
-        waitFor: { agent: result.agent, workspace: result.workspace, awaited: `${result.branch} didn't appear`, lateMs: result.clone ? CLONE_LATE_MS : LATE_MS },
+        setupSkipped: result.clone.setupSkipped,
+        waitFor: { agent: result.agent, workspace: result.workspace, awaited: `${result.branch} didn't appear`, lateMs: CLONE_LATE_MS, typed: true },
         linked: null
       }
     case 'linked':
@@ -76,9 +85,13 @@ export function startAgentOutcome(result: StartAgentResult): StartOutcome {
     notice: { tone: 'success', text: `${result.agent} is starting in ${result.workspace.name}.` },
     shortened: result.shortened,
     setupSkipped: false,
-    waitFor: { agent: result.agent, workspace: result.workspace, awaited: `${result.agent} didn't start`, lateMs: LATE_MS },
+    waitFor: agentWait(result.agent, result.workspace),
     linked: null
   }
+}
+
+function agentWait(agent: string, workspace: WorkspaceRef): Waiting {
+  return { agent, workspace, awaited: `${agent} didn't start`, lateMs: LATE_MS, typed: false }
 }
 
 export function readyNotice(branch: string, agent: string): StartNotice {
@@ -90,7 +103,8 @@ export function workingNotice(agent: string): StartNotice {
 }
 
 export function lateNotice(itemId: number, waiting: Waiting): StartNotice {
-  return { tone: 'neutral', text: `Sent to Orca. If ${waiting.awaited}, the terminal "ADO #${itemId}" in ${waiting.workspace.name} shows why.`, show: waiting.workspace }
+  const terminal = waiting.typed ? `the terminal "ADO #${itemId}"` : `${waiting.agent}'s terminal`
+  return { tone: 'neutral', text: `Sent to Orca. If ${waiting.awaited}, ${terminal} in ${waiting.workspace.name} shows why.`, show: waiting.workspace }
 }
 
 export const REPO_LABELS = {

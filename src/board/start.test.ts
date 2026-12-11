@@ -12,8 +12,8 @@ const ITEM_URL = 'https://dev.azure.com/contoso/Fabrikam%20Web/_workitems/edit/4
 const BRANCH = 'feature/4211-add-vehicle-search-filters'
 const AGENT = 'Claude'
 const CREATING: WorkspaceRef = { id: 'wt-4211', name: BRANCH }
-const SENT: StartWorkResult = { status: 'sent', branch: BRANCH, repo: 'web-app', agent: AGENT, workspace: CREATING, shortened: false, clone: null }
-const NOT_ON_WINDOWS = "Starting a workspace or an agent from an item isn't supported on Windows yet."
+const CREATED: StartWorkResult = { status: 'created', branch: BRANCH, repo: 'web-app', agent: AGENT, workspace: CREATING, shortened: false }
+const SENT: StartWorkResult = { status: 'sent', branch: BRANCH, repo: 'web-app', agent: AGENT, workspace: CREATING, shortened: false, clone: { folder: '~/orca/repos/web-app', fresh: true, setupSkipped: false } }
 const STILL_CREATING = "This item's workspace is still being created. If Orca's terminal shows an error, try again in two minutes."
 const REPO_GONE = "That repository isn't in Orca any more. Choose another."
 const NO_TERMINAL_HOME = 'Cloning needs a workspace in Orca to run in. Open any folder in Orca, then try again.'
@@ -122,12 +122,12 @@ function setup(options: { board?: typeof BOARD | null } = {}) {
       openAnswer = () => Promise.reject(error)
     },
     view: (disabled = false) => fake(startSection(start.state(), ITEM_URL, handlers, disabled)),
-    ready: async (found: ItemWorkspace = { workspace: null, unsupported: null }) => {
+    ready: async (found: ItemWorkspace = { workspace: null }) => {
       lookups.list[0].resolve(found)
       await settle()
     },
     offered: async (repos: StartRepos) => {
-      lookups.list[0].resolve({ workspace: null, unsupported: null })
+      lookups.list[0].resolve({ workspace: null })
       await settle()
       repoLists.list[0].resolve(repos)
       await settle()
@@ -210,16 +210,14 @@ test('the footer offers Start a workspace and agent until a workspace is linked,
   })
 })
 
-test('the repositories are read only when the lookup finds no workspace on a supported platform', async () => {
+test('the repositories are read only when the lookup finds no workspace', async () => {
   await withFakeDom(async () => {
     const linked = setup()
-    await linked.ready({ workspace: CREATING, unsupported: null })
-    const unsupported = setup()
-    await unsupported.ready({ workspace: null, unsupported: NOT_ON_WINDOWS })
+    await linked.ready({ workspace: CREATING })
     const failed = setup()
     failed.lookups[0].reject(new Error('The request timed out.'))
     await settle()
-    assert.deepEqual([linked.repoLists.length, unsupported.repoLists.length, failed.repoLists.length], [0, 0, 0])
+    assert.deepEqual([linked.repoLists.length, failed.repoLists.length], [0, 0])
 
     const boardless = setup({ board: null })
     await boardless.ready()
@@ -546,23 +544,7 @@ test("the panel's own writes turn every start control off, as the sidebar's do",
   })
 })
 
-test("an unsupported platform turns the start buttons off and shows why, but a linked workspace still opens", async () => {
-  await withFakeDom(async () => {
-    const fresh = setup()
-    await fresh.ready({ workspace: null, unsupported: NOT_ON_WINDOWS })
-    assert.deepEqual(buttons(fresh.view()), [['Start a workspace and agent', true]])
-    assert.ok(find(fresh.view(), node => node.className === 'muted' && node.text === NOT_ON_WINDOWS))
-
-    const linked = setup()
-    await linked.ready({ workspace: CREATING, unsupported: NOT_ON_WINDOWS })
-    assert.deepEqual(buttons(linked.view()), [
-      ['Start an agent', true],
-      ['Open workspace', false],
-    ])
-  })
-})
-
-test('a sent start waits for the workspace, and Start stays off until it is ready', async () => {
+test('a created start links the workspace at once, says it is open, then that the agent works', async () => {
   await withFakeDom(async () => {
     const t = setup()
     await t.offered(KNOWN)
@@ -573,21 +555,21 @@ test('a sent start waits for the workspace, and Start stays off until it is read
     )
     assert.deepEqual(buttons(t.view())[1], ['Start a workspace and agent', true], 'off while the request runs')
 
-    t.works[0].resolve({ ...SENT, shortened: true })
+    t.works[0].resolve({ ...CREATED, shortened: true })
     await settle()
     assert.deepEqual(notices(t.view()), [
-      { className: 'notice accent', role: 'status', text: `Creating ${BRANCH} in web-app. Orca opens it when it's ready.` },
+      { className: 'notice success', role: 'status', text: `${BRANCH} is open, and ${AGENT} is starting with the item's details.` },
       { className: 'notice warning', role: 'status', text: SHORTENED },
     ])
-    assert.deepEqual(buttons(t.view())[1], ['Start a workspace and agent', true], 'off while the start waits for its answer')
-
-    t.start.workspaceReady({ org: ORG, itemId: STORY, workspaceId: CREATING.id, branch: BRANCH })
-    assert.equal(t.timeouts.size, 0, 'the late notice is off')
-    assert.deepEqual(notices(t.view())[0], { className: 'notice success', role: 'status', text: `${BRANCH} is open, and ${AGENT} is starting with the item's details.` })
+    assert.equal(t.start.state().picker, null)
     assert.deepEqual(buttons(t.view()), [
       ['Start an agent', false],
       ['Open workspace', false],
     ])
+    assert.deepEqual([...t.timeouts.values()].map(entry => entry.ms), [LATE_MS], 'only the agent is awaited')
+
+    t.start.workspaceReady({ org: ORG, itemId: STORY, workspaceId: CREATING.id, branch: BRANCH })
+    assert.equal(notices(t.view())[0].text, `${BRANCH} is open, and ${AGENT} is starting with the item's details.`, "the create hook's echo changes nothing")
 
     t.start.agentWorking({ org: ORG, itemId: STORY })
     assert.equal(notices(t.view())[0].text, `${AGENT} is working on it.`)
@@ -609,12 +591,12 @@ test('a sent start waits for the workspace, and Start stays off until it is read
   })
 })
 
-test('no answer within 60 s shows the late notice with Show it', async () => {
+test("no answer within 60 s shows the late notice naming the agent's terminal, with Show it", async () => {
   await withFakeDom(async () => {
     const t = setup()
     await t.ready()
     void t.start.startWork()
-    t.works[0].resolve(SENT)
+    t.works[0].resolve(CREATED)
     await settle()
     assert.deepEqual(
       [...t.timeouts.values()].map(entry => entry.ms),
@@ -626,9 +608,10 @@ test('no answer within 60 s shows the late notice with Show it', async () => {
     for (const entry of t.timeouts.values()) entry.run()
     assert.equal(t.counter.changes, changes + 1)
     const root = t.view()
-    assert.deepEqual(notices(root), [{ className: 'notice neutral', role: 'status', text: `Sent to Orca. If ${BRANCH} didn't appear, the terminal "ADO #${STORY}" in ${BRANCH} shows why.` }])
+    assert.deepEqual(notices(root), [{ className: 'notice neutral', role: 'status', text: `Sent to Orca. If ${AGENT} didn't start, ${AGENT}'s terminal in ${BRANCH} shows why.` }])
     assert.deepEqual(buttons(root), [
-      ['Start a workspace and agent', false],
+      ['Start an agent', false],
+      ['Open workspace', false],
       ['Show it', false],
     ])
 

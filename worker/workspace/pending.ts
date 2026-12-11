@@ -16,6 +16,7 @@ export interface PendingLinks {
   claim(branch: string): ItemRef | null
   expectAgent(ref: ItemRef): void
   tie(terminalId: string, launches: (ref: ItemRef) => boolean): ItemRef | null
+  track(terminalId: string, ref: ItemRef): void
   working(terminalId: string): ItemRef | null
 }
 
@@ -49,6 +50,12 @@ export function createPendingLinks(now: () => number): PendingLinks {
     return entry
   }
 
+  function watch(terminalId: string, ref: ItemRef): void {
+    tied.delete(terminalId)
+    tied.set(terminalId, { ref, at: now() })
+    if (tied.size > CAP) tied.delete(tied.keys().next().value as string)
+  }
+
   return {
     expect({ org, itemId, branch, release, claimMs = PENDING_MS }) {
       const same = waiting.findIndex(entry => sameItem(entry.ref, { org, itemId }))
@@ -80,10 +87,13 @@ export function createPendingLinks(now: () => number): PendingLinks {
       const at = agents.findIndex(entry => now() - entry.at <= WATCH_MS && launches(entry.ref))
       if (at < 0) return null
       const [{ ref }] = agents.splice(at, 1)
-      tied.delete(terminalId)
-      tied.set(terminalId, { ref, at: now() })
-      if (tied.size > CAP) tied.delete(tied.keys().next().value as string)
+      watch(terminalId, ref)
       return ref
+    },
+    track(terminalId, ref) {
+      const same = agents.findIndex(entry => sameItem(entry.ref, ref))
+      if (same >= 0) agents.splice(same, 1)
+      watch(terminalId, ref)
     },
     working(terminalId) {
       const entry = tied.get(terminalId)

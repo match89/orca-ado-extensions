@@ -135,7 +135,7 @@ export function sameArm(a: ArmIdentity | null, b: ArmIdentity | null): boolean {
 
 export interface WorkspaceRef { id: string; name: string }
 
-export interface ItemWorkspace { workspace: WorkspaceRef | null; unsupported: string | null }
+export interface ItemWorkspace { workspace: WorkspaceRef | null }
 
 export type RepoSource = 'pr' | 'last' | 'org' | 'other'
 
@@ -158,7 +158,8 @@ export interface CloneTargets { projects: CloneProject[]; readAt: number; more: 
 export type StartRefused = { status: 'refused'; message: string; tone: 'warning' | 'danger' }
 
 export type StartWorkResult =
-  | { status: 'sent'; branch: string; repo: string; agent: string; workspace: WorkspaceRef; shortened: boolean; clone: { folder: string; fresh: boolean; setupSkipped: boolean } | null }
+  | { status: 'created'; branch: string; repo: string; agent: string; workspace: WorkspaceRef; shortened: boolean }
+  | { status: 'sent'; branch: string; repo: string; agent: string; workspace: WorkspaceRef; shortened: boolean; clone: { folder: string; fresh: boolean; setupSkipped: boolean } }
   | { status: 'linked'; branch: string; workspace: WorkspaceRef }
   | { status: 'choose-repo'; repos: StartRepos; message: string | null }
   | StartRefused

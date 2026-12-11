@@ -14,7 +14,7 @@ Find **Azure DevOps** in Orca's plugin list ([catalog page](https://onorca.dev/p
 orca plugin install kloppers-labs/orca-azure-devops
 ```
 
-Orca lists what the plugin may do before you approve it, and [Permissions](docs/reference.md#permissions) explains each item. Starting a workspace or an agent from an item runs one line in a terminal of yours (`terminal:send`): an `orca` command, or for a repository it clones, `git clone`, `orca repo add` and `orca worktree create`. The plugin runs its own code with your account's access; community plugins are checked by machine, not reviewed by the Orca team. `orca plugin update` fetches newer releases.
+Orca lists what the plugin may do before you approve it, and [Permissions](docs/reference.md#permissions) explains each item. Starting a workspace or an agent from an item asks Orca to create the workspace and start the agent (`workspace:create`, `agent:launch`). Only cloning a repository runs one line in a terminal of yours (`terminal:send`): `git clone`, `orca repo add` and `orca worktree create`. The plugin runs its own code with your account's access; community plugins are checked by machine, not reviewed by the Orca team. `orca plugin update` fetches newer releases.
 
 Then open **Azure DevOps** in Orca's sidebar and connect an organisation, as [Connecting and signing in](docs/connecting.md) describes.
 
@@ -55,8 +55,8 @@ Then open **Azure DevOps** in Orca's sidebar and connect an organisation, as [Co
 
 ## Requirements
 
-- Orca 1.4.256 or later.
-- To start a workspace or an agent from an item: macOS or Linux, with bash or zsh as your shell.
+- Orca 1.4.304 or later.
+- To clone a repository from an item: macOS or Linux, with bash or zsh as your shell.
 - For Azure CLI sign-in: Azure CLI 2.54 or later.
 - For Sign in with Microsoft: an app registration an admin creates once, as [Registering the app (for admins)](docs/connecting.md#registering-the-app-for-admins) describes. Without one, use the Azure CLI or a personal access token.
 

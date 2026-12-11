@@ -30,21 +30,22 @@ import type { CloneTargets, StartRepo, StartRepos } from './work'
 
 const BRANCH = 'feature/101-sign-in'
 const WEB = { id: 'ws-web', name: 'web' }
-test('a sent start says what is being created and waits for the agent', () => {
-  assert.deepEqual(startWorkOutcome({ status: 'sent', branch: BRANCH, repo: 'web', agent: 'claude', workspace: WEB, shortened: true, clone: null }), {
+test('a created workspace is linked at once, says it is open and waits for the agent', () => {
+  const created = { id: 'ws-new', name: BRANCH }
+  assert.deepEqual(startWorkOutcome({ status: 'created', branch: BRANCH, repo: 'web', agent: 'claude', workspace: created, shortened: true }), {
     kind: 'notice',
-    notice: { tone: 'accent', text: `Creating ${BRANCH} in web. Orca opens it when it's ready.` },
+    notice: { tone: 'success', text: `${BRANCH} is open, and claude is starting with the item's details.` },
     shortened: true,
     setupSkipped: false,
-    waitFor: { agent: 'claude', workspace: WEB, awaited: `${BRANCH} didn't appear`, lateMs: LATE_MS },
-    linked: null
+    waitFor: { agent: 'claude', workspace: created, awaited: "claude didn't start", lateMs: LATE_MS, typed: false },
+    linked: created
   })
   assert.deepEqual(startAgentOutcome({ status: 'sent', agent: 'claude', workspace: WEB, shortened: false }), {
     kind: 'notice',
     notice: { tone: 'success', text: 'claude is starting in web.' },
     shortened: false,
     setupSkipped: false,
-    waitFor: { agent: 'claude', workspace: WEB, awaited: "claude didn't start", lateMs: LATE_MS },
+    waitFor: { agent: 'claude', workspace: WEB, awaited: "claude didn't start", lateMs: LATE_MS, typed: false },
     linked: null
   })
   assert.deepEqual(readyNotice(BRANCH, 'claude'), { tone: 'success', text: `${BRANCH} is open, and claude is starting with the item's details.` })
@@ -72,11 +73,16 @@ test('a refused start shows its own message and tone', () => {
   assert.deepEqual(startAgentOutcome({ status: 'refused', tone: 'danger', message: 'The workspace is gone.' }), refusal('danger', 'The workspace is gone.'))
 })
 
-test('the late notice names the terminal and offers Show it', () => {
+test("the late notice names the typed command's terminal, or the agent's own, and offers Show it", () => {
   assert.equal(LATE_MS, 60_000)
-  assert.deepEqual(lateNotice(101, { agent: 'claude', workspace: WEB, awaited: `${BRANCH} didn't appear`, lateMs: LATE_MS }), {
+  assert.deepEqual(lateNotice(101, { agent: 'claude', workspace: WEB, awaited: `${BRANCH} didn't appear`, lateMs: CLONE_LATE_MS, typed: true }), {
     tone: 'neutral',
     text: `Sent to Orca. If ${BRANCH} didn't appear, the terminal "ADO #101" in web shows why.`,
+    show: WEB
+  })
+  assert.deepEqual(lateNotice(101, { agent: 'claude', workspace: WEB, awaited: "claude didn't start", lateMs: LATE_MS, typed: false }), {
+    tone: 'neutral',
+    text: "Sent to Orca. If claude didn't start, claude's terminal in web shows why.",
     show: WEB
   })
 })
@@ -90,7 +96,7 @@ test("a sent clone says it is cloning, offers Show it at once, warns only after 
     notice: { tone: 'accent', text: `Cloning web-app into ~/orca/repos/web-app, then creating ${BRANCH}. Orca opens it when it's ready.`, show: WEB },
     shortened: false,
     setupSkipped: true,
-    waitFor: { agent: 'claude', workspace: WEB, awaited: `${BRANCH} didn't appear`, lateMs: CLONE_LATE_MS },
+    waitFor: { agent: 'claude', workspace: WEB, awaited: `${BRANCH} didn't appear`, lateMs: CLONE_LATE_MS, typed: true },
     linked: null
   })
   assert.equal(
@@ -110,7 +116,7 @@ test('an added folder says so', () => {
     notice: { tone: 'accent', text: `Adding ~/orca/repos/web-app to Orca, then creating ${BRANCH}. Orca opens it when it's ready.`, show: WEB },
     shortened: true,
     setupSkipped: true,
-    waitFor: { agent: 'claude', workspace: WEB, awaited: `${BRANCH} didn't appear`, lateMs: CLONE_LATE_MS },
+    waitFor: { agent: 'claude', workspace: WEB, awaited: `${BRANCH} didn't appear`, lateMs: CLONE_LATE_MS, typed: true },
     linked: null
   })
 })

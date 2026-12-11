@@ -6,11 +6,11 @@ import { createAdoHttp } from '../ado/http'
 import type { PrRef } from '../ado/workitems'
 import { createEntities } from '../data/entities'
 import type { RepoRecord } from '../data/records'
-import { CLONE_GONE, CLONE_NAME_UNSAFE, CLONE_RELOAD, CLONE_URL_UNSAFE, cloneFolderNotYours, cloneFolderTaken, cloneRootFailed, cloneRootUnsafe, REPOS_UNLISTED, stillCloning } from '../messages'
+import { CLONE_GONE, CREATE_REFUSED, NO_PROJECT, NOT_ON_WINDOWS, CLONE_NAME_UNSAFE, CLONE_RELOAD, CLONE_URL_UNSAFE, cloneFolderNotYours, cloneFolderTaken, cloneRootFailed, cloneRootUnsafe, REPOS_UNLISTED, stillCloning } from '../messages'
 import { drain, memoryStore } from '../test-support'
 import { itemPrompt, shortPrompt } from './agents'
 import type { FolderDeps, RootDeps } from './clone'
-import { cloneCommand, createCommand, launchCommand, MAX_PROMPT_BYTES } from './command'
+import { cloneCommand, MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES } from './command'
 import type { WorkspaceEntry } from './focused'
 import { createLinkStore, LINKS_KEY } from './links'
 import { createPendingLinks } from './pending'
@@ -62,16 +62,21 @@ const PROMPT_NOT_SAVED = "Couldn't save the agent's prompt in ~/.orca-azure-devo
 const fileId = (n: number) => `f${String(n).padStart(23, '0')}`
 const AGENT_STARTING = 'An agent is already starting for this item.'
 const STILL_CREATING = "This item's workspace is still being created. If Orca's terminal shows an error, try again in two minutes."
-const FISH = 'Starting a workspace or an agent from an item works with the bash and zsh shells only for now. Yours is fish.'
+const FISH = 'Cloning a repository from an item works with the bash and zsh shells only for now. Yours is fish.'
+const NEW_ID = 'repo-web::/repos/web-1204'
+const WEB_PROJECT = 'repo-web'
+const API_PROJECT = 'repo-api'
+const TOOLS_PROJECT = 'repo-tools'
+const CREATED = () => ({ workspaceId: NEW_ID, terminalId: 'term-created' })
 
 function workspace(id: string, over: Partial<WorkspaceEntry> = {}): WorkspaceEntry {
   return { id, kind: 'worktree', name: id, path: `/repos/${id}`, branch: 'main', hostId: null, ...over }
 }
 
-const MAIN = workspace('web-main')
-const SECOND = workspace('web-2')
-const API_MAIN = workspace('api-main')
-const TOOLS_MAIN = workspace('tools-main')
+const MAIN = workspace('web-main', { projectId: WEB_PROJECT })
+const SECOND = workspace('web-2', { projectId: WEB_PROJECT })
+const API_MAIN = workspace('api-main', { projectId: API_PROJECT })
+const TOOLS_MAIN = workspace('tools-main', { projectId: TOOLS_PROJECT })
 
 function detailsOf(over: Partial<WorkItemDetails> = {}): WorkItemDetails {
   const item = { org: 'contoso', id: 1204, type: 'User Story', title: 'Add vehicle search filters', url: ITEM_URL } as WorkItemSummary
@@ -103,6 +108,9 @@ interface Desk {
   platform: string
   template: string
   terminal: () => unknown
+  create: (params: unknown) => unknown
+  launch: () => unknown
+  focus: () => unknown
   failWrite: boolean
   kept: number[]
   gate: Promise<unknown>
@@ -132,6 +140,9 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
     platform: 'darwin',
     template: 'feature/{id}-{slug}',
     terminal: () => ({ terminalId: 'term-ado' }),
+    create: CREATED,
+    launch: () => ({ terminalId: 'term-launched' }),
+    focus: () => ({}),
     failWrite: false,
     kept: [0],
     gate: Promise.resolve(),
@@ -184,6 +195,9 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
       if (method === 'workspace.list') return { workspaces: desk.listed, truncated: false }
       if (method === 'workspace.readContext') return desk.focused && { branch: desk.focused.branch, displayName: desk.focused.name, terminals: [] }
       if (method === 'terminal.create') return desk.terminal()
+      if (method === 'workspace.create') return desk.create(params)
+      if (method === 'agent.launch') return desk.launch()
+      if (method === 'terminal.focus') return desk.focus()
       if (method === 'workspace.open') return { opened: true }
       throw new Error(`unexpected ${method}`)
     },
@@ -264,12 +278,19 @@ function rawRepository(record: RepoRecord) {
 }
 
 const PROMPTS = { full: itemPrompt(detailsOf()), short: shortPrompt(detailsOf()) }
-const created = (agent = 'claude') => createCommand({ fileId: fileId(1), branch: BRANCH, agent, prompts: PROMPTS })?.command
-const launched = (workspaceId: string) => launchCommand({ fileId: fileId(1), workspaceId, agent: 'claude', prompts: PROMPTS })?.command
+type Created = { projectId: string; name: string; agent: string; prompt: string; open: boolean }
+type Launched = { workspaceId: string; agent: string; prompt: string }
+const creates = (calls: { method: string; params: unknown }[]) => calls.filter(call => call.method === 'workspace.create').map(call => call.params as Created)
+const launches = (calls: { method: string; params: unknown }[]) => calls.filter(call => call.method === 'agent.launch').map(call => call.params as Launched)
+const CLONING: Partial<Desk> = { listed: [TOOLS_MAIN], focused: TOOLS_MAIN, repos: [WEB_RECORD, TOOLS_RECORD] }
+const START_CLONE = { org: 'contoso', id: 1204, repo: CLONE_WEB }
+const cloned = (url: string | null, folder = FOLDER) => cloneCommand({ fileId: fileId(1), url, folder, branch: BRANCH, agent: 'claude', prompts: PROMPTS })
+const commandOf = (terminal: unknown) => (terminal as { command: string }).command
+const refused = (message: string, tone: 'warning' | 'danger') => ({ status: 'refused', message, tone })
 
 test('an item without a workspace has none, and nothing is created by asking', async () => {
   const { w, calls } = await setup()
-  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: null, unsupported: null })
+  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: null })
   assert.deepEqual(calls.map(call => call.method), ['workspace.list'])
 })
 
@@ -277,14 +298,14 @@ test("the item's linked workspace is found without loading the item", async () =
   const linked = workspace('web-1204', { branch: 'some/other-name' })
   const { w, links, loads } = await setup({ listed: [MAIN, linked] })
   await links.link(linked.id, ITEM)
-  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: { id: linked.id, name: linked.name }, unsupported: null })
+  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: { id: linked.id, name: linked.name } })
   assert.deepEqual(loads, [])
 })
 
 test('a workspace made by hand on the branch, or on <branch>-N, is linked to the item', async () => {
   const handMade = workspace('web-1204-2', { branch: `${BRANCH}-2` })
   const { w, data } = await setup({ listed: [MAIN, handMade] })
-  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: { id: handMade.id, name: handMade.name }, unsupported: null })
+  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: { id: handMade.id, name: handMade.name } })
   assert.deepEqual((data[LINKS_KEY] as Record<string, unknown>)[handMade.id], { ...ITEM, linkedAt: T0 })
 })
 
@@ -305,29 +326,56 @@ test('another item\'s branch, a folder, a remote workspace and a workspace linke
   const taken = workspace('web-taken', { branch: BRANCH })
   const { w, links } = await setup({ listed: [otherItem, prefixed, folder, remote, taken], focused: otherItem })
   await links.link(taken.id, { org: 'contoso', itemId: 999 })
-  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: null, unsupported: null })
+  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: null })
   assert.equal(links.byItem('contoso', 1204), null)
 })
 
-test('the item says when the platform or shell is not supported', async () => {
-  const { w } = await setup({ shell: '/opt/homebrew/bin/fish' })
-  assert.deepEqual(await w.request('work.itemWorkspace', { org: 'contoso', id: 1204 }), { workspace: null, unsupported: FISH })
-})
-
-test('Start a workspace and agent runs the create command in the focused workspace of the repository', async () => {
-  const { w, terminals, pending } = await setup()
+test('Start a workspace and agent has Orca create the workspace in the repository with the agent and prompt, and links it at once', async () => {
+  const { w, calls, pending, links, terminals, files } = await setup()
   const result = await w.request('work.startWork', WORK)
-  assert.deepEqual(result, { status: 'sent', branch: BRANCH, repo: 'web-app', agent: 'claude', workspace: { id: MAIN.id, name: MAIN.name }, shortened: false, clone: null })
-  assert.deepEqual(terminals(), [{ workspaceId: MAIN.id, title: 'ADO #1204', command: created() }])
-  assert.deepEqual(pending.claim(`${BRANCH}-2`), ITEM, 'the workspace the command creates is linked when it appears')
+  assert.deepEqual(result, { status: 'created', branch: BRANCH, repo: 'web-app', agent: 'claude', workspace: { id: NEW_ID, name: BRANCH }, shortened: false })
+  assert.deepEqual(creates(calls), [{ projectId: WEB_PROJECT, name: BRANCH, agent: 'claude', prompt: PROMPTS.full, open: true }])
+  assert.equal(links.byItem('contoso', 1204), NEW_ID)
+  assert.equal(pending.expecting(ITEM), false, 'nothing is left waiting for the create hook')
+  assert.deepEqual([terminals(), files.written], [[], {}], 'no terminal and no start file')
 })
 
-test('a Check out in Orca arm is cancelled once the create command is in its terminal, and only then', async () => {
+test('while Orca creates the workspace the create hook is told to expect it, and another start for the item is refused', async () => {
+  let answer = (_: unknown) => {}
+  const held = new Promise(resolve => (answer = resolve))
+  let first = true
+  const { w, pending } = await setup({ create: () => (first ? ((first = false), held) : CREATED()) })
+  const creating = w.request('work.startWork', WORK)
+  await drain()
+  assert.equal(pending.expecting(ITEM), true)
+  assert.deepEqual(pending.claim(BRANCH), ITEM, 'the create hook may claim it first')
+  assert.deepEqual(await w.request('work.startWork', WORK), { status: 'refused', message: STILL_CREATING, tone: 'warning' })
+  assert.deepEqual(await w.request('work.startAgent', { org: 'contoso', id: 1204 }), { status: 'refused', message: STILL_CREATING, tone: 'warning' })
+  assert.equal((await w.request('work.startWork', { ...WORK, id: 1205 })).status, 'created', 'another item is not held up')
+  answer(CREATED())
+  assert.equal((await creating).status, 'created')
+})
+
+test('the project comes from the workspace the start runs in, then any workspace of the repository, and with none the start is refused', async () => {
+  const { w, calls } = await setup({ focused: SECOND, listed: [MAIN, { ...SECOND, projectId: 'repo-web-2' }] })
+  await w.request('work.startWork', WORK)
+  assert.equal(creates(calls)[0].projectId, 'repo-web-2')
+
+  const older = await setup({ listed: [{ ...MAIN, projectId: undefined }, SECOND] })
+  await older.w.request('work.startWork', WORK)
+  assert.equal(creates(older.calls)[0].projectId, WEB_PROJECT)
+
+  const none = await setup({ listed: [{ ...MAIN, projectId: undefined }, { ...SECOND, projectId: null }] })
+  assert.deepEqual(await none.w.request('work.startWork', WORK), { status: 'refused', message: NO_PROJECT, tone: 'danger' })
+  assert.deepEqual([creates(none.calls), none.data.workspaceRepos, none.pending.expecting(ITEM)], [[], undefined, false])
+})
+
+test('a Check out in Orca arm is cancelled once Orca has created the workspace, and only then', async () => {
   const { w, calls, disarms } = await setup()
   await w.request('work.startWork', WORK)
-  assert.deepEqual(disarms, [calls.findIndex(call => call.method === 'terminal.create') + 1])
+  assert.deepEqual(disarms, [calls.findIndex(call => call.method === 'workspace.create') + 1])
 
-  const blocked = await setup({ terminal: () => { throw hostError('capability_denied', 'no') } })
+  const blocked = await setup({ create: () => { throw hostError('capability_denied', 'no') } })
   await blocked.w.request('work.startWork', WORK)
   const refused = await setup({ listed: [] })
   await refused.w.request('work.startWork', WORK)
@@ -340,19 +388,12 @@ test('a Check out in Orca arm is cancelled once the create command is in its ter
   assert.deepEqual([blocked, refused, asked, linked, agent].map(each => each.disarms), [[], [], [], [], []], 'nothing else touches the arm')
 })
 
-test('a second start while Orca still creates the workspace is refused, until the workspace appears or two minutes pass', async () => {
-  const { w, terminals, pending, advance } = await setup()
-  assert.equal((await w.request('work.startWork', WORK)).status, 'sent')
-  assert.deepEqual(await w.request('work.startWork', WORK), { status: 'refused', message: STILL_CREATING, tone: 'warning' })
-  assert.deepEqual(await w.request('work.startAgent', { org: 'contoso', id: 1204 }), { status: 'refused', message: STILL_CREATING, tone: 'warning' })
-  assert.equal(terminals().length, 1)
-
-  assert.equal((await w.request('work.startWork', { ...WORK, id: 1205 })).status, 'sent', 'another item is not held up')
-  assert.deepEqual(pending.claim(BRANCH), ITEM)
-  assert.equal((await w.request('work.startWork', WORK)).status, 'sent', 'the workspace appeared')
-
-  advance(2 * 60_000 + 1)
-  assert.equal((await w.request('work.startWork', WORK)).status, 'sent', 'the first attempt ran out')
+test('once created, the item has its workspace, so another start links it instead of creating a second', async () => {
+  const { w, desk, calls } = await setup()
+  assert.equal((await w.request('work.startWork', WORK)).status, 'created')
+  desk.listed = [...desk.listed, workspace(NEW_ID, { name: BRANCH, branch: BRANCH })]
+  assert.deepEqual(await w.request('work.startWork', WORK), { status: 'linked', branch: BRANCH, workspace: { id: NEW_ID, name: BRANCH } })
+  assert.equal(creates(calls).length, 1)
 })
 
 function gated() {
@@ -361,9 +402,9 @@ function gated() {
   return { gate, open }
 }
 
-test('a start still on its way refuses a second one, so two requests at once open one terminal', async () => {
+test('a start still on its way refuses a second one, so two requests at once create one workspace', async () => {
   const { gate, open } = gated()
-  const { w, terminals } = await setup({ gate })
+  const { w, calls } = await setup({ gate })
   const first = w.request('work.startWork', WORK)
   try {
     await drain()
@@ -372,14 +413,14 @@ test('a start still on its way refuses a second one, so two requests at once ope
   } finally {
     open()
   }
-  assert.equal((await first).status, 'sent')
-  assert.equal(terminals().length, 1)
+  assert.equal((await first).status, 'created')
+  assert.equal(creates(calls).length, 1)
 })
 
 test('an agent still starting refuses another start for the item', async () => {
   const { gate, open } = gated()
   const linked = workspace('web-1204', { branch: BRANCH })
-  const { w, terminals, links } = await setup({ gate, listed: [MAIN, linked] })
+  const { w, calls, links } = await setup({ gate, listed: [MAIN, linked] })
   await links.link(linked.id, ITEM)
   const first = w.request('work.startAgent', { org: 'contoso', id: 1204 })
   try {
@@ -390,7 +431,7 @@ test('an agent still starting refuses another start for the item', async () => {
     open()
   }
   assert.equal((await first).status, 'sent')
-  assert.equal(terminals().length, 1)
+  assert.equal(launches(calls).length, 1)
   assert.equal((await w.request('work.startAgent', { org: 'contoso', id: 1204 })).status, 'sent', 'once it has started, another agent is a choice')
 })
 
@@ -401,23 +442,20 @@ test('every way a start ends clears its mark: a failure, a refusal or a question
   await assert.rejects(w.request('work.startWork', WORK), /unreachable/)
   desk.gate = Promise.resolve()
   assert.equal((await w.request('work.startWork', { org: 'contoso', id: 1204 })).status, 'choose-repo')
-  desk.failWrite = true
+  desk.create = () => { throw hostError('capability_denied', 'no') }
   assert.equal((await w.request('work.startWork', WORK)).status, 'refused')
-  desk.failWrite = false
-  assert.equal((await w.request('work.startWork', WORK)).status, 'sent')
+  desk.create = () => { throw hostError('unavailable', 'Orca is busy.') }
+  await assert.rejects(w.request('work.startWork', WORK), /Orca is busy\./)
+  desk.create = CREATED
+  assert.equal((await w.request('work.startWork', WORK)).status, 'created')
 })
 
 test('the default agent and the branch template come from the settings at the moment of the press', async () => {
-  const { w, desk, terminals } = await setup()
+  const { w, desk, calls } = await setup()
   desk.agent = 'codex'
+  desk.template = 'users/ada/{id}'
   await w.request('work.startWork', WORK)
-  assert.equal((terminals()[0] as { command: string }).command, created('codex'))
-})
-
-test('outside the repository, the command runs in its first workspace by name', async () => {
-  const { w, terminals } = await setup({ focused: TOOLS_MAIN, listed: [SECOND, MAIN, TOOLS_MAIN] })
-  await w.request('work.startWork', WORK)
-  assert.equal((terminals()[0] as { workspaceId: string }).workspaceId, SECOND.id)
+  assert.deepEqual(creates(calls).map(each => [each.agent, each.name]), [['codex', 'users/ada/1204']])
 })
 
 const row = (key: string, name: string, detail: string, source: StartRepo['source']): StartRepo => ({ key, name, detail, source })
@@ -426,7 +464,7 @@ test("startRepos ranks linked pull requests, the team's last choice, this organi
   const notes = workspace('notes-main')
   const portal = workspace('portal-main')
   const scratch = workspace('scratch', { kind: 'folder' })
-  const { w, terminals } = await setup(
+  const { w, calls } = await setup(
     {
       listed: [MAIN, SECOND, API_MAIN, TOOLS_MAIN, notes, portal, scratch],
       remotes: { [MAIN.path]: [WEB], [SECOND.path]: [WEB], [API_MAIN.path]: [API], [TOOLS_MAIN.path]: [TOOLS], [portal.path]: [PORTAL] },
@@ -447,7 +485,7 @@ test("startRepos ranks linked pull requests, the team's last choice, this organi
     selected: TOOLS_KEY,
     clone: CLONE_HERE
   })
-  assert.deepEqual(terminals(), [])
+  assert.deepEqual(creates(calls), [])
 
   const remembered = await setup({ listed: [MAIN, API_MAIN, TOOLS_MAIN] }, { workspaceRepos: { 'contoso/team:t1': API_KEY } })
   assert.equal((await remembered.w.request('work.startRepos', { org: 'contoso', id: 1204, board: BOARD })).selected, API_KEY)
@@ -457,14 +495,14 @@ test("startRepos ranks linked pull requests, the team's last choice, this organi
 
 test('an item in a project with no repositories can start in any Orca repo', async () => {
   const item = { ...detailsOf().item, url: 'https://dev.azure.com/contoso/Planning/_workitems/edit/1204' }
-  const { w, terminals, data } = await setup({ details: detailsOf({ item }), listed: [MAIN, TOOLS_MAIN], focused: null })
+  const { w, calls, data } = await setup({ details: detailsOf({ item }), listed: [MAIN, TOOLS_MAIN], focused: null })
   const offered = await w.request('work.startRepos', { org: 'contoso', id: 1204 })
   assert.deepEqual(offered.repos, [row(TOOLS_KEY, 'tools', 'Tools', 'org'), row(WEB_KEY, 'web-app', 'Fabrikam Web', 'org')])
   assert.equal(offered.selected, null)
 
-  const sent = await w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: TOOLS_KEY } })
-  assert.equal(sent.status === 'sent' && sent.repo, 'tools')
-  assert.deepEqual(terminals().map(each => (each as { workspaceId: string }).workspaceId), [TOOLS_MAIN.id])
+  const created = await w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: TOOLS_KEY } })
+  assert.equal(created.status === 'created' && created.repo, 'tools')
+  assert.deepEqual(creates(calls).map(each => each.projectId), [TOOLS_PROJECT])
   assert.deepEqual(data.workspaceRepos, { 'contoso/planning': TOOLS_KEY })
 })
 
@@ -481,26 +519,24 @@ test('startRepos makes no Azure DevOps request when the details are cached, and 
   assert.deepEqual([...new Set(calls.map(call => call.method))], ['workspace.list'])
 })
 
-test("Start with a pick runs in that repo's workspace, focused first, and remembers it for the board's team", async () => {
-  const { w, terminals, data } = await setup({ listed: [MAIN, SECOND, API_MAIN, TOOLS_MAIN], focused: SECOND, team: 't9' })
+test("Start with a pick creates in that repo's project, and remembers it for the board's team", async () => {
+  const { w, calls, data } = await setup({ listed: [MAIN, SECOND, API_MAIN, TOOLS_MAIN], focused: SECOND, team: 't9' })
   assert.deepEqual(await w.request('work.startWork', { ...WORK, board: BOARD }), {
-    status: 'sent',
+    status: 'created',
     branch: BRANCH,
     repo: 'web-app',
     agent: 'claude',
-    workspace: { id: SECOND.id, name: SECOND.name },
-    shortened: false,
-    clone: null
+    workspace: { id: NEW_ID, name: BRANCH },
+    shortened: false
   })
-  assert.deepEqual(terminals(), [{ workspaceId: SECOND.id, title: 'ADO #1204', command: created() }])
+  assert.deepEqual(creates(calls).map(each => each.projectId), [WEB_PROJECT])
   assert.deepEqual(data.workspaceRepos, { 'contoso/team:t1': WEB_KEY })
 
   const elsewhere = await setup({ listed: [MAIN, SECOND, API_MAIN, TOOLS_MAIN], focused: TOOLS_MAIN })
-  const sent = await elsewhere.w.request('work.startWork', { org: 'contoso', id: 1204, board: BOARD, repo: { kind: 'orca', key: API_KEY } })
-  assert.equal(sent.status === 'sent' && sent.repo, 'api')
-  assert.deepEqual(elsewhere.terminals().map(each => (each as { workspaceId: string }).workspaceId), [API_MAIN.id])
+  const created = await elsewhere.w.request('work.startWork', { org: 'contoso', id: 1204, board: BOARD, repo: { kind: 'orca', key: API_KEY } })
+  assert.equal(created.status === 'created' && created.repo, 'api')
+  assert.deepEqual(creates(elsewhere.calls).map(each => each.projectId), [API_PROJECT])
   assert.deepEqual(elsewhere.data.workspaceRepos, { 'contoso/team:t1': API_KEY })
-  elsewhere.pending.claim(BRANCH)
   assert.equal((await elsewhere.w.request('work.startRepos', { org: 'contoso', id: 1204, board: BOARD })).selected, API_KEY, 'offered first next time')
 })
 
@@ -508,7 +544,6 @@ test("the sidebar's start remembers for the organisation's board team, and an it
   const teamed = await setup({ team: 't9' })
   await teamed.w.request('work.startWork', WORK)
   assert.deepEqual(teamed.data.workspaceRepos, { 'contoso/team:t9': WEB_KEY })
-  teamed.pending.claim(BRANCH)
   assert.equal((await teamed.w.request('work.startRepos', { org: 'contoso', id: 1204 })).selected, WEB_KEY)
 
   const alone = await setup({ team: null })
@@ -518,17 +553,17 @@ test("the sidebar's start remembers for the organisation's board team, and an it
 
 test('Start without a pick uses the selected repo, and with none answers choose-repo with the list', async () => {
   const remembered = await setup({ listed: [MAIN, API_MAIN] }, { workspaceRepos: { 'contoso/fabrikam web': API_KEY } })
-  const sent = await remembered.w.request('work.startWork', { org: 'contoso', id: 1204 })
-  assert.equal(sent.status === 'sent' && sent.repo, 'api')
-  assert.deepEqual(remembered.terminals().map(each => (each as { workspaceId: string }).workspaceId), [API_MAIN.id])
+  const created = await remembered.w.request('work.startWork', { org: 'contoso', id: 1204 })
+  assert.equal(created.status === 'created' && created.repo, 'api')
+  assert.deepEqual(creates(remembered.calls).map(each => each.projectId), [API_PROJECT])
 
-  const { w, terminals, data } = await setup({ listed: [MAIN, API_MAIN] })
+  const { w, calls, data } = await setup({ listed: [MAIN, API_MAIN] })
   assert.deepEqual(await w.request('work.startWork', { org: 'contoso', id: 1204 }), {
     status: 'choose-repo',
     repos: { repos: [row(API_KEY, 'api', 'Fabrikam Web', 'org'), row(WEB_KEY, 'web-app', 'Fabrikam Web', 'org')], selected: null, clone: CLONE_HERE },
     message: null
   })
-  assert.deepEqual(terminals(), [])
+  assert.deepEqual(creates(calls), [])
   assert.equal(data.workspaceRepos, undefined)
 
   for (const listed of [[], [workspace('web-remote', { hostId: 'ssh:box' })]]) {
@@ -538,12 +573,12 @@ test('Start without a pick uses the selected repo, and with none answers choose-
       repos: { repos: [], selected: null, clone: { problem: NO_TERMINAL_HOME } },
       message: null
     })
-    assert.deepEqual(empty.terminals(), [])
+    assert.deepEqual(creates(empty.calls), [])
   }
 })
 
 test('a pick that is no longer in Orca answers choose-repo with REPO_GONE', async () => {
-  const { w, terminals, data } = await setup({ listed: [MAIN, API_MAIN] })
+  const { w, calls, data } = await setup({ listed: [MAIN, API_MAIN] })
   const fresh = { repos: [row(API_KEY, 'api', 'Fabrikam Web', 'org'), row(WEB_KEY, 'web-app', 'Fabrikam Web', 'org')], selected: null, clone: CLONE_HERE }
   assert.deepEqual(await w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: TOOLS_KEY } }), { status: 'choose-repo', repos: fresh, message: REPO_GONE })
   assert.deepEqual(
@@ -551,11 +586,11 @@ test('a pick that is no longer in Orca answers choose-repo with REPO_GONE', asyn
     { status: 'choose-repo', repos: fresh, message: CLONE_GONE },
     'a clone pick the list no longer has'
   )
-  assert.deepEqual(terminals(), [])
+  assert.deepEqual(creates(calls), [])
   assert.equal(data.workspaceRepos, undefined)
 })
 
-test("startRepos says why Clone can't be used: no git, no local workspace, a bad or unsafe folder", async () => {
+test("startRepos says why Clone can't be used: the platform or shell, no git, no local workspace, a bad or unsafe folder", async () => {
   const cloneOf = async (over: Partial<Desk>) => {
     const { w, made } = await setup(over)
     const { clone } = await w.request('work.startRepos', { org: 'contoso', id: 1204 })
@@ -567,6 +602,8 @@ test("startRepos says why Clone can't be used: no git, no local workspace, a bad
   assert.deepEqual(await cloneOf({ folders: { [ROOT]: mine } }), CLONE_HERE)
   assert.deepEqual(await cloneOf({ cloneFolder: '/srv/repos' }), { folder: '/srv/repos' })
   assert.deepEqual(await cloneOf({ listed: [workspace('notes', { kind: 'folder' })] }), CLONE_HERE, 'a folder can hold the terminal')
+  assert.deepEqual(await cloneOf({ shell: '/usr/bin/fish', hasGit: false }), { problem: FISH })
+  assert.deepEqual(await cloneOf({ platform: 'win32' }), { problem: NOT_ON_WINDOWS })
   assert.deepEqual(await cloneOf({ hasGit: false, listed: [], cloneFolder: 'repos' }), { problem: NO_GIT })
   assert.deepEqual(await cloneOf({ listed: [workspace('build-box', { hostId: 'ssh:build-box' })], cloneFolder: 'repos' }), { problem: NO_TERMINAL_HOME })
   for (const cloneFolder of ['repos', './repos', '/srv/re\npos']) assert.deepEqual(await cloneOf({ cloneFolder }), { problem: CLONE_FOLDER_SETTING })
@@ -578,14 +615,14 @@ test("startRepos says why Clone can't be used: no git, no local workspace, a bad
 
 test('a workspace already on the branch is linked instead of creating another', async () => {
   const onBranch = workspace('web-1204', { branch: BRANCH })
-  const { w, terminals, links } = await setup({ listed: [MAIN, onBranch] })
+  const { w, calls, links } = await setup({ listed: [MAIN, onBranch] })
   assert.deepEqual(await w.request('work.startWork', WORK), {
     status: 'linked',
     branch: BRANCH,
     workspace: { id: onBranch.id, name: onBranch.name }
   })
   assert.equal(links.byItem('contoso', 1204), onBranch.id)
-  assert.deepEqual(terminals(), [])
+  assert.deepEqual(creates(calls), [])
 })
 
 test('a default agent that is not an agent name is refused before anything runs', async () => {
@@ -598,83 +635,74 @@ test('a default agent that is not an agent name is refused before anything runs'
   }
 })
 
-test('an unsupported platform or shell is refused before anything runs', async () => {
-  for (const over of [{ shell: '/usr/bin/fish' }, { platform: 'win32' }]) {
+test('on any platform or shell, starts in an Orca repo and Start an agent go ahead, and only a clone is refused', async () => {
+  const linked = workspace('web-1204', { branch: BRANCH })
+  for (const [over, message] of [[{ shell: '/usr/bin/fish' }, FISH], [{ platform: 'win32' }, NOT_ON_WINDOWS]] as const) {
     const { w, calls } = await setup(over)
-    const work = await w.request('work.startWork', WORK)
-    const agent = await w.request('work.startAgent', { org: 'contoso', id: 1204 })
-    assert.equal(work.status === 'refused' && work.tone, 'warning')
-    assert.deepEqual(agent, work)
-    assert.deepEqual(calls, [])
+    assert.equal((await w.request('work.startWork', WORK)).status, 'created')
+    const agent = await setup({ ...over, listed: [MAIN, linked] })
+    assert.equal((await agent.w.request('work.startAgent', { org: 'contoso', id: 1204 })).status, 'sent')
+    const clone = await setup({ ...over, ...CLONING })
+    assert.deepEqual(await clone.w.request('work.startWork', START_CLONE), { status: 'refused', message, tone: 'warning' })
+    assert.deepEqual([clone.calls, clone.files.written, clone.made], [[], {}, []])
+    assert.equal(creates(calls).length, 1)
   }
 })
 
 test('a description too long for the agent is replaced by the short prompt, and the answer says so', async () => {
   const details = detailsOf({ descriptionMd: 'x'.repeat(MAX_PROMPT_BYTES) })
-  const { w, terminals, files } = await setup({ details })
+  const { w, calls, files } = await setup({ details })
   const result = await w.request('work.startWork', WORK)
-  assert.equal(result.status === 'sent' && result.shortened, true)
-  assert.deepEqual(files.written, { [`${fileId(1)}.prompt`]: shortPrompt(details) })
-  assert.equal((terminals()[0] as { command: string }).command, created())
-})
-
-test("the prompt goes to a start file the command reads, and the file goes once the item's workspace is ready", async () => {
-  const { w, files, pending } = await setup()
-  await w.request('work.startWork', WORK)
-  assert.deepEqual(files.written, { [`${fileId(1)}.prompt`]: PROMPTS.full })
-  pending.claim(BRANCH)
-  assert.deepEqual(files.removed, [`${fileId(1)}.prompt`])
-})
-
-test('start files go after two minutes, whatever happens to the attempt', async () => {
-  const { w, files, timers } = await setup()
-  await w.request('work.startWork', WORK)
-  assert.deepEqual(timers.map(timer => timer.ms), [START_FILE_MS])
-  timers[0].run()
-  timers[0].run()
-  assert.deepEqual(files.removed, [`${fileId(1)}.prompt`], 'once')
+  assert.equal(result.status === 'created' && result.shortened, true)
+  assert.deepEqual(creates(calls).map(each => each.prompt), [shortPrompt(details)])
   assert.deepEqual(files.written, {})
 })
 
-test('a refused or failed terminal removes the start files, and the item can start again at once', async () => {
+test('on Windows the prompt is shortened sooner, because Orca passes it on the command line', async () => {
+  const details = detailsOf({ descriptionMd: 'x'.repeat(MAX_WINDOWS_PROMPT_BYTES) })
+  const linked = workspace('web-1204', { branch: BRANCH })
+  const mac = await setup({ details, listed: [MAIN, linked] })
+  const windows = await setup({ details, listed: [MAIN, linked], platform: 'win32' })
+  for (const { w } of [mac, windows]) await w.request('work.startAgent', { org: 'contoso', id: 1204 })
+  assert.deepEqual([...launches(mac.calls), ...launches(windows.calls)].map(each => each.prompt), [itemPrompt(details), shortPrompt(details)])
+})
+
+test('clone start files go after two minutes, whatever happens to the attempt', async () => {
+  const { w, files, timers } = await setup(CLONING)
+  await w.request('work.startWork', START_CLONE)
+  assert.deepEqual(timers.map(timer => timer.ms), [START_FILE_MS])
+  timers[0].run()
+  const removed = files.removed.length
+  timers[0].run()
+  assert.equal(files.removed.length, removed, 'once')
+  assert.deepEqual(files.written, {})
+})
+
+test('a refused or failed clone terminal removes the start files, and the item can start again at once', async () => {
   let refuse = true
-  const { w, files, pending } = await setup({ terminal: () => { if (refuse) throw hostError('capability_denied', 'no'); return { terminalId: 't' } } })
-  assert.equal((await w.request('work.startWork', WORK)).status, 'refused')
-  assert.deepEqual(files.removed, [`${fileId(1)}.prompt`])
+  const { w, files, pending } = await setup({ ...CLONING, terminal: () => { if (refuse) throw hostError('capability_denied', 'no'); return { terminalId: 't' } } })
+  assert.deepEqual(await w.request('work.startWork', START_CLONE), { status: 'refused', message: TERMINAL_REFUSED, tone: 'danger' })
+  assert.deepEqual(files.written, {})
   assert.equal(pending.expecting(ITEM), false)
   refuse = false
-  assert.equal((await w.request('work.startWork', WORK)).status, 'sent')
+  assert.equal((await w.request('work.startWork', START_CLONE)).status, 'sent')
 
-  const failing = await setup({ terminal: () => { throw hostError('unavailable', 'Orca is busy.') } })
-  await assert.rejects(failing.w.request('work.startWork', WORK), /Orca is busy\./)
-  assert.deepEqual(failing.files.removed, [`${fileId(1)}.prompt`])
+  const failing = await setup({ ...CLONING, terminal: () => { throw hostError('unavailable', 'Orca is busy.') } })
+  await assert.rejects(failing.w.request('work.startWork', START_CLONE), /Orca is busy\./)
+  assert.deepEqual(failing.files.written, {})
   assert.equal(failing.pending.expecting(ITEM), false)
 })
 
-test("a prompt that can't be saved is refused before anything runs", async () => {
-  for (const request of ['work.startWork', 'work.startAgent'] as const) {
-    const { w, terminals, pending } = await setup({ failWrite: true, listed: [MAIN, workspace('web-1204', { branch: request === 'work.startAgent' ? BRANCH : 'main' })] })
-    const result = request === 'work.startWork' ? await w.request(request, WORK) : await w.request(request, { org: 'contoso', id: 1204 })
-    assert.deepEqual(result, { status: 'refused', message: PROMPT_NOT_SAVED, tone: 'danger' })
-    assert.deepEqual(terminals(), [])
-    assert.equal(pending.expecting(ITEM), false)
-  }
-})
+test("a clone prompt that can't be saved is refused before anything runs, and other starts save no file", async () => {
+  const { w, terminals, pending } = await setup({ ...CLONING, failWrite: true })
+  assert.deepEqual(await w.request('work.startWork', START_CLONE), { status: 'refused', message: PROMPT_NOT_SAVED, tone: 'danger' })
+  assert.deepEqual(terminals(), [])
+  assert.equal(pending.expecting(ITEM), false)
 
-test("Start an agent's files stay while agents work, and go when its terminal is refused or after two minutes", async () => {
-  const linked = workspace('web-1204', { branch: BRANCH })
-  const { w, files, timers } = await setup({ listed: [MAIN, linked] })
-  await w.request('work.startAgent', { org: 'contoso', id: 1204 })
-  assert.deepEqual(files.written, { [`${fileId(1)}.worktree`]: `id:${linked.id}`, [`${fileId(1)}.prompt`]: PROMPTS.full })
-  await w.hooks.fire('agent.prompt.before', launchPrompt('term-agent'))
-  for (const terminalId of ['term-busy', 'term-agent']) await w.emit('agent.status.changed', status(linked.id, terminalId, 'working'))
-  assert.deepEqual(Object.keys(files.written).length, 2, 'no status deletes the files')
-  timers.find(timer => timer.ms === START_FILE_MS)?.run()
-  assert.deepEqual(files.written, {})
-
-  const refused = await setup({ listed: [MAIN, linked], terminal: () => { throw hostError('not_permitted', 'no') } })
-  await refused.w.request('work.startAgent', { org: 'contoso', id: 1204 })
-  assert.deepEqual(refused.files.written, {})
+  const work = await setup({ failWrite: true })
+  assert.equal((await work.w.request('work.startWork', WORK)).status, 'created')
+  const agent = await setup({ failWrite: true, listed: [MAIN, workspace('web-1204', { branch: BRANCH })] })
+  assert.equal((await agent.w.request('work.startAgent', { org: 'contoso', id: 1204 })).status, 'sent')
 })
 
 test('stale start files are swept when the handlers start, and again after two minutes while any remain', async () => {
@@ -693,32 +721,42 @@ test('stale start files are swept when the handlers start, and again after two m
 })
 
 test('every start sweeps too, with at most one sweep waiting', async () => {
-  const { w, files, timers } = await setup({ kept: [1] })
+  const { w, files, timers } = await setup({ ...CLONING, kept: [1] })
   await drain()
   await w.request('work.startWork', WORK)
+  await w.request('work.startWork', START_CLONE)
   await drain()
-  assert.equal(files.sweeps, 2)
-  assert.deepEqual(timers.map(timer => timer.ms), [START_FILE_MS, START_FILE_MS], 'the sweep and the attempt each wait once')
+  assert.equal(files.sweeps, 3)
+  assert.deepEqual(timers.map(timer => timer.ms), [START_FILE_MS, START_FILE_MS], 'the sweep and the clone each wait once')
 })
 
-test('a command too long even with the short prompt is refused', async () => {
-  const { w, terminals } = await setup({ template: `feature/{id}-${'b'.repeat(2100)}` })
-  assert.deepEqual(await w.request('work.startWork', WORK), { status: 'refused', message: TOO_LONG, tone: 'danger' })
+test('a clone command too long even with the short prompt is refused', async () => {
+  const { w, terminals } = await setup({ ...CLONING, template: `feature/{id}-${'b'.repeat(2100)}` })
+  assert.deepEqual(await w.request('work.startWork', START_CLONE), { status: 'refused', message: TOO_LONG, tone: 'danger' })
   assert.deepEqual(terminals(), [])
 })
 
-test('a terminal Orca refuses is reported, and other failures reach the panel', async () => {
+test('a create or launch Orca refuses is reported, and other failures reach the panel', async () => {
+  const linked = workspace('web-1204', { branch: BRANCH })
   for (const code of ['capability_denied', 'not_permitted', 'consent_required'] as const) {
-    const { w } = await setup({ terminal: () => { throw hostError(code, 'no') } })
-    assert.deepEqual(await w.request('work.startWork', WORK), { status: 'refused', message: TERMINAL_REFUSED, tone: 'danger' })
+    const fail = () => { throw hostError(code, 'no') }
+    const { w, pending } = await setup({ create: fail })
+    assert.deepEqual(await w.request('work.startWork', WORK), { status: 'refused', message: CREATE_REFUSED, tone: 'danger' })
+    assert.equal(pending.expecting(ITEM), false)
+    const agent = await setup({ launch: fail, listed: [MAIN, linked] })
+    assert.deepEqual(await agent.w.request('work.startAgent', { org: 'contoso', id: 1204 }), { status: 'refused', message: CREATE_REFUSED, tone: 'danger' })
   }
-  const { w } = await setup({ terminal: () => { throw hostError('unavailable', 'Orca is busy.') } })
+  const busy = () => { throw hostError('unavailable', 'Orca is busy.') }
+  const { w, pending } = await setup({ create: busy })
   await assert.rejects(w.request('work.startWork', WORK), /Orca is busy\./)
+  assert.equal(pending.expecting(ITEM), false)
+  const agent = await setup({ launch: busy, listed: [MAIN, linked] })
+  await assert.rejects(agent.w.request('work.startAgent', { org: 'contoso', id: 1204 }), /Orca is busy\./)
 })
 
-test("Start an agent runs the launch command in the item's workspace, even when another is focused", async () => {
+test("Start an agent launches in the item's workspace, even when another is focused, and shows its terminal", async () => {
   const linked = workspace('web-1204', { branch: BRANCH })
-  const { w, links, terminals } = await setup({ listed: [MAIN, linked], focused: MAIN })
+  const { w, links, calls, terminals } = await setup({ listed: [MAIN, linked], focused: MAIN })
   await links.link(linked.id, ITEM)
   assert.deepEqual(await w.request('work.startAgent', { org: 'contoso', id: 1204 }), {
     status: 'sent',
@@ -726,23 +764,28 @@ test("Start an agent runs the launch command in the item's workspace, even when 
     workspace: { id: linked.id, name: linked.name },
     shortened: false
   })
-  assert.deepEqual(terminals(), [{ workspaceId: linked.id, title: 'ADO #1204', command: launched(linked.id) }])
+  assert.deepEqual(launches(calls), [{ workspaceId: linked.id, agent: 'claude', prompt: PROMPTS.full }])
+  assert.deepEqual(calls.filter(call => call.method === 'terminal.focus').map(call => call.params), [{ terminalId: 'term-launched' }])
+  assert.deepEqual(terminals(), [])
+
+  const unfocused = await setup({ listed: [MAIN, linked], focus: () => { throw hostError('not_permitted', 'no') } })
+  assert.equal((await unfocused.w.request('work.startAgent', { org: 'contoso', id: 1204 })).status, 'sent', 'a terminal Orca does not show is no failure')
 })
 
 test('Start an agent never falls back to the focused workspace', async () => {
-  const { w, calls, terminals } = await setup({ listed: [MAIN, workspace('web-1205', { branch: 'feature/1205-x' })] })
+  const { w, calls } = await setup({ listed: [MAIN, workspace('web-1205', { branch: 'feature/1205-x' })] })
   assert.deepEqual(await w.request('work.startAgent', { org: 'contoso', id: 1204 }), { status: 'refused', message: NO_WORKSPACE, tone: 'warning' })
-  assert.deepEqual(terminals(), [])
+  assert.deepEqual(launches(calls), [])
   assert.ok(!calls.some(call => call.method === 'workspace.readContext'))
 })
 
-test('Start an agent links a workspace made by hand on the branch, then runs there', async () => {
+test('Start an agent links a workspace made by hand on the branch, then launches there', async () => {
   const handMade = workspace('web-1204', { branch: BRANCH })
-  const { w, links, terminals } = await setup({ listed: [MAIN, handMade] })
+  const { w, links, calls } = await setup({ listed: [MAIN, handMade] })
   const result = await w.request('work.startAgent', { org: 'contoso', id: 1204 })
   assert.equal(result.status === 'sent' && result.workspace.id, handMade.id)
   assert.equal(links.byItem('contoso', 1204), handMade.id)
-  assert.equal((terminals()[0] as { workspaceId: string }).workspaceId, handMade.id)
+  assert.deepEqual(launches(calls).map(each => each.workspaceId), [handMade.id])
 })
 
 const status = (workspaceId: string | null, terminalId: string | undefined, state: 'working' | 'waiting') =>
@@ -751,38 +794,45 @@ const status = (workspaceId: string | null, terminalId: string | undefined, stat
 const launchPrompt = (terminalId: string, prompt = PROMPTS.full, inputKind: 'launch' | 'orchestration' = 'launch') =>
   ({ agent: 'claude', terminalId, prompt, inputKind }) as const
 
-test("the panel hears once when the agent started for the item works, tied by its launch prompt", async () => {
+test('the panel hears once when the agent Start an agent launched works, tied by the terminal Orca named', async () => {
   const linked = workspace('web-1204', { branch: BRANCH })
   const { w, links } = await setup({ listed: [MAIN, linked] })
   await links.link(linked.id, ITEM)
   await w.request('work.startAgent', { org: 'contoso', id: 1204 })
-  assert.deepEqual(await w.hooks.fire('agent.prompt.before', launchPrompt('term-agent')), { kind: 'continue', event: launchPrompt('term-agent') }, 'the prompt passes unchanged')
+  assert.deepEqual(await w.hooks.fire('agent.prompt.before', launchPrompt('term-launched')), { kind: 'continue', event: launchPrompt('term-launched') }, 'the prompt passes unchanged')
   await w.emit('agent.status.changed', status(linked.id, 'term-busy', 'working'))
   await w.emit('agent.status.changed', status(linked.id, undefined, 'working'))
-  await w.emit('agent.status.changed', status(linked.id, 'term-agent', 'waiting'))
+  await w.emit('agent.status.changed', status(linked.id, 'term-launched', 'waiting'))
   assert.deepEqual(w.posts, [], "another agent's work, or a status with no terminal, never counts")
-  await w.emit('agent.status.changed', status(linked.id, 'term-agent', 'working'))
-  await w.emit('agent.status.changed', status(linked.id, 'term-agent', 'working'))
+  await w.emit('agent.status.changed', status(linked.id, 'term-launched', 'working'))
+  await w.emit('agent.status.changed', status(linked.id, 'term-launched', 'working'))
   assert.deepEqual(w.posts, [{ event: 'work.agentWorking', payload: ITEM }])
 })
 
-test('the agent a create starts is tied the same way', async () => {
+test('the agent a create starts is tied by the terminal Orca named, and a create that names none ties nothing', async () => {
   const { w } = await setup()
   await w.request('work.startWork', WORK)
-  await w.hooks.fire('agent.prompt.before', launchPrompt('term-created'))
-  await w.emit('agent.status.changed', status('ws-new', 'term-created', 'working'))
+  await w.emit('agent.status.changed', status(NEW_ID, 'term-created', 'working'))
   assert.deepEqual(w.posts, [{ event: 'work.agentWorking', payload: ITEM }])
+
+  const silent = await setup({ create: () => ({ workspaceId: NEW_ID }) })
+  assert.equal((await silent.w.request('work.startWork', WORK)).status, 'created')
+  await silent.w.emit('agent.status.changed', status(NEW_ID, 'term-created', 'working'))
+  assert.deepEqual(silent.w.posts, [])
 })
 
-test('a prompt that is not a launch, names another item, or comes before any start ties nothing', async () => {
-  const { w } = await setup()
+test('a clone agent is tied by its launch prompt, and a prompt that is not a launch, names another item, or comes before any start ties nothing', async () => {
+  const { w } = await setup(CLONING)
   await w.hooks.fire('agent.prompt.before', launchPrompt('term-early'))
-  await w.request('work.startWork', WORK)
+  await w.request('work.startWork', START_CLONE)
   await w.hooks.fire('agent.prompt.before', launchPrompt('term-dispatch', PROMPTS.full, 'orchestration'))
   await w.hooks.fire('agent.prompt.before', launchPrompt('term-other', '[ADO Bug #1205: Other](https://dev.azure.com/contoso/Fabrikam%20Web/_workitems/edit/1205)'))
   await w.hooks.fire('agent.prompt.before', launchPrompt('term-mention', `Read this\n${PROMPTS.full}`))
   for (const terminalId of ['term-early', 'term-dispatch', 'term-other', 'term-mention']) await w.emit('agent.status.changed', status('ws-new', terminalId, 'working'))
   assert.deepEqual(w.posts, [])
+  await w.hooks.fire('agent.prompt.before', launchPrompt('term-clone'))
+  await w.emit('agent.status.changed', status('ws-new', 'term-clone', 'working'))
+  assert.deepEqual(w.posts, [{ event: 'work.agentWorking', payload: ITEM }])
 })
 
 test('Open workspace shows the workspace in Orca', async () => {
@@ -791,11 +841,6 @@ test('Open workspace shows the workspace in Orca', async () => {
   assert.deepEqual(calls, [{ method: 'workspace.open', params: { workspaceId: 'web-1204' } }])
 })
 
-const CLONING: Partial<Desk> = { listed: [TOOLS_MAIN], focused: TOOLS_MAIN, repos: [WEB_RECORD, TOOLS_RECORD] }
-const START_CLONE = { org: 'contoso', id: 1204, repo: CLONE_WEB }
-const cloned = (url: string | null, folder = FOLDER) => cloneCommand({ fileId: fileId(1), url, folder, branch: BRANCH, agent: 'claude', prompts: PROMPTS })
-const commandOf = (terminal: unknown) => (terminal as { command: string }).command
-const refused = (message: string, tone: 'warning' | 'danger') => ({ status: 'refused', message, tone })
 
 test('cloneTargets answers from the cached list, reads once when it is over an hour old, groups by project and leaves out disabled repositories', async () => {
   const archive: RepoRecord = { ...API_RECORD, id: '9e0f1a2b-5555-4e6f-9a7b-4c5d6e7f8091', name: 'archive', disabled: true }
@@ -921,8 +966,8 @@ test('a folder that is already your clone, with a HEAD, is added without cloning
 
 test('a folder that matches a local workspace through a link is an Orca pick', async () => {
   for (const path of ['/private/tmp/repos/web-app', '/tmp/repos/web-app']) {
-    const local = workspace('web-local', { path })
-    const { w, terminals, data, files } = await setup({
+    const local = workspace('web-local', { path, projectId: WEB_PROJECT })
+    const { w, calls, terminals, data, files } = await setup({
       ...CLONING,
       listed: [TOOLS_MAIN, local],
       cloneFolder: '/tmp/repos',
@@ -930,16 +975,15 @@ test('a folder that matches a local workspace through a link is an Orca pick', a
       folders: { '/private/tmp/repos': MINE, '/private/tmp/repos/web-app': { ...MINE, entries: ['.git'] } }
     })
     assert.deepEqual(await w.request('work.startWork', START_CLONE), {
-      status: 'sent',
+      status: 'created',
       branch: BRANCH,
       repo: 'web-app',
       agent: 'claude',
-      workspace: { id: local.id, name: local.name },
-      shortened: false,
-      clone: null
+      workspace: { id: NEW_ID, name: BRANCH },
+      shortened: false
     })
-    assert.deepEqual(terminals(), [{ workspaceId: local.id, title: 'ADO #1204', command: created() }], path)
-    assert.deepEqual(files.written, { [`${fileId(1)}.prompt`]: PROMPTS.full })
+    assert.deepEqual(creates(calls).map(each => each.projectId), [WEB_PROJECT], path)
+    assert.deepEqual([terminals(), files.written], [[], {}])
     assert.deepEqual(data.workspaceRepos, { 'contoso/fabrikam web': `path:${path}` })
   }
 })
@@ -973,17 +1017,17 @@ test('a taken folder, a folder of another user, an unsafe name, a bad or unsafe 
 })
 
 test('a clone pick already in Orca starts there instead, and one the list no longer has answers choose-repo with CLONE_GONE', async () => {
-  const { w, terminals, made, data } = await setup({ listed: [MAIN, TOOLS_MAIN], repos: [WEB_RECORD] })
+  const { w, calls, terminals, made, data } = await setup({ listed: [MAIN, TOOLS_MAIN], repos: [WEB_RECORD] })
   assert.deepEqual(await w.request('work.startWork', START_CLONE), {
-    status: 'sent',
+    status: 'created',
     branch: BRANCH,
     repo: 'web-app',
     agent: 'claude',
-    workspace: { id: MAIN.id, name: MAIN.name },
-    shortened: false,
-    clone: null
+    workspace: { id: NEW_ID, name: BRANCH },
+    shortened: false
   })
-  assert.deepEqual(terminals(), [{ workspaceId: MAIN.id, title: 'ADO #1204', command: created() }])
+  assert.deepEqual(creates(calls).map(each => each.projectId), [WEB_PROJECT])
+  assert.deepEqual(terminals(), [])
   assert.deepEqual(made, [])
   assert.deepEqual(data.workspaceRepos, { 'contoso/fabrikam web': WEB_KEY })
 

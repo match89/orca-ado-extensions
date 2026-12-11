@@ -31,7 +31,7 @@ import type { CloneTargets, WorkItemSummary, WorkspaceRef } from '../../shared/w
 import { LONG_WAIT, messageOf } from '../state'
 import { openItem } from './state'
 
-type Lookup = { status: 'loading' } | { status: 'ready'; workspace: WorkspaceRef | null; unsupported: string | null }
+type Lookup = { status: 'loading' } | { status: 'ready'; workspace: WorkspaceRef | null }
 type Waiting = Awaiting & { org: string; id: number; answered: boolean }
 type ClonePicker = Extract<Picker, { mode: 'clone' }>
 
@@ -70,7 +70,7 @@ function waitFor(next: Waiting): void {
 }
 
 function linkWorkspace(workspace: WorkspaceRef): void {
-  update(lookup, (current): Lookup => ({ status: 'ready', workspace, unsupported: current.status === 'ready' ? current.unsupported : null }))
+  set(lookup, { status: 'ready', workspace })
 }
 
 export function resetStart(org: string, id: number): void {
@@ -87,10 +87,10 @@ export function resetStart(org: string, id: number): void {
 async function lookUp(org: string, id: number): Promise<void> {
   try {
     const found = await plugin.request('work.itemWorkspace', { org, id })
-    if (found.workspace === null && found.unsupported === null) await askRepos(org, id)
+    if (found.workspace === null) await askRepos(org, id)
     if (isOpen(org, id)) update(lookup, (current): Lookup => (current.status === 'loading' ? { status: 'ready', ...found } : current))
   } catch {
-    if (isOpen(org, id)) set(lookup, { status: 'ready', workspace: null, unsupported: null })
+    if (isOpen(org, id)) set(lookup, { status: 'ready', workspace: null })
   }
 }
 
@@ -163,7 +163,8 @@ function settle(org: string, id: number, outcome: StartOutcome): void {
   set(notice, outcome.notice)
   set(shortened, outcome.shortened)
   set(setupSkipped, outcome.setupSkipped)
-  if (outcome.waitFor) waitFor({ ...outcome.waitFor, org, id, answered: false })
+  // A created workspace is already there, so only the agent is awaited.
+  if (outcome.waitFor) waitFor({ ...outcome.waitFor, org, id, answered: outcome.linked !== null })
 }
 
 function startWork(org: string, id: number): Promise<void> {
@@ -307,7 +308,6 @@ export function StartSection({ org, item, disabled }: { org: string; item: WorkI
   const off = disabled || read(busy)
   const starting = off || waitingFor(org, item.id)?.answered === false
   const workspace = found.status === 'ready' ? found.workspace : null
-  const unsupported = found.status === 'ready' ? found.unsupported : null
   const shown = read(picker)
   const unpicked = shown !== null && pickOf(shown) === null
   return (
@@ -316,7 +316,7 @@ export function StartSection({ org, item, disabled }: { org: string; item: WorkI
       <Row gap="sm" align="center" wrap>
         {workspace ? (
           <>
-            <Button disabled={starting || unsupported !== null} onPress={() => startAgent(org, item.id)}>
+            <Button disabled={starting} onPress={() => startAgent(org, item.id)}>
               {START_LABELS.agent}
             </Button>
             <Button variant="outline" disabled={off} onPress={() => show(org, item.id, workspace)}>
@@ -324,17 +324,12 @@ export function StartSection({ org, item, disabled }: { org: string; item: WorkI
             </Button>
           </>
         ) : (
-          <Button disabled={starting || found.status === 'loading' || unsupported !== null || unpicked} onPress={() => startWork(org, item.id)}>
+          <Button disabled={starting || found.status === 'loading' || unpicked} onPress={() => startWork(org, item.id)}>
             {START_LABELS.work}
           </Button>
         )}
         <Link href={item.url}>Open in Azure DevOps</Link>
       </Row>
-      {unsupported ? (
-        <Text size="sm" muted>
-          {unsupported}
-        </Text>
-      ) : null}
       <StartNotice org={org} id={item.id} />
     </Stack>
   )

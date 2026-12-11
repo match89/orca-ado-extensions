@@ -1303,11 +1303,13 @@ test('a failed Link reloads the details and keeps the typed link', async () => {
 const BRANCH = 'feature/101-fix-login-redirect'
 const WEB = { id: 'repo-web::/repos/web', name: 'web' }
 const LINKED = { id: 'repo-web::/repos/web-101', name: 'web-101' }
-const SENT = { status: 'sent', branch: BRANCH, repo: 'web', agent: 'claude', workspace: WEB, shortened: false, clone: null } as const
+const CREATED_WS = { id: 'repo-web::/repos/web-101', name: BRANCH }
+const CREATED = { status: 'created', branch: BRANCH, repo: 'web', agent: 'claude', workspace: CREATED_WS, shortened: false } as const
+const SENT = { status: 'sent', branch: BRANCH, repo: 'web', agent: 'claude', workspace: WEB, shortened: false, clone: { folder: '~/orca/repos/web', fresh: true, setupSkipped: false } } as const
+const OPEN = { tone: 'success', text: `${BRANCH} is open, and claude is starting with the item's details.` }
 const LAUNCHED = { status: 'sent', agent: 'claude', workspace: LINKED, shortened: false } as const
 const SHORTENED =
   'The description is too long to give the agent, so it got the title and link only. With "Add work item context to agent prompts" on, later prompts in this workspace start with the link too.'
-const FISH = 'Starting a workspace or an agent from an item works with the bash and zsh shells only for now. Yours is fish.'
 
 const button = (text: string) => panel.find({ type: 'Button', text })
 const buttons = () => panel.findAll({ type: 'Button' }).map(each => each.text).filter(text => /Start|Open workspace|Show it/.test(text))
@@ -1349,33 +1351,38 @@ test('an item without a workspace offers Start a workspace and agent only', asyn
   assert.equal(button('Start a workspace and agent')?.disabled, false)
 })
 
-test('Start a workspace and agent says where the branch is made, then that it is open, then that the agent works', async () => {
-  const host = await open(snapshotOf({ mine: [item(101)] }), { 'work.details': detailsOf(), 'work.startWork': SENT })
+test('Start a workspace and agent links the created workspace at once, says it is open, then that the agent works', async () => {
+  const host = await open(snapshotOf({ mine: [item(101)] }), { 'work.details': detailsOf(), 'work.startWork': CREATED, 'work.openWorkspace': { opened: true } })
   await openCard()
   await panel.press({ type: 'Button', text: 'Start a workspace and agent' })
   assert.deepEqual(inputsTo(host, 'work.startWork'), [{ org: 'contoso', id: 101 }])
-  assert.deepEqual(startCallouts(), [{ tone: 'accent', text: `Creating ${BRANCH} in web. Orca opens it when it's ready.` }])
-
-  await panel.post('work.workspaceReady', { org: 'contoso', itemId: 102, workspaceId: LINKED.id, branch: 'feature/102-x' })
-  await panel.post('work.workspaceReady', { org: 'fabrikam', itemId: 101, workspaceId: LINKED.id, branch: BRANCH })
-  assert.deepEqual(buttons(), ['Start a workspace and agent'], 'another item, or another organisation, changes nothing')
-
-  await panel.post('work.workspaceReady', { org: 'contoso', itemId: 101, workspaceId: LINKED.id, branch: BRANCH })
-  assert.deepEqual(startCallouts(), [{ tone: 'success', text: `${BRANCH} is open, and claude is starting with the item's details.` }])
+  assert.deepEqual(startCallouts(), [OPEN])
   assert.deepEqual(buttons(), ['Start an agent', 'Open workspace'])
+  assert.equal(button('Start an agent')?.disabled, false, 'the workspace is there, so another agent is a choice')
+  await panel.press({ type: 'Button', text: 'Open workspace' })
+  assert.deepEqual(inputsTo(host, 'work.openWorkspace'), [{ workspaceId: CREATED_WS.id }])
+
+  await panel.post('work.agentWorking', { org: 'contoso', itemId: 102 })
+  await panel.post('work.agentWorking', { org: 'fabrikam', itemId: 101 })
+  assert.deepEqual(startCallouts(), [OPEN], 'another item, or another organisation, changes nothing')
 
   await panel.post('work.agentWorking', { org: 'contoso', itemId: 101 })
   assert.deepEqual(startCallouts(), [{ tone: 'success', text: 'claude is working on it.' }])
 })
 
-test("Start stays off while Orca creates the workspace, so a second press can't make a second one", async () => {
+test("Start stays off while a clone runs, so a second press can't make a second one", async () => {
   const host = await open(snapshotOf({ mine: [item(101)] }), { 'work.details': detailsOf(), 'work.startWork': SENT })
   await openCard()
   await panel.press({ type: 'Button', text: 'Start a workspace and agent' })
   assert.equal(button('Start a workspace and agent')?.disabled, true)
   assert.equal(inputsTo(host, 'work.startWork').length, 1)
 
+  await panel.post('work.workspaceReady', { org: 'contoso', itemId: 102, workspaceId: LINKED.id, branch: 'feature/102-x' })
+  await panel.post('work.workspaceReady', { org: 'fabrikam', itemId: 101, workspaceId: LINKED.id, branch: BRANCH })
+  assert.deepEqual(buttons(), ['Start a workspace and agent', 'Show it'], 'another item, or another organisation, changes nothing')
+
   await panel.post('work.workspaceReady', { org: 'contoso', itemId: 101, workspaceId: LINKED.id, branch: BRANCH })
+  assert.deepEqual(startCallouts(), [OPEN])
   assert.equal(button('Start an agent')?.disabled, false, 'the workspace is there, so another agent is a choice')
 })
 
@@ -1384,7 +1391,7 @@ test('Start an agent stays off until the agent works, or until the 60-second war
   try {
     const host = await open(snapshotOf({ mine: [item(101)] }), {
       'work.details': detailsOf(),
-      'work.itemWorkspace': { workspace: LINKED, unsupported: null },
+      'work.itemWorkspace': { workspace: LINKED },
       'work.startAgent': LAUNCHED
     })
     await openCard()
@@ -1405,13 +1412,10 @@ test('Start an agent stays off until the agent works, or until the 60-second war
 })
 
 test('a prompt cut to the title and link is explained', async () => {
-  await open(snapshotOf({ mine: [item(101)] }), { 'work.details': detailsOf(), 'work.startWork': { ...SENT, shortened: true } })
+  await open(snapshotOf({ mine: [item(101)] }), { 'work.details': detailsOf(), 'work.startWork': { ...CREATED, shortened: true } })
   await openCard()
   await panel.press({ type: 'Button', text: 'Start a workspace and agent' })
-  assert.deepEqual(startCallouts(), [
-    { tone: 'accent', text: `Creating ${BRANCH} in web. Orca opens it when it's ready.` },
-    { tone: 'warning', text: SHORTENED }
-  ])
+  assert.deepEqual(startCallouts(), [OPEN, { tone: 'warning', text: SHORTENED }])
 })
 
 const REPO = { type: 'Select', label: 'Repository' } as const
@@ -1458,7 +1462,7 @@ test('with several repositories the panel asks which one, offering the last answ
   const host = await open(snapshotOf({ mine: [item(101)] }), {
     'work.details': detailsOf(),
     'work.startWork': input =>
-      input.repo ? SENT : { status: 'choose-repo', repos: { repos: [...repos], selected: 'contoso/web/web', clone: { folder: '~/orca/repos' } }, message: gone }
+      input.repo ? CREATED : { status: 'choose-repo', repos: { repos: [...repos], selected: 'contoso/web/web', clone: { folder: '~/orca/repos' } }, message: gone }
   })
   await openCard()
   assert.deepEqual(inputsTo(host, 'work.startRepos'), [{ org: 'contoso', id: 101 }])
@@ -1471,8 +1475,8 @@ test('with several repositories the panel asks which one, offering the last answ
   await panel.select(REPO, 'contoso/web/api')
   await panel.press({ type: 'Button', text: 'Start a workspace and agent' })
   assert.deepEqual(inputsTo(host, 'work.startWork'), [{ org: 'contoso', id: 101 }, { org: 'contoso', id: 101, repo: { kind: 'orca', key: 'contoso/web/api' } }])
-  assert.equal(panel.find(REPO)?.disabled, true)
-  assert.deepEqual(startCallouts(), [{ tone: 'accent', text: `Creating ${BRANCH} in web. Orca opens it when it's ready.` }])
+  assert.equal(panel.find(REPO), null, 'the picker goes once the workspace is linked')
+  assert.deepEqual(startCallouts(), [OPEN])
 })
 
 test('with a known repo the details show it with Change repo, and Start uses it', async () => {
@@ -1711,7 +1715,7 @@ test('the picker goes once the workspace is linked', async () => {
   await openCard()
   await pressStart()
   assert.ok(panel.find({ type: 'Text', text: KNOWN }))
-  assert.equal(button('Change repo')?.disabled, true, 'the repo stays put while Orca creates the workspace')
+  assert.equal(button('Change repo')?.disabled, true, 'the repo stays put while a clone runs')
 
   await panel.post('work.workspaceReady', { org: 'contoso', itemId: 101, workspaceId: LINKED.id, branch: BRANCH })
   assert.equal(panel.find({ type: 'Text', text: KNOWN }), null)
@@ -1734,7 +1738,7 @@ test('a workspace already on the branch becomes the item\'s workspace', async ()
 test("Start an agent runs in the item's workspace and says when the agent works", async () => {
   const host = await open(snapshotOf({ mine: [item(101)] }), {
     'work.details': detailsOf(),
-    'work.itemWorkspace': { workspace: LINKED, unsupported: null },
+    'work.itemWorkspace': { workspace: LINKED },
     'work.startAgent': LAUNCHED,
     'work.openWorkspace': { opened: true }
   })
@@ -1756,19 +1760,19 @@ test('with no answer after 60 seconds the panel says, without calling it a failu
   try {
     const host = await open(snapshotOf({ mine: [item(101)] }), {
       'work.details': detailsOf(),
-      'work.startWork': SENT,
+      'work.startWork': CREATED,
       'work.openWorkspace': { opened: true }
     })
     await openCard()
     await panel.press({ type: 'Button', text: 'Start a workspace and agent' })
     assert.equal(timeouts.count(), 1)
     await timeouts.fire()
-    assert.deepEqual(startCallouts(), [{ tone: 'neutral', text: `Sent to Orca. If ${BRANCH} didn't appear, the terminal "ADO #101" in web shows why. Show it` }])
+    assert.deepEqual(startCallouts(), [{ tone: 'neutral', text: `Sent to Orca. If claude didn't start, claude's terminal in ${BRANCH} shows why. Show it` }])
     await panel.press({ type: 'Button', text: 'Show it' })
-    assert.deepEqual(inputsTo(host, 'work.openWorkspace'), [{ workspaceId: WEB.id }])
+    assert.deepEqual(inputsTo(host, 'work.openWorkspace'), [{ workspaceId: CREATED_WS.id }])
 
-    await panel.post('work.workspaceReady', { org: 'contoso', itemId: 101, workspaceId: LINKED.id, branch: BRANCH })
-    assert.deepEqual(startCallouts(), [{ tone: 'success', text: `${BRANCH} is open, and claude is starting with the item's details.` }], 'a late answer still lands')
+    await panel.post('work.agentWorking', { org: 'contoso', itemId: 101 })
+    assert.deepEqual(startCallouts(), [{ tone: 'success', text: 'claude is working on it.' }], 'a late answer still lands')
   } finally {
     timeouts.restore()
   }
@@ -1779,7 +1783,7 @@ test('an agent the panel never hears working gets the same neutral message after
   try {
     const host = await open(snapshotOf({ mine: [item(101)] }), {
       'work.details': detailsOf(),
-      'work.itemWorkspace': { workspace: LINKED, unsupported: null },
+      'work.itemWorkspace': { workspace: LINKED },
       'work.startAgent': LAUNCHED,
       'work.openWorkspace': { opened: true }
     })
@@ -1787,7 +1791,7 @@ test('an agent the panel never hears working gets the same neutral message after
     await panel.press({ type: 'Button', text: 'Start an agent' })
     assert.deepEqual(startCallouts(), [{ tone: 'success', text: 'claude is starting in web-101.' }])
     await timeouts.fire()
-    assert.deepEqual(startCallouts(), [{ tone: 'neutral', text: `Sent to Orca. If claude didn't start, the terminal "ADO #101" in web-101 shows why. Show it` }])
+    assert.deepEqual(startCallouts(), [{ tone: 'neutral', text: `Sent to Orca. If claude didn't start, claude's terminal in web-101 shows why. Show it` }])
     await panel.press({ type: 'Button', text: 'Show it' })
     assert.deepEqual(inputsTo(host, 'work.openWorkspace'), [{ workspaceId: LINKED.id }])
   } finally {
@@ -1800,7 +1804,7 @@ test('an answer in time cancels the 60-second warning, and so does leaving the i
   try {
     await open(snapshotOf({ mine: [item(101), item(102)] }), {
       'work.details': input => detailsOf({ item: item(input.id) }),
-      'work.itemWorkspace': input => ({ workspace: input.id === 101 ? LINKED : null, unsupported: null }),
+      'work.itemWorkspace': input => ({ workspace: input.id === 101 ? LINKED : null }),
       'work.startAgent': LAUNCHED,
       'work.startWork': SENT
     })
@@ -1842,22 +1846,6 @@ test('a refusal shows in its tone, and a failed start shows the message', async 
     assert.deepEqual(startCallouts(), [expected])
   }
   assert.deepEqual(buttons(), ['Start a workspace and agent'])
-})
-
-test('an unsupported platform or shell turns the start buttons off and says why', async () => {
-  const host = await open(snapshotOf({ mine: [item(101), item(102)] }), {
-    'work.details': input => detailsOf({ item: item(input.id) }),
-    'work.itemWorkspace': input => ({ workspace: input.id === 102 ? LINKED : null, unsupported: FISH })
-  })
-  await openCard('Story 101')
-  assert.equal(button('Start a workspace and agent')?.disabled, true)
-  assert.ok(panel.find({ type: 'Text', text: FISH }))
-  assert.deepEqual(inputsTo(host, 'work.startRepos'), [], 'nothing can start here, so no repository list is read')
-
-  await panel.press({ label: 'Back' })
-  await openCard('Story 102')
-  assert.equal(button('Start an agent')?.disabled, true)
-  assert.equal(button('Open workspace')?.disabled, false)
 })
 
 test('the start button waits for the workspace lookup, and a failed lookup still offers it without reading the repositories', async () => {

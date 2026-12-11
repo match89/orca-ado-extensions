@@ -96,10 +96,12 @@ test('a pull request arm skips folder workspaces and stays armed for a worktree 
   )
 })
 
-test("a pull request arm leaves alone the worktree an item's command creates, and serves the next one", async () => {
+test("a pull request arm leaves alone the worktree an item's start creates, named only or with a branch, and serves the next one", async () => {
   const { w, arm, pending } = await setup()
   arm.arm(PR_ARMED)
   pending.expect({ ...ITEM, branch: BRANCH })
+  const named = { ...CREATE, name: BRANCH }
+  assert.deepEqual(await w.hooks.fire('workspace.create.before', named), { kind: 'continue', event: named }, "Orca's own create sends no branch")
   const itemCreate = { ...CREATE, branch: `${BRANCH}-2`, name: BRANCH }
   assert.deepEqual(await w.hooks.fire('workspace.create.before', itemCreate), { kind: 'continue', event: itemCreate })
   assert.deepEqual(await w.hooks.fire('workspace.create.before', CREATE), { kind: 'continue', event: REVIEWING }, 'still armed')

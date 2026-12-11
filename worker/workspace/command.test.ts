@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import { branchFor, DEFAULT_BRANCH_TEMPLATE } from './arm'
-import { cloneCommand, createCommand, launchCommand, MAX_COMMAND_BYTES, MAX_PROMPT_BYTES, START_FILES_FOLDER, validAgent, type StartCommand } from './command'
+import { cloneCommand, MAX_COMMAND_BYTES, MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, promptFor, START_FILES_FOLDER, validAgent, type StartCommand } from './command'
 
 const FAKE_ORCA = '#!/bin/sh\nfor arg in "$@"; do printf \'%s\\0\' "$arg"; done > "$ORCA_ARGV_OUT"\n'
 const ID = '0123456789abcdef01234567'
@@ -66,16 +66,19 @@ function inShell(argv: string[], built: StartCommand, options: { typed?: boolean
   }
 }
 
-const create = (full: string) => createCommand({ fileId: ID, branch: 'feature/12-x', agent: 'claude', prompts: { full, short: 'short prompt' } })
-const launch = (full: string) => launchCommand({ fileId: ID, workspaceId: "repo::/repos/it's here", agent: 'claude', prompts: { full, short: 'short prompt' } })
+const ADDED = '/repos/web'
+const add = ({ full = 'Full prompt', branch = 'feature/12-x', fileId = ID }: { full?: string; branch?: string; fileId?: string } = {}) =>
+  cloneCommand({ fileId, url: null, folder: ADDED, branch, agent: 'claude', prompts: { full, short: 'short prompt' } })
+const create = (full: string) => add({ full })
+const createdArgv = (full: string, branch = 'feature/12-x') =>
+  ['worktree', 'create', '--repo', `path:${ADDED}`, '--name', branch, '--branch', branch, '--agent', 'claude', '--prompt', sent(full), '--setup', 'skip', '--no-parent', '--activate']
 
 test('the command is one short line that holds no item text', () => {
   for (const full of [...HOSTILE, 'x '.repeat(40_000)]) {
-    for (const built of [create(full), launch(full)]) {
-      assert.ok(built)
-      assert.match(built.command, /^[A-Za-z0-9 ._/=$()~&"-]+$/, JSON.stringify(full).slice(0, 80))
-      assert.ok(Buffer.byteLength(built.command) <= 400, `${Buffer.byteLength(built.command)} bytes`)
-    }
+    const built = create(full)
+    assert.ok(built)
+    assert.match(built.command, /^[A-Za-z0-9 ._/=$()~&"-]+$/, JSON.stringify(full).slice(0, 80))
+    assert.ok(Buffer.byteLength(built.command) <= 600, `${Buffer.byteLength(built.command)} bytes`)
   }
 })
 
@@ -86,84 +89,53 @@ test('Orca types the command as one raw line, never as a bracketed paste', () =>
   assert.equal(orcaTypes(built.command, false), `${built.command}\r`)
 })
 
-test('createCommand reads the prompt from its start file, then creates the worktree and starts the agent', () => {
-  assert.deepEqual(createCommand({ fileId: ID, branch: 'feature/1204-add-filters', agent: 'claude', prompts: PROMPTS }), {
-    command:
-      `ado_prompt=$(command cat ${FOLDER}/${ID}.prompt) && ` +
-      'orca worktree create --name feature/1204-add-filters --branch feature/1204-add-filters --agent claude --prompt "$ado_prompt" --no-parent --activate && exit',
-    files: { [`${ID}.prompt`]: 'Full prompt' },
-    shortened: false
-  })
-})
-
-test('launchCommand reads the worktree and the prompt from start files, by id or by identity as Orca lists it', () => {
-  assert.deepEqual(launchCommand({ fileId: ID, workspaceId: 'repo-web::/repos/web-1204', agent: 'codex', prompts: PROMPTS }), {
-    command:
-      `ado_worktree=$(command cat ${FOLDER}/${ID}.worktree) && ado_prompt=$(command cat ${FOLDER}/${ID}.prompt) && ` +
-      'orca agent launch --agent codex --worktree "$ado_worktree" --prompt "$ado_prompt" --focus && exit',
-    files: { [`${ID}.worktree`]: 'id:repo-web::/repos/web-1204', [`${ID}.prompt`]: 'Full prompt' },
-    shortened: false
-  })
-  assert.equal(launchCommand({ fileId: ID, workspaceId: 'identity:abc-123', agent: 'codex', prompts: PROMPTS })?.files[`${ID}.worktree`], 'identity:abc-123')
-})
-
 test('every POSIX shell, typed or run, hands the CLI the exact values, and no item text runs', () => {
   for (const shell of POSIX_SHELLS) {
     for (const full of HOSTILE) {
       const label = `${shell.name}: ${JSON.stringify(full)}`
       const created = create(full)
-      const launched = launch(full)
-      assert.ok(created && launched)
-      assert.deepEqual(inShell(shell.argv, created, { typed: shell.typed }), {
-        argv: ['worktree', 'create', '--name', 'feature/12-x', '--branch', 'feature/12-x', '--agent', 'claude', '--prompt', sent(full), '--no-parent', '--activate'],
-        pwned: false
-      }, label)
-      assert.deepEqual(inShell(shell.argv, launched, { typed: shell.typed }), {
-        argv: ['agent', 'launch', '--agent', 'claude', '--worktree', "id:repo::/repos/it's here", '--prompt', sent(full), '--focus'],
-        pwned: false
-      }, label)
+      assert.ok(created)
+      assert.deepEqual(inShell(shell.argv, created, { typed: shell.typed }), { argv: createdArgv(full), pwned: false }, label)
     }
   }
 })
 
 test('a start file that is gone stops the command before the CLI runs', () => {
   for (const shell of POSIX_SHELLS) {
-    for (const built of [create(HOSTILE[0]), launch(HOSTILE[0])]) {
-      assert.ok(built)
-      assert.deepEqual(inShell(shell.argv, built, { typed: shell.typed, withoutFiles: true }), { argv: null, pwned: false }, shell.name)
-    }
+    const built = create(HOSTILE[0])
+    assert.ok(built)
+    assert.deepEqual(inShell(shell.argv, built, { typed: shell.typed, withoutFiles: true }), { argv: null, pwned: false }, shell.name)
   }
 })
 
 test('a shell without $(…), such as tcsh or csh, refuses the command before anything runs', () => {
   for (const shell of [['/bin/tcsh', '-f', '-c'], ['/bin/csh', '-f', '-c']]) {
     for (const full of HOSTILE) {
-      for (const built of [create(full), launch(full)]) {
-        assert.ok(built)
-        assert.deepEqual(inShell(shell, built), { argv: null, pwned: false }, `${shell[0]}: ${JSON.stringify(full)}`)
-      }
+      const built = create(full)
+      assert.ok(built)
+      assert.deepEqual(inShell(shell, built), { argv: null, pwned: false }, `${shell[0]}: ${JSON.stringify(full)}`)
     }
   }
 })
 
 test('control characters, CSI included, become spaces in the file, and trailing newlines go', () => {
   const created = create('a\u0003b\u0015c\u001b[2Jd\te\rf\u007fg\u0085h\u009B2Ji\u0000j\nk\n\n')
-  assert.deepEqual(created?.files, { [`${ID}.prompt`]: 'a b c [2Jd e f g h 2Ji j\nk' })
+  assert.equal(created?.files[`${ID}.prompt`], 'a b c [2Jd e f g h 2Ji j\nk')
 })
 
 test('a branch or agent that is not a plain word goes through a file too, so no value is ever shell syntax', () => {
   const branch = "it's; touch PWNED"
-  const created = createCommand({ fileId: ID, branch, agent: 'claude', prompts: PROMPTS })
+  const created = add({ branch })
   assert.ok(created)
   assert.ok(!created.command.includes("'") && !created.command.includes(';'))
-  assert.deepEqual(inShell(['/bin/bash', '-c'], created).argv?.slice(2, 6), ['--name', branch, '--branch', branch])
+  assert.deepEqual(inShell(['/bin/bash', '-c'], created).argv?.slice(4, 8), ['--name', branch, '--branch', branch])
 })
 
 test('every branch the template gives is a plain word, written into the command as it is', () => {
   for (const title of HOSTILE) {
     for (const template of ['feature/{id}-{slug}', '{slug}', "users/o'neil/{id} $(x)", '-x/{id}', '_{id}.lock']) {
       const branch = branchFor(template, { id: 12, title })
-      const created = createCommand({ fileId: ID, branch, agent: 'claude', prompts: PROMPTS })
+      const created = add({ branch })
       assert.ok(created?.command.includes(` --branch ${branch} `), `${template} ${JSON.stringify(title)}`)
       assert.match(branch, /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/)
     }
@@ -179,27 +151,24 @@ test('validAgent takes agent names only, never one that looks like a flag', () =
 
 test('the prompt file holds up to 100,000 bytes, and a longer prompt is replaced by the short one', () => {
   const fits = 'é'.repeat(MAX_PROMPT_BYTES / 2)
-  assert.deepEqual(create(fits)?.files, { [`${ID}.prompt`]: fits })
+  assert.equal(create(fits)?.files[`${ID}.prompt`], fits)
   assert.equal(create(fits)?.shortened, false)
-  assert.deepEqual(create(`${fits}x`)?.files, { [`${ID}.prompt`]: 'short prompt' })
+  assert.equal(create(`${fits}x`)?.files[`${ID}.prompt`], 'short prompt')
   assert.equal(create(`${fits}x`)?.shortened, true)
   assert.equal(create(`${fits}x`)?.command, create('a b')?.command, 'the prompt never changes the command')
 })
 
-test('a command of up to 1,000 bytes is built, and a longer one is not', () => {
-  const base = createCommand({ fileId: ID, branch: 'b', agent: 'claude', prompts: PROMPTS })
-  assert.ok(base)
-  const room = MAX_COMMAND_BYTES - Buffer.byteLength(base.command)
-  const branch = (extra: number) => `b${'x'.repeat(extra)}`
-  const fits = createCommand({ fileId: ID, branch: branch(Math.floor(room / 2)), agent: 'claude', prompts: PROMPTS })
-  assert.ok(fits && Buffer.byteLength(fits.command) <= MAX_COMMAND_BYTES && Buffer.byteLength(fits.command) >= MAX_COMMAND_BYTES - 1)
-  assert.equal(createCommand({ fileId: ID, branch: branch(Math.floor(room / 2) + 1), agent: 'claude', prompts: PROMPTS }), null)
-  assert.equal(launchCommand({ fileId: ID, workspaceId: 'w', agent: 'a'.repeat(64), prompts: PROMPTS }) !== null, true)
+test('on Windows the prompt holds up to 24,000 bytes, since the host passes it on a command line', () => {
+  const fits = 'é'.repeat(MAX_WINDOWS_PROMPT_BYTES / 2)
+  const prompts = (full: string) => ({ full, short: 'short prompt' })
+  assert.deepEqual(promptFor(prompts(fits), 'win32'), { prompt: fits, shortened: false })
+  assert.deepEqual(promptFor(prompts(`${fits}x`), 'win32'), { prompt: 'short prompt', shortened: true })
+  assert.deepEqual(promptFor(prompts(`${fits}x`), 'darwin'), { prompt: `${fits}x`, shortened: false })
 })
 
 test('only a hex id names the start files', () => {
   for (const fileId of ['', 'ABC', '../x', 'a b', '0123456789abcdef0123456', '0123456789abcdef012345678', '0123456789ABCDEF01234567']) {
-    assert.throws(() => createCommand({ fileId, branch: 'b', agent: 'claude', prompts: PROMPTS }), /start file id/)
+    assert.throws(() => add({ fileId }), /start file id/)
   }
 })
 

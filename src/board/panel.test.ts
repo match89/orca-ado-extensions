@@ -607,7 +607,7 @@ test("the footer's start buttons are off while one of the panel's writes runs", 
     const t = setup()
     t.panel.open(STORY, 'pointer')
     t.answer(story(7))
-    t.lookups[0].resolve({ workspace: null, unsupported: null })
+    t.lookups[0].resolve({ workspace: null })
     await settle()
     assert.equal(t.footButton('Start a workspace and agent').disabled, false)
 
@@ -886,7 +886,7 @@ test('adding a task clears the draft, and a refusal keeps it', async () => {
 })
 
 const BRANCH = 'feature/4211-add-vehicle-search-filters'
-const SENT: StartWorkResult = { status: 'sent', branch: BRANCH, repo: 'web-app', agent: 'Claude', workspace: { id: 'wt-4211', name: BRANCH }, shortened: false, clone: null }
+const SENT: StartWorkResult = { status: 'sent', branch: BRANCH, repo: 'web-app', agent: 'Claude', workspace: { id: 'wt-4211', name: BRANCH }, shortened: false, clone: { folder: '~/orca/repos/web-app', fresh: true, setupSkipped: false } }
 
 test('swapping or closing the panel disposes its start', async () => {
   await withFakeDom(async () => {
@@ -894,7 +894,7 @@ test('swapping or closing the panel disposes its start', async () => {
     t.panel.open(STORY, 'pointer')
     assert.deepEqual(t.lookups.map(entry => entry.input), [{ org: 'contoso', id: STORY }])
     t.answer(story(7))
-    t.lookups[0].resolve({ workspace: null, unsupported: null })
+    t.lookups[0].resolve({ workspace: null })
     await settle()
     fire(t.footButton('Start a workspace and agent'), 'click')
     assert.deepEqual(t.works.map(entry => entry.input), [{ org: 'contoso', id: STORY, board: BOARD }])
@@ -906,7 +906,7 @@ test('swapping or closing the panel disposes its start', async () => {
     assert.equal(t.timeouts.size, 0, 'a swap disposes the start')
     assert.deepEqual(t.lookups.map(entry => entry.input.id), [STORY, OTHER])
     t.answer(details({ item: item(OTHER, { rev: 2 }), readAt: NOW }))
-    t.lookups[1].resolve({ workspace: null, unsupported: null })
+    t.lookups[1].resolve({ workspace: null })
     await settle()
     t.panel.workspaceReady({ org: 'contoso', itemId: STORY, workspaceId: 'wt-4211', branch: BRANCH })
     assert.equal(textOf(t.foot()).includes(BRANCH), false, "the swapped-out item's events are ignored")
@@ -921,7 +921,7 @@ test('swapping or closing the panel disposes its start', async () => {
 
     t.panel.open(STORY, 'pointer')
     t.answer(story(7))
-    t.lookups[2].resolve({ workspace: null, unsupported: null })
+    t.lookups[2].resolve({ workspace: null })
     await settle()
     fire(t.footButton('Start a workspace and agent'), 'click')
     t.panel.dispose()
@@ -936,12 +936,12 @@ test("the board's events reach the open panel's start", async () => {
     const t = setup()
     t.panel.open(STORY, 'pointer')
     t.answer(story(7))
-    t.lookups[0].resolve({ workspace: null, unsupported: null })
+    t.lookups[0].resolve({ workspace: null })
     await settle()
     fire(t.footButton('Start a workspace and agent'), 'click')
     t.works[0].resolve(SENT)
     await settle()
-    assert.match(textOf(t.foot()), /Creating feature\/4211-add-vehicle-search-filters in web-app\./)
+    assert.match(textOf(t.foot()), /Cloning web-app into ~\/orca\/repos\/web-app, then creating feature\/4211-add-vehicle-search-filters\./)
     assert.equal(t.footButton('Start a workspace and agent').disabled, true)
 
     t.panel.workspaceReady({ org: 'contoso', itemId: STORY, workspaceId: 'wt-4211', branch: BRANCH })
@@ -966,7 +966,7 @@ const TARGETS: CloneTargets = {
 }
 
 async function offered(t: ReturnType<typeof setup>, repos: StartRepos, id = STORY, at = 0): Promise<void> {
-  t.lookups[at].resolve({ workspace: null, unsupported: null })
+  t.lookups[at].resolve({ workspace: null })
   await settle()
   t.repoLists[at].resolve(repos)
   await settle()

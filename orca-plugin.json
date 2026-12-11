@@ -44,7 +44,7 @@
   "repository": "https://github.com/kloppers-labs/orca-azure-devops",
   "homepage": "https://github.com/kloppers-labs/orca-azure-devops",
   "engines": {
-    "orca": ">=1.4.256"
+    "orca": ">=1.4.304"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -311,7 +311,13 @@
       "kind": "workspace:write"
     },
     {
+      "kind": "workspace:create"
+    },
+    {
       "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
     },
     {
       "kind": "terminal:send"

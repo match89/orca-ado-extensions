@@ -1,9 +1,9 @@
 import { assert, test } from 'orca/testing'
 import { unsupportedShell } from './shell'
 
-const ON_WINDOWS = "Starting a workspace or an agent from an item isn't supported on Windows yet."
-const OTHER_SYSTEM = 'Starting a workspace or an agent from an item works on macOS and Linux only for now.'
-const ONLY_BASH_ZSH = 'Starting a workspace or an agent from an item works with the bash and zsh shells only for now.'
+const ON_WINDOWS = "Cloning a repository from an item isn't supported on Windows yet."
+const OTHER_SYSTEM = 'Cloning a repository from an item works on macOS and Linux only for now.'
+const ONLY_BASH_ZSH = 'Cloning a repository from an item works with the bash and zsh shells only for now.'
 
 test('bash and zsh on macOS and Linux are supported, wherever they are installed', () => {
   for (const shell of ['/bin/zsh', '/bin/bash', '/opt/homebrew/bin/zsh', '/usr/local/bin/bash', ' /bin/zsh\n', '/usr/bin/ZSH']) {
