@@ -24,6 +24,7 @@ import { createSavedTables } from './data/saved-tables'
 import { NETWORK } from './messages'
 import { createNetwork, watchNetwork, type NetworkPorts } from './net/network'
 import { registerOrgHandlers } from './org-handlers'
+import { registerSprintHandlers } from './sprints/handlers'
 import { createRunActions } from './pipelines/actions'
 import { registerPipelineHandlers } from './pipelines/handlers'
 import { createNotifier, type Shown } from './pipelines/notify'
@@ -340,6 +341,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   host.panels.handle('plugin.ping', () => ({ version: manifest.version }))
   registerOrgHandlers(host, connections, http)
   registerWorkHandlers(host, { boards, http, call })
+  registerSprintHandlers(host, { http, orgs: () => connections.list(), call })
   registerPrHandlers(host, { prs, actions: prActions })
   registerReviewHandlers(host, {
     reviews,

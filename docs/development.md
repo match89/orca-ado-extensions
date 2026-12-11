@@ -138,7 +138,7 @@ Microsoft sign-in and network:
 
 Panel overhaul:
 
-- Each of the four tabs at 360 px in light and dark, with real data.
+- Each of the five tabs at 360 px in light and dark, with real data.
 - PRs and Pipelines: every card's project is visible without opening it, a project with several repositories splits and one with a single repository stays flat, and the project and repository pickers survive a reload.
 - Child tasks on a real board: every task of yours sits under its parent or in **No parent** and nothing that showed before is missing, a parent that isn't yours is dimmed in its column, a task under a task, a parent you can't read, whether a bug counts as a task on a team that handles bugs as tasks, and the message when the child read fails.
 - Swimlanes: **Columns** and **Lanes** on a board with swimlanes and **Lanes** on one without, each card in the lane Azure DevOps puts it in, and the unnamed lane as **Default lane**.

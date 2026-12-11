@@ -71,6 +71,16 @@
         "frame": "isolated"
       },
       {
+        "id": "sprint",
+        "title": "Azure DevOps sprint",
+        "extensions": [
+          ".adosprint"
+        ],
+        "entry": "src/sprint/sprint.html",
+        "priority": "default",
+        "frame": "isolated"
+      },
+      {
         "id": "run",
         "title": "Azure DevOps run",
         "extensions": [
@@ -86,6 +96,11 @@
         "id": "board",
         "title": "Azure DevOps board",
         "extension": ".adoboard"
+      },
+      {
+        "id": "sprint",
+        "title": "Azure DevOps sprint",
+        "extension": ".adosprint"
       }
     ],
     "commands": [

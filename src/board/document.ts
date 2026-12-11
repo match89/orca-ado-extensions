@@ -37,7 +37,7 @@ export async function followDocument(doc: EditorDocumentApi, screen: BoardScreen
   doc.onDidChange(next => show(textOf(next)))
 }
 
-async function remember(doc: EditorDocumentApi, text: string): Promise<string | null> {
+export async function remember(doc: EditorDocumentApi, text: string): Promise<string | null> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const { version } = await doc.get()

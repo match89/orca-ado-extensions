@@ -31,6 +31,8 @@ import { acceptPrs, hidePrs, syncPrs } from './prs/state'
 import { syncShare } from './share/state'
 import { watchVisibility } from './visibility'
 import { syncWiki } from './wiki/state'
+import { SprintTab } from './sprint/sprint-tab'
+import { syncSprint } from './sprint/state'
 import { WikiTab } from './wiki/wiki-tab'
 import { acceptAgentWorking, acceptWorkspaceReady } from './work/item-start'
 import { acceptChange, hideWork, syncWork } from './work/state'
@@ -107,6 +109,7 @@ export function TabBody(props: { tab: string }): OrcaNode {
   if (read(tab) !== props.tab) return null
   const org = currentOrg(read(orgs), read(activeOrg))
   if (org && props.tab === 'work') return <WorkTab org={org} />
+  if (org && props.tab === 'sprint') return <SprintTab org={org} />
   if (org && props.tab === 'pipelines') return <PipelinesTab org={org} />
   if (org && props.tab === 'prs') return <PrsTab org={org} />
   if (org && props.tab === 'wiki') return <WikiTab org={org} />
@@ -244,6 +247,7 @@ export default function Panel(): OrcaNode {
   const editing = shown === 'settings' ? all.find(item => item.org === read(settingsOrg)) : undefined
   const onScreen = loaded.status === 'ready' && shown !== 'setup' && !editing
   syncWork(org, onScreen)
+  syncSprint(org, onScreen)
   syncPrs(org, onScreen)
   syncPipelines(org, onScreen)
   syncShare(org?.org ?? null)

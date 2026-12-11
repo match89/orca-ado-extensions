@@ -280,7 +280,7 @@ test('an error state offers to reconnect or sign out', async () => {
   assert.ok(panel.find({ text: 'Sign out' }))
 })
 
-test('connected shows who is signed in, a success badge and the four tabs', async () => {
+test('connected shows who is signed in, a success badge and the five tabs', async () => {
   await open([org('contoso')])
   assert.ok(panel.find({ text: 'signed in as ada@contoso.com' }))
   const badge = panel.find({ type: 'Badge' })
@@ -294,7 +294,7 @@ test('connected shows who is signed in, a success badge and the four tabs', asyn
   const tabs = panel.find({ type: 'Tabs' })
   assert.deepEqual(
     panel.findAll({ type: 'Tab' }).map(tab => tab.props?.label),
-    ['Work', 'Pipelines', 'PRs', 'Wiki']
+    ['Work', 'Sprint', 'Pipelines', 'PRs', 'Wiki']
   )
   assert.equal(tabs?.props?.value, 'work')
   await panel.select({ type: 'Tabs' }, 'wiki')

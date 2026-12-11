@@ -2,6 +2,7 @@ import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from '.
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
+import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates } from './shared/sprints'
 import type { ConnectFailure, ConnectionMethod, Identity, OrgStatus } from './shared/types'
 import type { DraftSummary, WikiHit, WikiLevel, WikiPage, WikiPageRef, WikiRef, WikiResult } from './shared/wiki'
 import type { ArmIdentity, Assignee, BoardConfig, CloneTargets, DetailTask, ItemWorkspace, MoveTarget, RepoPick, StartAgentResult, StartRepos, StartWorkResult, WorkComment, WorkItemDetails, WorkItemSummary, WorkSnapshot } from './shared/work'
@@ -17,6 +18,13 @@ declare module 'orca' {
     'ado.teams': { input: { org: string; projectId: string }; output: { id: string; name: string }[] }
     'orgs.setBoards': { input: { org: string; projectId: string; teamId: string }; output: OrgStatus }
     'orgs.setCodeProjects': { input: { org: string; projects: 'all' | string[] }; output: OrgStatus }
+    'sprint.list': { input: { org: string; projectId: string; teamId: string }; output: Sprint[] }
+    'sprint.items': { input: { org: string; projectId: string; teamId: string; sprintId: string }; output: SprintItems }
+    'sprint.states': { input: { org: string; projectId: string; types: string[] }; output: TypeStates }
+    'sprint.item': { input: { org: string; projectId: string; id: number }; output: SprintItemDetail }
+    'sprint.save': { input: { org: string; projectId: string; id: number; rev: number; changes: SprintItemChanges }; output: SprintItemDetail }
+    'sprint.move': { input: { org: string; projectId: string; id: number; rev: number; state: string }; output: { rev: number } }
+    'sprint.open': { input: { org: string; projectId: string; teamId: string }; output: { opened: boolean; message?: string } }
     'work.snapshot': { input: { org: string }; output: WorkSnapshot }
     'work.refresh': { input: { org: string }; output: WorkSnapshot }
     'work.details': { input: { org: string; id: number; board?: { teamId: string; boardId: string }; fresh?: boolean }; output: WorkItemDetails }
