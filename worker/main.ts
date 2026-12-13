@@ -336,7 +336,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     log,
     shell: { platform: process.platform, shell: process.env.SHELL },
     files: createStartFiles({ home, fs, now: Date.now, uid }),
-    later: (ms, run) => void setTimeout(run, ms).unref()
+    later: (ms, run) => void setTimeout(run, ms).unref(),
+    fs,
+    me: async org => (await connections.list()).find(status => status.org === org)?.account?.uniqueName ?? null
   })
   host.panels.handle('plugin.ping', () => ({ version: manifest.version }))
   registerOrgHandlers(host, connections, http)

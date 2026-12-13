@@ -1,3 +1,4 @@
+import type { ActionPreview, ItemActionInput, ItemActionResult, ItemActions } from './shared/actions'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
@@ -5,7 +6,7 @@ import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } fr
 import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates } from './shared/sprints'
 import type { ConnectFailure, ConnectionMethod, Identity, OrgStatus } from './shared/types'
 import type { DraftSummary, WikiHit, WikiLevel, WikiPage, WikiPageRef, WikiRef, WikiResult } from './shared/wiki'
-import type { ArmIdentity, Assignee, BoardConfig, CloneTargets, DetailTask, ItemWorkspace, MoveTarget, RepoPick, StartAgentResult, StartRepos, StartWorkResult, WorkComment, WorkItemDetails, WorkItemSummary, WorkSnapshot } from './shared/work'
+import type { ArmIdentity, Assignee, BoardConfig, CloneTargets, DetailTask, ItemWorkspace, MoveTarget, RepoPick, StartAgentResult, StartRefused, StartRepos, StartWorkResult, WorkComment, WorkItemDetails, WorkItemSummary, WorkSnapshot } from './shared/work'
 declare module 'orca' {
   interface PluginRequests {
     'plugin.ping': { input: {}; output: { version: string } }
@@ -63,6 +64,9 @@ declare module 'orca' {
     'work.startWork': { input: { org: string; id: number; board?: { teamId: string; boardId: string }; repo?: RepoPick }; output: StartWorkResult }
     'work.startAgent': { input: { org: string; id: number }; output: StartAgentResult }
     'work.openWorkspace': { input: { workspaceId: string }; output: { opened: true } }
+    'work.actions': { input: ItemActionInput; output: ItemActions }
+    'work.previewAction': { input: ItemActionInput & { key: string }; output: ActionPreview | StartRefused }
+    'work.runAction': { input: ItemActionInput & { key: string; hash: string; trust?: boolean }; output: ItemActionResult }
     'work.cancelWorkspace': { input: ArmIdentity | { org?: undefined }; output: { ok: true } }
     'ui.visibility': {
       input: {

@@ -31,7 +31,6 @@ import {
   cloneFolderTaken,
   cloneRootUnsafe,
   COMMAND_TOO_LONG,
-  CREATE_REFUSED,
   LINK_NOT_SAVED,
   NO_GIT,
   NO_ITEM_WORKSPACE,
@@ -50,7 +49,8 @@ import { branchFor } from './arm'
 import { cloneRoot, cloneUrlOf, folderKey, folderNameOf, folderState, prefersSsh, readyRoot, rootProblem, shownPath, type FolderDeps, type RootDeps } from './clone'
 import { cloneCommand, NEW_REPO_SETUP, PATH_CONTROL, promptFor, validAgent, type StartCommand } from './command'
 import { focusedWorkspace, isLocalWorkspace, listWorkspaces, type HostCall, type WorkspaceEntry } from './focused'
-import type { ItemRef, LinkStore } from './links'
+import { createItemWorkspace, launchItemAgent, projectIdOf, refusedCode, refuse } from './launch'
+import type { LinkStore } from './links'
 import { CLONE_CLAIM_MS, onItemBranch, PENDING_MS, type PendingLinks } from './pending'
 import { sameRepo, type AdoRepo, type RemoteSets } from './remotes'
 import { adoKey, defaultRepo, localRepos, prRepos, rankRepos, type LocalRepo } from './repo-candidates'
@@ -88,7 +88,7 @@ export interface StartDeps {
 type ItemInput = { org: string; id: number }
 type StartInput = ItemInput & { board?: BoardRef }
 type WorkInput = StartInput & { repo?: RepoPick }
-type Starting = Map<string, 'work' | 'agent'>
+export type Starting = Map<string, 'work' | 'agent'>
 
 interface Candidates { local: LocalRepo[]; repos: StartRepos; scope: ChoiceScope }
 
@@ -112,14 +112,11 @@ interface Reserved {
 
 export const MAX_CLONE_REPOS = 5_000
 
-const REFUSED_CODES: ReadonlySet<unknown> = new Set(['capability_denied', 'not_permitted', 'consent_required'])
-
-export function registerStartHandlers(orca: OrcaWorkerApi, deps: StartDeps): void {
+export function registerStartHandlers(orca: OrcaWorkerApi, deps: StartDeps, starting: Starting = new Map()): void {
   orca.panels.handle('work.itemWorkspace', input => itemWorkspace(deps, input))
   orca.panels.handle('work.startRepos', input => startRepos(deps, input))
   orca.panels.handle('work.cloneTargets', input => cloneTargets(deps, input))
   const sweep = sweeper(deps)
-  const starting: Starting = new Map()
   const holds: Holds = new Map()
   orca.panels.handle('work.startWork', input => {
     sweep()
@@ -148,7 +145,7 @@ async function itemWorkspace(deps: StartDeps, { org, id }: ItemInput): Promise<I
   return { workspace: found && refOf(found) }
 }
 
-async function exclusively<T>(deps: StartDeps, starting: Starting, item: ItemInput, kind: 'work' | 'agent', start: () => Promise<T>): Promise<T | StartRefused> {
+export async function exclusively<T>(deps: Pick<StartDeps, 'defaultAgent' | 'pending'>, starting: Starting, item: ItemInput, kind: 'work' | 'agent', start: () => Promise<T>): Promise<T | StartRefused> {
   const key = `${item.org}/${item.id}`
   const refused = refusal(deps, item, starting.get(key))
   if (refused) return refused
@@ -230,27 +227,14 @@ async function startPicked(deps: StartDeps, input: WorkInput, clone: Reserved | 
 }
 
 async function startInRepo(deps: StartDeps, start: Start, picked: LocalRepo): Promise<StartWorkResult> {
-  const target = runIn(picked, (await focusedWorkspace(deps.call, start.listed))?.id ?? null)
-  const projectId = target.projectId ?? picked.workspaces.find(entry => entry.projectId)?.projectId
+  const projectId = projectIdOf(picked, (await focusedWorkspace(deps.call, start.listed))?.id ?? null)
   if (!projectId) return refuse(NO_PROJECT, 'danger')
   await deps.choices.choose(start.scope, picked.key)
   const branch = branchFor(deps.branchTemplate(), start.details.item)
   const agent = deps.defaultAgent()
   const { prompt, shortened } = promptFor(promptsOf(start.details), deps.shell.platform)
-  const ref: ItemRef = { org: start.org, itemId: start.id }
-  // Holds the arm hook off this create; the create hook links the workspace if it runs first.
-  deps.pending.expect({ ...ref, branch })
-  let created: { workspaceId: string; terminalId?: string }
-  try {
-    created = await deps.call('workspace.create', { projectId, name: branch, agent, prompt, open: true })
-  } catch (error) {
-    return refusedBy(error)
-  } finally {
-    deps.pending.forget(ref)
-  }
-  deps.disarm()
-  if (created.terminalId) deps.pending.track(created.terminalId, ref)
-  await deps.links.link(created.workspaceId, ref).catch(() => deps.log(LINK_NOT_SAVED))
+  const created = await createItemWorkspace(deps, { projectId, branch, ref: { org: start.org, itemId: start.id }, agent: { agent, prompt } })
+  if ('status' in created) return created
   return { status: 'created', branch, repo: picked.name, agent, workspace: { id: created.workspaceId, name: branch }, shortened }
 }
 
@@ -362,19 +346,13 @@ async function startAgent(deps: StartDeps, { org, id }: ItemInput): Promise<Star
   if (!target) return refuse(NO_ITEM_WORKSPACE, 'warning')
   const agent = deps.defaultAgent()
   const { prompt, shortened } = promptFor(promptsOf(await deps.details(org, id)), deps.shell.platform)
-  let terminalId: string
-  try {
-    ;({ terminalId } = await deps.call('agent.launch', { workspaceId: target.id, agent, prompt }))
-  } catch (error) {
-    return refusedBy(error)
-  }
-  deps.pending.track(terminalId, { org, itemId: id })
-  deps.call('terminal.focus', { terminalId }).catch(() => undefined)
+  const launched = await launchItemAgent(deps, { workspaceId: target.id, agent, prompt, ref: { org, itemId: id } })
+  if ('status' in launched) return launched
   return { status: 'sent', agent, workspace: refOf(target), shortened }
 }
 
-async function workspaceOfItem(
-  deps: StartDeps,
+export async function workspaceOfItem(
+  deps: Pick<StartDeps, 'links' | 'branchTemplate' | 'log'>,
   listed: WorkspaceEntry[],
   { org, id }: ItemInput,
   item: () => Promise<{ id: number; title: string }>
@@ -396,7 +374,7 @@ async function workspaceOfItem(
   return found
 }
 
-function refusal(deps: StartDeps, { org, id }: ItemInput, busy: 'work' | 'agent' | undefined): StartRefused | null {
+function refusal(deps: Pick<StartDeps, 'defaultAgent' | 'pending'>, { org, id }: ItemInput, busy: 'work' | 'agent' | undefined): StartRefused | null {
   if (!validAgent(deps.defaultAgent())) return refuse(BAD_AGENT, 'danger')
   if (busy === 'agent') return refuse(AGENT_STARTING, 'warning')
   return busy === 'work' || deps.pending.expecting({ org, itemId: id }) ? refuse(STILL_CREATING, 'warning') : null
@@ -449,14 +427,6 @@ async function openTerminal(deps: StartDeps, workspaceId: string, itemId: number
   }
 }
 
-function refusedBy(error: unknown): StartRefused {
-  if (refusedCode(error)) return refuse(CREATE_REFUSED, 'danger')
-  throw error
-}
-
-function refusedCode(error: unknown): boolean {
-  return REFUSED_CODES.has((error as { code?: unknown } | null)?.code)
-}
 
 async function present({ fs }: FolderDeps, folder: string): Promise<boolean> {
   try {
@@ -489,10 +459,7 @@ function promptsOf(details: WorkItemDetails) {
   return { full: itemPrompt(details), short: shortPrompt(details) }
 }
 
-function refOf(entry: WorkspaceEntry): WorkspaceRef {
+export function refOf(entry: WorkspaceEntry): WorkspaceRef {
   return { id: entry.id, name: entry.name }
 }
 
-function refuse(message: string, tone: StartRefused['tone']): StartRefused {
-  return { status: 'refused', message, tone }
-}

@@ -29,6 +29,7 @@ import {
 } from '../../shared/start-flow'
 import type { CloneTargets, WorkItemSummary, WorkspaceRef } from '../../shared/work'
 import { LONG_WAIT, messageOf } from '../state'
+import { placeActions, resetActions } from './item-actions'
 import { openItem } from './state'
 
 type Lookup = { status: 'loading' } | { status: 'ready'; workspace: WorkspaceRef | null }
@@ -71,6 +72,21 @@ function waitFor(next: Waiting): void {
 
 function linkWorkspace(workspace: WorkspaceRef): void {
   set(lookup, { status: 'ready', workspace })
+  tellActions()
+}
+
+/** Lets the actions list follow the workspace and the picked repo, which decide where actions are read from. */
+function tellActions(): void {
+  const open = read(openItem)
+  const found = read(lookup)
+  if (!open || found.status !== 'ready') return
+  const shown = found.workspace ? null : read(picker)
+  const pick = shown && pickOf(shown)
+  placeActions(open.org, open.id, { hasWorkspace: found.workspace !== null, repo: pick?.kind === 'orca' ? pick.key : undefined })
+}
+
+export function linkItemWorkspace(org: string, id: number, workspace: WorkspaceRef): void {
+  if (isOpen(org, id)) linkWorkspace(workspace)
 }
 
 export function resetStart(org: string, id: number): void {
@@ -81,6 +97,7 @@ export function resetStart(org: string, id: number): void {
   set(setupSkipped, false)
   set(picker, null)
   set(busy, false)
+  resetActions()
   void lookUp(org, id)
 }
 
@@ -92,6 +109,7 @@ async function lookUp(org: string, id: number): Promise<void> {
   } catch {
     if (isOpen(org, id)) set(lookup, { status: 'ready', workspace: null })
   }
+  if (isOpen(org, id)) tellActions()
 }
 
 async function askRepos(org: string, id: number): Promise<void> {
@@ -103,6 +121,7 @@ function showPicker(org: string, id: number, next: Picker): void {
   const current = read(picker)
   set(picker, next)
   if (next !== current && next.mode === 'clone' && next.targets === 'loading') void readTargets(org, id)
+  tellActions()
 }
 
 function changePicker(org: string, id: number, change: (current: Picker) => Picker): void {

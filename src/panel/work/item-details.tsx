@@ -29,7 +29,8 @@ import { recordOwn, withOwn, type OwnComments } from '../../shared/own-comments'
 import type { WorkItemDetails } from '../../shared/work'
 import { foldedAfter } from '../folds'
 import { messageOf } from '../state'
-import { resetStart, StartSection } from './item-start'
+import { ActionsSection } from './item-actions'
+import { linkItemWorkspace, resetStart, StartSection } from './item-start'
 import { openItem } from './state'
 
 type Loaded = { status: 'loading' } | { status: 'ready'; details: WorkItemDetails; message?: string } | { status: 'failed'; message: string }
@@ -264,6 +265,7 @@ function Body({ org, details }: { org: string; details: WorkItemDetails }): Orca
         <NoticeFor section="link" />
       </Stack>
       <StartSection org={org} item={item} disabled={busy} />
+      <ActionsSection org={org} id={item.id} disabled={busy} onCreated={workspace => linkItemWorkspace(org, item.id, workspace)} />
     </Stack>
   )
 }

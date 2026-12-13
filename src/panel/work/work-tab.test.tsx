@@ -52,8 +52,10 @@ const NO_REPO_LIST = () => {
   throw hostError('unavailable', 'Orca is busy.')
 }
 
+const NO_ACTIONS = { actions: [], problems: [] }
+
 async function open(snapshot: MockRequests['work.snapshot'], more: MockRequests = {}, options: OpenOptions = {}) {
-  const mounted = await mountPanel(options.orgs ?? [org('contoso')], { 'work.snapshot': snapshot, 'work.startRepos': NO_REPO_LIST, ...more }, options)
+  const mounted = await mountPanel(options.orgs ?? [org('contoso')], { 'work.snapshot': snapshot, 'work.startRepos': NO_REPO_LIST, 'work.actions': NO_ACTIONS, ...more }, options)
   panel = mounted.panel
   return mounted.host
 }
@@ -2441,4 +2443,35 @@ test('closing the panel hides the Work surface', async () => {
     { surface: 'work', org: 'contoso', visible: true },
     { surface: 'work', org: 'contoso', visible: false }
   ])
+})
+
+const IMPLEMENT_BUTTON = { key: 'project:implement', title: 'Implement', source: 'project', workspace: 'newBranch', hash: 'h1', trusted: false, confirm: true, warning: null } as const
+const REVIEW_BUTTON = { ...IMPLEMENT_BUTTON, key: 'project:review', title: 'Review', workspace: 'current', trusted: true, confirm: false } as const
+const IMPLEMENT_PREVIEW = { key: IMPLEMENT_BUTTON.key, title: 'Implement', hash: 'h1', trusted: false, agent: 'copilot', agentName: 'implementer', context: ['.orca-ado/context/implement-101/item.md'], prompt: 'Implement #101.', warning: null }
+
+test('an untrusted action shows its prompt first, and Trust and run starts it in a new workspace', async () => {
+  const host = await open(snapshotOf({ mine: [item(101)] }), {
+    'work.details': detailsOf(),
+    'work.startRepos': reposOf({ selected: WEB_APP }),
+    'work.actions': { actions: [IMPLEMENT_BUTTON, REVIEW_BUTTON], problems: [{ source: 'user', file: 'bad.md', message: 'title is required.' }] },
+    'work.previewAction': IMPLEMENT_PREVIEW,
+    'work.runAction': { status: 'created', branch: BRANCH, agent: 'copilot', workspace: CREATED_WS }
+  })
+  await openCard()
+  assert.equal(button('Review')?.disabled, true, 'a current-workspace action waits for a workspace')
+  assert.equal(calloutTitled('Implement'), undefined)
+  assert.ok(groups().includes('1 action file has a problem'))
+
+  await panel.press({ type: 'Button', text: 'Implement' })
+  assert.deepEqual(inputsTo(host, 'work.previewAction'), [{ org: 'contoso', id: 101, repo: WEB_APP, key: IMPLEMENT_BUTTON.key }])
+  assert.equal(panel.find({ type: 'CodeView' })?.props.code, 'Implement #101.')
+  assert.deepEqual(inputsTo(host, 'work.runAction'), [], 'nothing runs before the user agrees')
+
+  await panel.press({ type: 'Button', text: 'Trust and run' })
+  assert.deepEqual(inputsTo(host, 'work.runAction'), [{ org: 'contoso', id: 101, repo: WEB_APP, key: IMPLEMENT_BUTTON.key, hash: 'h1', trust: true }])
+  assert.equal(calloutTitled('Implement'), undefined, 'the preview closes')
+  assert.ok(startCallouts().some(callout => callout.tone === 'success' && callout.text.startsWith(`${BRANCH} is open, and copilot is starting "Implement".`)))
+  assert.equal(button('Start an agent')?.disabled, false, 'the new workspace is the item\'s workspace now')
+  assert.equal(button('Review')?.disabled, false)
+  assert.deepEqual(inputsTo(host, 'work.actions').at(-1), { org: 'contoso', id: 101 }, 'actions follow the workspace')
 })

@@ -1,5 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { carriesContext, itemLink, type ContextCache, type ItemInfo } from './agents'
+import type { AgentNames } from '../actions/agent-name'
 import type { Arm } from './arm'
 import type { LinkStore } from './links'
 import type { PendingLinks } from './pending'
@@ -12,6 +13,7 @@ export interface WorkspaceHookDeps {
   itemInfo: (org: string, itemId: number, signal: AbortSignal) => Promise<ItemInfo | null>
   timeout: (ms: number) => AbortSignal
   agentContext: () => boolean
+  agentNames: AgentNames
 }
 
 const ITEM_INFO_TIMEOUT_MS = 1_000
@@ -32,8 +34,10 @@ export function registerWorkspaceHooks(orca: OrcaWorkerApi, deps: WorkspaceHookD
     orca.panels.post('work.workspaceReady', { ...ref, workspaceId: event.workspaceId, branch: event.branch })
   })
 
-  orca.hooks.on('agent.launch.before', event => {
+  orca.hooks.on('agent.launch.before', (event, next) => {
     if (event.workspaceId && event.terminalId) deps.context.record(event.terminalId, event.workspaceId)
+    const command = deps.agentNames.commandFor(event)
+    return command === null ? undefined : next({ ...event, command })
   })
 
   orca.hooks.on('agent.prompt.before', async (event, next) => {

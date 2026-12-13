@@ -1,6 +1,7 @@
 import { assert, mountWorker, test } from 'orca/testing'
 import type { StorePort } from '../connections'
 import { drain, fakeTimeouts, memoryStore } from '../test-support'
+import { createAgentNames } from '../actions/agent-name'
 import { createContextCache, type ItemInfo } from './agents'
 import { createArm } from './arm'
 import { registerWorkspaceHooks, type WorkspaceHookDeps } from './hooks'
@@ -37,6 +38,7 @@ async function setup(over: Partial<WorkspaceHookDeps> = {}) {
     itemInfo: async (org, itemId) => (org === 'contoso' && itemId === 1204 ? INFO : null),
     timeout: timeouts.timeout,
     agentContext: () => state.agentContext,
+    agentNames: createAgentNames(() => now),
     ...over
   }
   const w = await mountWorker({ default: orca => registerWorkspaceHooks(orca, deps) }, { hooks: HOOKS, events: ['agent.status.changed'] })
@@ -313,4 +315,13 @@ test('the workspace of a terminal comes from agent.launch.before and status even
     assert.deepEqual(await w.hooks.fire('agent.prompt.before', prompt(unknown)), { kind: 'continue', event: prompt(unknown) }, unknown)
   }
   assert.deepEqual(await w.hooks.fire('agent.prompt.before', prompt('term-d')), prefixed('term-d'), 'from a status event')
+})
+
+test('an action launch gets its Copilot agent added to the command', async () => {
+  const agentNames = createAgentNames(() => T0)
+  const { w } = await setup({ agentNames })
+  const launch = (agent: string) => ({ agent, workspaceId: 'ws-new', workspaceKind: 'worktree', terminalId: 'term-a', command: `${agent} --yolo`, env: {} }) as const
+  agentNames.expect('ws-new', 'copilot', 'implementer')
+  assert.deepEqual(await w.hooks.fire('agent.launch.before', launch('copilot')), { kind: 'continue', event: { ...launch('copilot'), command: 'copilot --yolo --agent implementer' } })
+  assert.deepEqual(await w.hooks.fire('agent.launch.before', launch('copilot')), { kind: 'continue', event: launch('copilot') }, 'once only')
 })

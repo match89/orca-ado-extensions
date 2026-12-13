@@ -53,6 +53,20 @@ export const LINK_NOT_SAVED = "Couldn't save the link between a workspace and it
 export const PROMPT_NOT_SAVED = "Couldn't save the agent's prompt in ~/.orca-azure-devops/starts. Check that folder's permissions."
 export const START_FILES_NOT_REMOVED = "Couldn't remove a start file in ~/.orca-azure-devops/starts."
 export const READ_AT_LINK = 'Read the description and acceptance criteria at the link above.'
+export const ACTION_GONE = 'That action is gone or no longer applies to this item. The list has been refreshed.'
+export const ACTION_CHANGED = 'The action file changed since you saw it. Look at it again before running it.'
+export const ACTION_UNTRUSTED = 'Review this action and trust it before it runs.'
+export const ACTION_NEEDS_REPO = 'Choose a repository for the new workspace first.'
+export const ACTION_PROMPT_TOO_LONG = "This action's prompt is too long for Orca to send. Move text into context files."
+export const ACTION_NOT_LISTED = "Orca created the workspace but didn't list it, so no context was written and no agent started. Run the action again."
+export const CONTEXT_OUTSIDE = "The workspace's .orca-ado folder leads outside it or is in the way, so the action's context wasn't written."
+export function contextNotWritten(reason: string): string {
+  return `The action's context files couldn't be written, so the agent wasn't started: ${reason}`
+}
+export function agentNotFound(name: string, cli: string): string {
+  const places = cli === 'claude' ? '.claude/agents or ~/.claude/agents' : '.github/agents or ~/.copilot/agents'
+  return `Agent "${name}" isn't in ${places}, as far as the plugin can see.`
+}
 export const NOT_ON_WINDOWS = "Cloning a repository from an item isn't supported on Windows yet."
 export const ONLY_MAC_AND_LINUX = 'Cloning a repository from an item works on macOS and Linux only for now.'
 export const ONLY_BASH_AND_ZSH = 'Cloning a repository from an item works with the bash and zsh shells only for now.'

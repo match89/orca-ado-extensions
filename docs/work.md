@@ -119,6 +119,8 @@ The board's panel offers the same start in its footer, with the same buttons, me
 - While Orca creates the workspace, **Start a workspace and agent** is off, and while an agent starts, **Start an agent** is off. Each comes back when Orca answers, or after the 60-second message (10 minutes for a clone, until the workspace appears). A second request while the first is still on its way is refused too, with `An agent is already starting for this item.` for an agent. A start pressed again while the workspace is still being created, after reopening the item, says `This item's workspace is still being created. If Orca's terminal shows an error, try again in two minutes.`
 - With **Add work item context to agent prompts** on, the first prompt Orca sends to an agent in a linked workspace (a launch prompt, a task or an orchestration dispatch) starts with a link to the item. Prompts you type are never changed, and later prompts in the same terminal are left alone.
 
+Below them, the details show your [actions](actions.md): buttons from `.github/ado-actions` in the repository and from `~/.orca-azure-devops/actions` that start an agent with your own prompt and the item's details in files.
+
 ### Choosing the repository
 
 While the item has no workspace, the details show the repository the workspace is made in, above **Start a workspace and agent**. Any repository already in Orca on this computer can be chosen, not only one of the item's own project, so an item planned in a project without code can start in a repository of another project. **Clone from Azure DevOps…** clones one first.

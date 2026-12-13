@@ -3,6 +3,10 @@ import type { CodeRepos } from '../ado/code-projects'
 import type { BoardsService } from '../boards/service'
 import type { StorePort } from '../connections'
 import type { Entities } from '../data/entities'
+import { createAgentNames } from '../actions/agent-name'
+import { createActionTrust, type ActionFs } from '../actions/catalog'
+import { registerActionHandlers } from '../actions/runner'
+import type { DraftFs } from '../wiki/draft-files'
 import { createContextCache } from './agents'
 import type { Arm } from './arm'
 import type { FolderDeps, RootDeps } from './clone'
@@ -14,7 +18,7 @@ import type { RemoteSets } from './remotes'
 import { createRepoChoices } from './repo-for-item'
 import { watchWorkspaceSettings } from './settings'
 import type { ShellHost } from './shell'
-import { registerStartHandlers } from './start'
+import { registerStartHandlers, type Starting } from './start'
 import type { StartFiles } from './start-files'
 
 export interface WorkspaceHandlerDeps {
@@ -34,16 +38,20 @@ export interface WorkspaceHandlerDeps {
   log: (message: string) => void
   files: StartFiles
   later: (ms: number, run: () => void) => void
+  fs: ActionFs & DraftFs
+  me: (org: string) => Promise<string | null>
 }
 
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
-  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later }: WorkspaceHandlerDeps
+  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, me }: WorkspaceHandlerDeps
 ): Promise<void> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
   const context = createContextCache()
   const pending = createPendingLinks(Date.now)
+  const agentNames = createAgentNames(Date.now)
+  const starting: Starting = new Map()
   registerWorkspaceHooks(orca, {
     arm,
     links,
@@ -51,7 +59,8 @@ export async function registerWorkspaceHandlers(
     context,
     itemInfo: (org, itemId, signal) => boards.itemInfo(org, itemId, signal),
     timeout: ms => AbortSignal.timeout(ms),
-    agentContext: settings.agentContext
+    agentContext: settings.agentContext,
+    agentNames
   })
 
   orca.panels.handle('work.cancelWorkspace', input => {
@@ -83,5 +92,23 @@ export async function registerWorkspaceHandlers(
     disarm: () => arm.disarm(),
     files,
     later
-  })
+  }, starting)
+  registerActionHandlers(orca, {
+    call,
+    links,
+    pending,
+    log,
+    disarm: () => arm.disarm(),
+    remoteSets,
+    fs,
+    home,
+    platform: shell.platform,
+    trust: await createActionTrust(store),
+    agentNames,
+    item: async (org, id) => boards.cachedItem(org, id) ?? (await boards.details(org, id, { comments: false })).item,
+    details: (org, id, comments) => boards.details(org, id, { comments }),
+    me,
+    branchTemplate: settings.branchTemplate,
+    defaultAgent: settings.defaultAgent
+  }, starting)
 }
