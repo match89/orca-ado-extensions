@@ -115,7 +115,6 @@ export function TabBody(props: { tab: string }): OrcaNode {
   if (org && props.tab === 'sprint') return <SprintTab org={org} />
   if (org && props.tab === 'pipelines') return <PipelinesTab org={org} />
   if (org && props.tab === 'prs') return <PrsTab org={org} />
-  if (org && props.tab === 'wiki') return <WikiTab org={org} />
   return null
 }
 
@@ -233,14 +232,16 @@ function Header({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): Or
 
 function Hub({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): OrcaNode {
   const error = read(actionError)
-  if (org.state === 'connected' && showsItemDetails(org, read(tab))) {
-    // Outside Tabs and as tall as the panel, so only the details' body scrolls, under their header.
+  const current = read(tab)
+  const details = org.state === 'connected' && showsItemDetails(org, current)
+  if (details || (org.state === 'connected' && current === 'wiki')) {
+    // Outside Tabs and as tall as the panel, so only their body scrolls, under their header.
     return (
       <Box height="100%" gap="md">
         <Header org={org} all={all} />
         {error ? <Callout tone="danger">{error}</Callout> : null}
         <Workspace />
-        <ItemDetails org={org.org} />
+        {details ? <ItemDetails org={org.org} /> : <WikiTab org={org} />}
       </Box>
     )
   }

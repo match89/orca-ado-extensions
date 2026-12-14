@@ -236,7 +236,7 @@ test('the Wiki tab lists the wikis and the root pages', async () => {
   const search = panel.find(SEARCH_BOX)
   assert.deepEqual([search?.props.type, search?.props.labelHidden, search?.props.placeholder], ['search', true, 'Search the wiki'])
   const tree = panel.find(TREE)
-  assert.equal(tree?.props.maxHeight, 'lg')
+  assert.equal(tree?.props.maxHeight, 'none', 'the tab scrolls the tree, as tall as the panel')
   assert.deepEqual(keysOf(treeOf()), ROOT_PAGES)
   assert.deepEqual(
     treeOf().map(item => [item.label, item.icon, item.hasChildren === true]),

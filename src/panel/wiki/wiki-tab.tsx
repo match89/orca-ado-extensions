@@ -151,7 +151,7 @@ function Pages({ org, wiki }: { org: string; wiki: WikiRef }): OrcaNode {
         <Tree
           key={`pages-${read(treeKey)}`}
           label="Pages"
-          maxHeight="lg"
+          maxHeight="none"
           items={items}
           selected={selectedIn(items, { org, wiki })}
           expanded={open}
@@ -185,10 +185,12 @@ export function WikiTab({ org }: { org: OrgStatus }): OrcaNode {
   if (page && page.org === org.org) return <PageView />
   loadWikiWhenIdle(org.org)
   return (
-    <Stack gap="md">
+    <Box grow minHeight={0} gap="md">
       <Header org={org.org} />
-      <Drafts org={org.org} />
-      <Browse org={org.org} />
-    </Stack>
+      <Box grow minHeight={0} scroll="y" gap="md">
+        <Drafts org={org.org} />
+        <Browse org={org.org} />
+      </Box>
+    </Box>
   )
 }

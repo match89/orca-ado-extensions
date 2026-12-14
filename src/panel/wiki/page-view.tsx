@@ -116,10 +116,12 @@ export function PageView(): OrcaNode {
     )
   }
   return (
-    <Stack gap="sm">
+    <Box grow minHeight={0} gap="sm">
       <Header page={page} loading={load.status === 'loading'} />
       {load.status === 'failed' ? <Callout tone="danger">{load.message}</Callout> : null}
-      <Content page={page} />
-    </Stack>
+      <Box grow minHeight={0} scroll="y">
+        <Content page={page} />
+      </Box>
+    </Box>
   )
 }
