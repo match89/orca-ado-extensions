@@ -149,6 +149,13 @@
         "default": "feature/{id}-{slug}"
       },
       {
+        "key": "runBranchTemplate",
+        "title": "Branch name for fixing a run",
+        "description": "Used when a run action starts from a run of the repository's default branch. {pipeline} is the pipeline name, {runNumber} the run number, {runId} the run id and {branch} the run's branch.",
+        "type": "string",
+        "default": "fix/{pipeline}-{runNumber}"
+      },
+      {
         "key": "cloneFolder",
         "title": "Folder for new clones",
         "description": "Repositories cloned from Azure DevOps go here, each in a folder named after the repository.",

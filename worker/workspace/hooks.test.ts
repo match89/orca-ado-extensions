@@ -4,6 +4,7 @@ import { drain, fakeTimeouts, memoryStore } from '../test-support'
 import { createAgentNames } from '../actions/agent-name'
 import { createContextCache, type ItemInfo } from './agents'
 import { createArm } from './arm'
+import { createCreateGuard } from './create-guard'
 import { registerWorkspaceHooks, type WorkspaceHookDeps } from './hooks'
 import { createLinkStore, LINKS_KEY } from './links'
 import { createPendingLinks } from './pending'
@@ -39,6 +40,7 @@ async function setup(over: Partial<WorkspaceHookDeps> = {}) {
     timeout: timeouts.timeout,
     agentContext: () => state.agentContext,
     agentNames: createAgentNames(() => now),
+    creating: createCreateGuard(),
     ...over
   }
   const w = await mountWorker({ default: orca => registerWorkspaceHooks(orca, deps) }, { hooks: HOOKS, events: ['agent.status.changed'] })
@@ -106,6 +108,17 @@ test("a pull request arm leaves alone the worktree an item's start creates, name
   assert.deepEqual(await w.hooks.fire('workspace.create.before', named), { kind: 'continue', event: named }, "Orca's own create sends no branch")
   const itemCreate = { ...CREATE, branch: `${BRANCH}-2`, name: BRANCH }
   assert.deepEqual(await w.hooks.fire('workspace.create.before', itemCreate), { kind: 'continue', event: itemCreate })
+  assert.deepEqual(await w.hooks.fire('workspace.create.before', CREATE), { kind: 'continue', event: REVIEWING }, 'still armed')
+})
+
+test("an armed pull request leaves alone the worktree an action creates, but only while it creates", async () => {
+  const creating = createCreateGuard()
+  const { w, arm } = await setup({ creating })
+  arm.arm(PR_ARMED)
+  const named = { ...CREATE, name: 'fix/web-app-ci-7' }
+  const release = creating.hold(named.name)
+  assert.deepEqual(await w.hooks.fire('workspace.create.before', named), { kind: 'continue', event: named })
+  release()
   assert.deepEqual(await w.hooks.fire('workspace.create.before', CREATE), { kind: 'continue', event: REVIEWING }, 'still armed')
 })
 

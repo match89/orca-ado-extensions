@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { actionIdOf, readAction, render, type Variables } from './definition'
+import { actionIdOf, globMatches, readAction, render, type Variables } from './definition'
 
 const file = (yaml: string, body = 'Implement {{item.title}}. Context: {{contextDir}}.') => `---\n${yaml}\n---\n${body}\n`
 const BASIC = 'title: Implement\non: workItem\nworkspace: newBranch'
@@ -27,10 +27,26 @@ test('an action file becomes a definition with defaults', () => {
   assert.ok('action' in plain && plain.action.context.join() === 'item' && plain.action.agent.cli === null)
 })
 
-test('pull request and run actions are listed as coming later, not as mistakes', () => {
-  assert.equal(problemOf(file('title: Review\non: pullRequest\nworkspace: prSource')), 'on: pullRequest is supported in a later version.')
-  assert.equal(problemOf(file('title: Fix\non: workItem\nworkspace: runBranch')), 'workspace: runBranch is for a pull request or run action, supported in a later version.')
+test('pull request and run actions have their own workspaces, filters, context and variables', () => {
+  const pr = readAction('review.md', file('title: Review\non: pullRequest\nworkspace: prSource\nwhen:\n  role: reviewer\n  draft: false\n  target: [main, release/*]\ncontext: [pr, diff]', 'Review !{{pr.id}} into {{pr.target}}.'))
+  assert.ok('action' in pr && pr.action.on === 'pullRequest')
+  assert.deepEqual(pr.action.when, { role: 'reviewer', draft: false, repo: null, target: ['main', 'release/*'] })
+  const run = readAction('fix.md', file('title: Fix\non: run\nworkspace: runBranch\nwhen:\n  result: [failed, partiallySucceeded]\n  pipeline: web-*\ncontext: [failedLogs]', 'Fix {{run.pipeline}} {{run.number}}.'))
+  assert.ok('action' in run && run.action.on === 'run')
+  assert.deepEqual(run.action.when, { result: ['failed', 'partiallySucceeded'], pipeline: ['web-*'], branch: null })
+  assert.match(problemOf(file('title: Fix\non: workItem\nworkspace: runBranch')) ?? '', /^workspace must be newBranch or current for a work item/)
+  assert.match(problemOf(file('title: R\non: pullRequest\nworkspace: prSource\nwhen:\n  state: Active', 'Go.')) ?? '', /^when.state isn't a filter for a pull request/)
+  assert.match(problemOf(file('title: R\non: pullRequest\nworkspace: prSource\ncontext: [item]', 'Go.')) ?? '', /^context "item" isn't known for a pull request/)
+  assert.match(problemOf(file('title: R\non: run\nworkspace: runBranch\nwhen:\n  result: [green]', 'Go.')) ?? '', /^when.result "green" isn't known/)
+  assert.match(problemOf(file('title: R\non: run\nworkspace: runBranch'), 'r.md') ?? 'ok', /Unknown variable \{\{item.title\}\}/, 'variables belong to their kind')
   assert.equal(problemOf(file(`${BASIC}\noutput: reviewComments`)), 'output: reviewComments is supported in a later version.')
+})
+
+test('globs match whole names, ignoring case', () => {
+  assert.equal(globMatches('release/*', 'Release/2026.12'), true)
+  assert.equal(globMatches('web-?', 'web-a'), true)
+  assert.equal(globMatches('web', 'web-app'), false)
+  assert.equal(globMatches('a.b', 'axb'), false, 'only * and ? are special')
 })
 
 test('invalid action files say what is wrong', () => {
@@ -39,12 +55,12 @@ test('invalid action files say what is wrong', () => {
     ['a.md', file(`${BASIC}\nextra: 1`), /^Unknown key "extra"/],
     ['a.md', file(`title: ${'x'.repeat(61)}\non: workItem\nworkspace: newBranch`), /longer than 60/],
     ['a.md', file('on: workItem\nworkspace: newBranch'), /^title is required/],
-    ['a.md', file('title: T\non: workItem\nworkspace: elsewhere'), /^workspace must be newBranch or current/],
+    ['a.md', file('title: T\non: workItem\nworkspace: elsewhere'), /^workspace must be newBranch or current for a work item/],
     ['a.md', file(`${BASIC}\nagent:\n  cli: codex`), /^agent.cli must be copilot or claude/],
     ['a.md', file(`${BASIC}\nagent:\n  name: "x; rm -rf /"`), /^agent.name may hold/],
     ['a.md', file(`${BASIC}\ncontext: [item, secrets]`), /^context "secrets" isn't known/],
     ['a.md', file(`${BASIC}\nconfirm: yes`), /^confirm must be true or false/],
-    ['a.md', file(`${BASIC}\nwhen:\n  area: Web`), /^when.area isn't a work item filter/],
+    ['a.md', file(`${BASIC}\nwhen:\n  area: Web`), /^when.area isn't a filter for a work item/],
     ['a.md', file(BASIC, '   '), /prompt .* is empty/],
     ['a.md', file(BASIC, 'Read {{env.HOME}}'), /^Unknown variable \{\{env.HOME\}\}/]
   ]

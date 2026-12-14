@@ -3,6 +3,7 @@ import { fileRefOf } from '../shared/file-ref'
 import { messageOf, OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import type { FileRef, Issue, JobView, RunActionResult, RunView, StepView } from '../shared/pipelines'
 import { isActive, RUN_STATE_TEXT, RUN_STATE_TONE } from '../shared/runs'
+import { createActionsBar } from './actions-bar'
 import { plainText } from './ansi'
 import { appendChunk, earlierStart, errorLines, lastLine, nextHit, nextRead, searchHits, visibleIndexes, type LogBuffer } from './log-model'
 import { parseRunRef, type RunRef } from './ref'
@@ -71,6 +72,7 @@ const LOADING_LOG = 'Loading log…'
 
 const root = document.getElementById('app') as HTMLElement
 const toolbar = createToolbar({ watch: () => void watch(), rerun: () => void rerun(), cancel: () => void cancel(), disarm, open: openInAdo })
+const actions = createActionsBar()
 const banner = el('div', 'banner')
 const note = el('p', 'note muted')
 const body = el('main', 'body')
@@ -117,6 +119,7 @@ function paint(): void {
   }
   if (!body.contains(split)) body.replaceChildren(stages.node, approvalsSlot, split)
   const run = view.run
+  actions.sync({ kind: 'run', org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }, run.state)
   const watched = watchedOf(view, current.watch)
   toolbar.update({
     title: `${run.pipeline.name} ${run.runNumber}`,
@@ -560,7 +563,8 @@ function openRef(ref: RunRef): void {
     opened: new Map(),
     opening: new Set()
   }
-  root.replaceChildren(toolbar.node, banner, note, body)
+  actions.sync(null, '')
+  root.replaceChildren(toolbar.node, actions.node, banner, note, body, actions.dialog)
   reportVisibility()
   void loadView()
 }
@@ -571,6 +575,7 @@ function openText(text: string): void {
   const ref = parseRunRef(text)
   if (ref) return openRef(ref)
   state = null
+  actions.sync(null, '')
   reportVisibility()
   root.replaceChildren(el('p', 'muted pad', NOT_A_RUN))
 }

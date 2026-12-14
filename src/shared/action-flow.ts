@@ -1,4 +1,4 @@
-import type { ActionButton, ActionProblem, ItemActionResult } from './actions'
+import type { ActionButton, ActionProblem, ActionResult } from './actions'
 import type { StartNotice } from './start-flow'
 
 export const ACTION_LABELS = {
@@ -9,22 +9,24 @@ export const ACTION_LABELS = {
   prompt: 'Prompt',
   userAction: 'From your actions folder (~/.orca-azure-devops/actions)',
   trustNote: "Trusting remembers this file's exact content. If the file changes, you'll be asked again.",
-  needsRepo: 'Choose a repository above to run actions that create a workspace.',
-  needsWorkspace: 'Actions marked "current" run in the item\'s workspace. Start one first.'
+  reload: 'Reload actions',
+  show: 'Actions',
+  hide: 'Hide actions',
+  loading: 'Reading actions…',
+  none: 'No actions apply here. Actions live in .github/ado-actions in the repository, or in ~/.orca-azure-devops/actions.'
 } as const
 
-export interface ActionPlace { hasWorkspace: boolean; repo: string | undefined }
-
-export type Blocked = 'repo' | 'workspace' | null
-
-export function blockedBy(button: Pick<ActionButton, 'workspace'>, place: ActionPlace): Blocked {
-  if (place.hasWorkspace) return null
-  if (button.workspace === 'current') return 'workspace'
-  return place.repo === undefined ? 'repo' : null
+/** The distinct reasons buttons can't run here, in button order. */
+export function blockedLines(buttons: Pick<ActionButton, 'blocked'>[]): string[] {
+  return [...new Set(buttons.map(button => button.blocked).filter((reason): reason is string => reason !== null))]
 }
 
 export function agentLine(agent: string, agentName: string | null): string {
   return agentName ? `Agent: ${agent}, using ${agentName}` : `Agent: ${agent}`
+}
+
+export function placeLine(place: string): string {
+  return `Where: ${place}`
 }
 
 export function contextLine(files: string[]): string {
@@ -39,7 +41,7 @@ export function problemsTitle(count: number): string {
   return count === 1 ? '1 action file has a problem' : `${count} action files have problems`
 }
 
-export function actionNotice(title: string, result: ItemActionResult): StartNotice {
+export function actionNotice(title: string, result: ActionResult): StartNotice {
   switch (result.status) {
     case 'refused':
       return 'workspace' in result ? { tone: result.tone, text: result.message, show: result.workspace } : { tone: result.tone, text: result.message }

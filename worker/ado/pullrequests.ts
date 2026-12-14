@@ -91,6 +91,12 @@ export async function getPullRequest(http: AdoHttp, org: string, key: PrKey): Pr
   return data ?? malformed(MALFORMED.pullRequest)
 }
 
+/** The repository's default branch without `refs/heads/`, or null when it has none (an empty repository). */
+export async function repositoryDefaultBranch(http: AdoHttp, org: string, projectId: string, repoId: string): Promise<string | null> {
+  const { data } = await http.json<{ defaultBranch?: unknown }>({ org, project: projectId, path: `/_apis/git/repositories/${encodeURIComponent(repoId)}` })
+  return typeof data?.defaultBranch === 'string' && data.defaultBranch !== '' ? branchName(data.defaultBranch) : null
+}
+
 export async function pullRequestWorkItems(http: AdoHttp, org: string, key: PrKey): Promise<number[]> {
   const { data } = await http.json<{ value: { id: unknown }[] }>({
     org,

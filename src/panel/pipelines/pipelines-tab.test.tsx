@@ -268,7 +268,7 @@ test('a run card is a compact bordered box: state and pipeline with the age, the
   assert.deepEqual(chips.children?.map(child => textOf(child)), ['Build ✓'])
   assert.deepEqual(
     [actions.type, actions.props?.gap, actions.children?.map(child => (child as TreeSnapshot).type)],
-    ['Row', 'xs', ['Button', 'IconButton', 'IconButton']]
+    ['Row', 'xs', ['Button', 'IconButton', 'IconButton', 'Button']]
   )
   assert.deepEqual(rest, [])
   assert.equal(textOf(cardNode(302).children?.[1]), '20261105.302 · PR !77')
@@ -707,7 +707,7 @@ test('the actions row holds Open run, the Watch bell and an Open in Azure DevOps
   await open(runsSnapshotOf({ runs: [waitingRun(5, [approval]), runOf(7, { state: 'running', finishedAt: null })] }))
   for (const buildId of [5, 7]) {
     const row = rowWith(buildId, 'Open run')
-    assert.deepEqual(buttonsIn(row), [['Open run', 'xs', 'outline', undefined]], String(buildId))
+    assert.deepEqual(buttonsIn(row), [['Open run', 'xs', 'outline', undefined], ['Actions', 'xs', 'ghost', undefined]], String(buildId))
     assert.deepEqual(
       inside(row, { type: 'IconButton' }).map(button => [button.label, button.props.icon, button.props.size, button.props.variant]),
       [
@@ -1327,4 +1327,16 @@ test('a project name over 1 KiB is cut in the picker, the group header and the e
   assert.equal(panel.find({ type: 'EmptyState' })?.label, EMPTY.mine[0])
   await panel.select({ type: 'Select', label: 'Project' }, 'proj-huge')
   assert.ok(bytes(panel.find({ type: 'EmptyState' })?.label) <= 1024)
+})
+
+test('Actions shows one run\'s actions at a time, says when none apply, and Hide actions closes them', async () => {
+  const host = await open(runsSnapshotOf({ runs: [runOf(1), runOf(2)] }), { 'actions.list': { actions: [], problems: [] } })
+  assert.deepEqual(inputsTo(host, 'actions.list'), [], 'nothing is read before the user asks')
+  await panel.press(within(1, { type: 'Button', text: 'Actions' }))
+  assert.deepEqual(inputsTo(host, 'actions.list'), [{ target: { kind: 'run', org: 'contoso', projectId: 'proj-web', buildId: 1 } }])
+  assert.match(within(1, { type: 'Text', text: /^No actions apply here/ }).text, /\.github\/ado-actions/)
+  await panel.press(within(2, { type: 'Button', text: 'Actions' }))
+  assert.equal(inside(cardOf(1), { type: 'Button', text: 'Hide actions' }).length, 0, 'the first run closes')
+  await panel.press(within(2, { type: 'Button', text: 'Hide actions' }))
+  assert.equal(inside(cardOf(2), { type: 'Text', text: /^No actions apply here/ }).length, 0)
 })

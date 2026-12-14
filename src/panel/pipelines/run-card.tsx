@@ -1,4 +1,6 @@
-import { Badge, Box, Button, Callout, IconButton, RelativeTime, Row, Text, type OrcaNode, type Tone } from 'orca'
+import { atom, Badge, Box, Button, Callout, IconButton, read, RelativeTime, Row, set, Text, type OrcaNode, type Tone } from 'orca'
+import { ACTION_LABELS } from '../../shared/action-flow'
+import { ActionsSection } from '../actions/actions-section'
 import { MAX_STAGE_CHIPS, type RunFilter, type RunState, type RunSummary, type StageChip, type StepState } from '../../shared/pipelines'
 import { isActive, RUN_STATE_TONE, STEP_GLYPH } from '../../shared/runs'
 import { Chips, type Chip } from '../chips'
@@ -27,6 +29,9 @@ const STATE_BADGE: Record<RunState, string> = {
   canceled: 'canceled'
 }
 
+// One run's actions show at a time, so the list stays short.
+const actionsOf = atom<number | null>(null)
+
 export function stageChips(stages: readonly StageChip[]): Chip[] {
   return stages.slice(0, MAX_STAGE_CHIPS).map(stage => ({ tone: STAGE_TONE[stage.state], text: `${stage.name} ${STEP_GLYPH[stage.state]}` }))
 }
@@ -42,6 +47,7 @@ export function StageChips({ stages }: { stages: readonly StageChip[] | null }):
 
 export function RunCard({ org, me, filter, run }: { org: string; me: string | null; filter: RunFilter; run: RunSummary }): OrcaNode {
   const note = noteOf(run.buildId)
+  const showsActions = read(actionsOf) === run.buildId
   return (
     <Box border radius="md" background="card" padding="sm" gap="xs">
       <Row justify="between" align="center" gap="xs">
@@ -79,7 +85,11 @@ export function RunCard({ org, me, filter, run }: { org: string; me: string | nu
           onPress={() => toggleWatch(org, run)}
         />
         <IconButton icon="open-external" label="Open in Azure DevOps" size="xs" variant="ghost" onPress={() => openInAzureDevOps(org, run)} />
+        <Button size="xs" variant={showsActions ? 'solid' : 'ghost'} onPress={() => set(actionsOf, showsActions ? null : run.buildId)}>
+          {showsActions ? ACTION_LABELS.hide : ACTION_LABELS.show}
+        </Button>
       </Row>
+      {showsActions ? <ActionsSection target={{ kind: 'run', org, projectId: run.projectId, buildId: run.buildId }} asked /> : null}
       {note ? <Callout tone="danger">{note}</Callout> : null}
       {outcomesOf(run).map(outcome => (
         <OutcomeCallout key={outcome.approvalId} outcome={outcome} />

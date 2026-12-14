@@ -6,9 +6,11 @@ import type { Entities } from '../data/entities'
 import { createAgentNames } from '../actions/agent-name'
 import { createActionTrust, type ActionFs } from '../actions/catalog'
 import { registerActionHandlers } from '../actions/runner'
+import type { ObjectSources } from '../actions/subjects'
 import type { DraftFs } from '../wiki/draft-files'
 import { createContextCache } from './agents'
 import type { Arm } from './arm'
+import { createCreateGuard } from './create-guard'
 import type { FolderDeps, RootDeps } from './clone'
 import type { HostCall } from './focused'
 import { registerWorkspaceHooks } from './hooks'
@@ -40,11 +42,12 @@ export interface WorkspaceHandlerDeps {
   later: (ms: number, run: () => void) => void
   fs: ActionFs & DraftFs
   me: (org: string) => Promise<string | null>
+  objects: ObjectSources
 }
 
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
-  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, me }: WorkspaceHandlerDeps
+  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, me, objects }: WorkspaceHandlerDeps
 ): Promise<void> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
@@ -52,6 +55,7 @@ export async function registerWorkspaceHandlers(
   const pending = createPendingLinks(Date.now)
   const agentNames = createAgentNames(Date.now)
   const starting: Starting = new Map()
+  const creating = createCreateGuard()
   registerWorkspaceHooks(orca, {
     arm,
     links,
@@ -60,7 +64,8 @@ export async function registerWorkspaceHandlers(
     itemInfo: (org, itemId, signal) => boards.itemInfo(org, itemId, signal),
     timeout: ms => AbortSignal.timeout(ms),
     agentContext: settings.agentContext,
-    agentNames
+    agentNames,
+    creating
   })
 
   orca.panels.handle('work.cancelWorkspace', input => {
@@ -109,6 +114,9 @@ export async function registerWorkspaceHandlers(
     details: (org, id, comments) => boards.details(org, id, { comments }),
     me,
     branchTemplate: settings.branchTemplate,
-    defaultAgent: settings.defaultAgent
+    runBranchTemplate: settings.runBranchTemplate,
+    defaultAgent: settings.defaultAgent,
+    creating,
+    ...objects
   }, starting)
 }

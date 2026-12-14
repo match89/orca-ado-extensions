@@ -53,7 +53,18 @@ export const LINK_NOT_SAVED = "Couldn't save the link between a workspace and it
 export const PROMPT_NOT_SAVED = "Couldn't save the agent's prompt in ~/.orca-azure-devops/starts. Check that folder's permissions."
 export const START_FILES_NOT_REMOVED = "Couldn't remove a start file in ~/.orca-azure-devops/starts."
 export const READ_AT_LINK = 'Read the description and acceptance criteria at the link above.'
-export const ACTION_GONE = 'That action is gone or no longer applies to this item. The list has been refreshed.'
+export const ACTION_GONE = 'That action is gone or no longer applies here. The list has been refreshed.'
+export const ACTION_RUNNING = 'This action is already starting. Wait for it to finish.'
+export const RUN_NO_REPO = "This run doesn't build an Azure Repos Git repository, so it has no workspace to run in."
+export const RUN_NOT_A_BRANCH = "This run built a tag or another ref, not a branch, so there's no branch to work on."
+
+export function prNoWorkspace(branch: string): string {
+  return `No Orca workspace is on ${branch} yet. Check out the pull request first.`
+}
+
+export function runNoWorkspace(branch: string): string {
+  return `No Orca workspace is on ${branch} yet. Check out that branch first.`
+}
 export const ACTION_CHANGED = 'The action file changed since you saw it. Look at it again before running it.'
 export const ACTION_UNTRUSTED = 'Review this action and trust it before it runs.'
 export const ACTION_NEEDS_REPO = 'Choose a repository for the new workspace first.'

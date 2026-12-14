@@ -2,6 +2,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { carriesContext, itemLink, type ContextCache, type ItemInfo } from './agents'
 import type { AgentNames } from '../actions/agent-name'
 import type { Arm } from './arm'
+import type { CreateGuard } from './create-guard'
 import type { LinkStore } from './links'
 import type { PendingLinks } from './pending'
 
@@ -14,6 +15,7 @@ export interface WorkspaceHookDeps {
   timeout: (ms: number) => AbortSignal
   agentContext: () => boolean
   agentNames: AgentNames
+  creating: Pick<CreateGuard, 'holds'>
 }
 
 const ITEM_INFO_TIMEOUT_MS = 1_000
@@ -21,7 +23,8 @@ const ITEM_INFO_TIMEOUT_MS = 1_000
 export function registerWorkspaceHooks(orca: OrcaWorkerApi, deps: WorkspaceHookDeps): void {
   orca.hooks.on('workspace.create.before', (event, next) => {
     // The plugin's own workspace.create names the branch only in `name`.
-    if (event.kind !== 'worktree' || deps.pending.awaits(event.branch ?? event.name)) return
+    const name = event.branch ?? event.name
+    if (event.kind !== 'worktree' || deps.pending.awaits(name) || deps.creating.holds(name)) return
     const armed = deps.arm.take()
     if (!armed) return
     return next({ ...event, branch: armed.branch, name: armed.branch, base: armed.base })

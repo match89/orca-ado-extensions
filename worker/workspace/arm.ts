@@ -2,6 +2,7 @@ import { sameArm, type ArmIdentity } from '../../src/shared/work'
 import type { Job, Scheduler } from '../poll/scheduler'
 
 export const DEFAULT_BRANCH_TEMPLATE = 'feature/{id}-{slug}'
+export const DEFAULT_RUN_BRANCH_TEMPLATE = 'fix/{pipeline}-{runNumber}'
 
 const ARMED_MS = 600_000
 const SLUG_MAX = 40
@@ -50,6 +51,25 @@ function expand(template: string, item: { id: number; title: string }): string {
 
 export function branchFor(template: string, item: { id: number; title: string }): string {
   return expand(template, item) || expand(DEFAULT_BRANCH_TEMPLATE, item)
+}
+
+export interface RunNaming { pipeline: string; runNumber: string; runId: number; branch: string }
+
+/** A branch for fixing a run: {pipeline} is slugged, {runNumber}, {runId} and {branch} are kept as far as git allows. */
+export function runBranchFor(template: string, run: RunNaming): string {
+  const fill = (text: string) =>
+    validRef(
+      text
+        .split('{pipeline}')
+        .join(slugOf(run.pipeline))
+        .split('{runNumber}')
+        .join(run.runNumber)
+        .split('{runId}')
+        .join(String(run.runId))
+        .split('{branch}')
+        .join(run.branch)
+    )
+  return fill(template) || fill(DEFAULT_RUN_BRANCH_TEMPLATE)
 }
 
 function identityOf(armed: ArmedBranch): ArmIdentity {

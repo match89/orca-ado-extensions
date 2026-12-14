@@ -3,33 +3,47 @@ import type { WorkItemDetails } from '../../src/shared/work'
 import { CONTEXT_OUTSIDE } from '../messages'
 import { ensureTabFolder, TAB_FOLDER } from '../tab-files'
 import { assertInside, type DraftFs } from '../wiki/draft-files'
-import type { WorkItemSource } from './definition'
+import type { ContextSource, WorkItemSource } from './definition'
 
 export const CONTEXT_FOLDER = 'context'
 
-const FILE_OF: Record<WorkItemSource, string> = {
+const FILE_OF: Record<ContextSource, string> = {
   item: 'item.md',
   comments: 'comments.md',
   links: 'links.md',
   tasks: 'tasks.md',
   parent: 'parent.md',
-  linkedPrs: 'linked-prs.md'
+  linkedPrs: 'linked-prs.md',
+  pr: 'pr.md',
+  changes: 'changes.md',
+  diff: 'diff.md',
+  threads: 'threads.md',
+  linkedItems: 'linked-items.md',
+  run: 'run.md',
+  failures: 'failures.md',
+  failedLogs: 'failed-logs.md',
+  timeline: 'timeline.md'
 }
 
 export interface ContextInput { details: WorkItemDetails; parent: WorkItemDetails | null }
 
-export function contextDirOf(actionId: string, itemId: number): string {
-  return `${TAB_FOLDER}/${CONTEXT_FOLDER}/${actionId}-${itemId}`
+/** `objectId` is the item id, or `pr-<id>` and `run-<id>`, so one action's folders never collide across kinds. */
+export function contextDirOf(actionId: string, objectId: string | number): string {
+  return `${TAB_FOLDER}/${CONTEXT_FOLDER}/${actionId}-${objectId}`
 }
 
-export function contextFileNames(sources: readonly WorkItemSource[]): string[] {
+export function contextFileNames(sources: readonly ContextSource[]): string[] {
   return sources.map(source => FILE_OF[source])
 }
 
-export function contextFiles(sources: readonly WorkItemSource[], { details, parent }: ContextInput): Record<string, string> {
+export function filesOf<S extends ContextSource>(sources: readonly S[], markdown: (source: S) => string): Record<string, string> {
   const files: Record<string, string> = {}
-  for (const source of sources) files[FILE_OF[source]] = `${markdownOf(source, details, parent).trimEnd()}\n`
+  for (const source of sources) files[FILE_OF[source]] = `${markdown(source).trimEnd()}\n`
   return files
+}
+
+export function contextFiles(sources: readonly WorkItemSource[], { details, parent }: ContextInput): Record<string, string> {
+  return filesOf(sources, source => markdownOf(source, details, parent))
 }
 
 // Files of sources the action no longer asks for are removed, so a rerun never leaves stale context.

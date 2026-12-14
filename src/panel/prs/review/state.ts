@@ -3,6 +3,7 @@ import { BAD_LINE, messageOf } from '../../../shared/messages'
 import type { PrSummary } from '../../../shared/prs'
 import type { FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from '../../../shared/reviews'
 import type { ArmIdentity } from '../../../shared/work'
+import { forgetActions } from '../../actions/actions-section'
 import { isArmed, requestArm, requestDisarm } from '../../arm'
 import { LONG_WAIT } from '../../state'
 import { reviewNotice } from '../state'
@@ -147,6 +148,7 @@ export function closeReview(): void {
   set(loadedReview, null)
   set(reviewLoad, { status: 'idle' })
   forgetDetails()
+  forgetActions('pullRequest')
 }
 
 export function syncReview(org: string | null): void {
@@ -217,6 +219,7 @@ export function selectFile(path: string): Promise<void> {
 
 export async function refreshReview(): Promise<void> {
   const path = read(selectedFile)
+  forgetActions('pullRequest')
   await reloadReview()
   if (path !== null && read(selectedFile) === path) await loadDiff(path, true)
 }

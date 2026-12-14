@@ -1,3 +1,4 @@
+import { forgetAsked } from './actions/actions-section'
 import {
   Badge,
   Box,
@@ -103,6 +104,7 @@ export function setup(ctx: PanelContext): () => void {
     hideWork()
     hidePrs()
     hidePipelines()
+    forgetAsked()
   }
 }
 

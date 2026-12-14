@@ -1,15 +1,29 @@
-# Actions: your own agent buttons on work items
+# Actions: your own agent buttons on work items, pull requests and runs
 
-An action is a Markdown file that adds a button to a work item's details in the Work tab. Pressing it creates or uses the item's workspace, writes the item's details into files there, and starts Copilot or Claude with your prompt, optionally as one of your custom agents.
+An action is a Markdown file that adds a button to a work item, a pull request or a pipeline run. Pressing it creates or uses a workspace, writes the object's details into files there, and starts Copilot or Claude with your prompt, optionally as one of your custom agents.
 
-Actions on pull requests and pipeline runs, and actions that hand a draft back for you to publish, are planned. Files that use them show in the problems list as supported in a later version.
+Actions that hand a draft back for you to publish are planned.
+
+## Where the buttons show
+
+- **Work items:** in the item's details in the Work and Sprint tabs.
+- **Pull requests:** in the review, below **Check out**. The rows of the pull request list have no buttons.
+- **Pipeline runs:** press **Actions** on a run in the Pipelines tab; **Hide actions** closes them. One run shows its actions at a time. A run opened in the editor shows its buttons below the toolbar, and its preview opens as a dialog.
+
+Each list has a reload button that reads the files again.
 
 ## Where action files live
 
 - **The repository:** `.github/ado-actions/*.md`, read from the main checkout of the item's Orca project, so a file works before you commit it and a worktree never needs it. Share them with the team by committing them.
-- **Just you:** `~/.orca-azure-devops/actions/*.md`, offered on every item in every repository.
+- **Just you:** `~/.orca-azure-devops/actions/*.md`, offered on every object in every repository.
 
-The repository is the item's workspace's project, or the repository chosen under **Repository** while the item has no workspace. With neither, only your own actions show. The plugin reads at most 50 files of at most 64 KB from each folder. The file name, without `.md`, is the action's id: letters, digits, dots, dashes and underscores.
+The repository is:
+
+- for a work item, the item's workspace's project, or the repository chosen under **Repository** while the item has no workspace;
+- for a pull request, the Orca project of a local workspace of the pull request's repository;
+- for a run, the Orca project of a local workspace of the repository the run built.
+
+Without one, only your own actions show. The plugin reads at most 50 files of at most 64 KB from each folder. The file name, without `.md`, is the action's id: letters, digits, dots, dashes and underscores.
 
 ## An example
 
@@ -39,14 +53,44 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 | Key | Required | Values |
 | --- | --- | --- |
 | `title` | yes | The button's label, at most 60 characters. |
-| `on` | yes | `workItem`. |
-| `workspace` | yes | `newBranch`: the item's workspace, or a new one on the branch your branch template gives, in the chosen repository. `current`: the item's workspace only; the button is off until it has one. |
-| `when` | no | Show the button only for matching items. `type` and `state` take a name or a list, compared without case; `assignedToMe` is `true` or `false`. All given filters must match. |
+| `on` | yes | `workItem`, `pullRequest` or `run`. |
+| `workspace` | yes | Where the agent works, see Workspaces. |
+| `when` | no | Show the button only for matching objects, see Filters. All given filters must match. |
 | `agent.cli` | no | `copilot` or `claude`. Without it, your **Default agent** setting. |
 | `agent.name` | no | A custom agent to run, see Custom agents. |
-| `context` | no | What to write into the context folder, see Context files. Default: `[item]`. |
+| `context` | no | What to write into the context folder, see Context files. Default: `[item]`, `[pr]` or `[run]`. |
 | `confirm` | no | `true` shows the prompt every time before it runs. |
 | `output` | no | `none`, the default. |
+
+## Workspaces
+
+| `on` | `workspace` | Works in |
+| --- | --- | --- |
+| `workItem` | `newBranch` | The item's workspace, or a new one on the branch your branch template gives, in the chosen repository. |
+| `workItem` | `current` | The item's workspace only; the button is off until it has one. |
+| `pullRequest` | `prSource` | Any Orca workspace on the pull request's source branch, or a new one on that branch, made from the remote branch. |
+| `pullRequest` | `current` | A workspace on the source branch only; otherwise the button says to check out the pull request first. |
+| `run` | `runBranch` | A workspace on the branch the run built, or a new one on it. A run of a pull request builds the pull request's source branch. |
+| `run` | `current` | A workspace on the run's branch only. |
+
+- A new workspace is only made for a pull request that is still active and doesn't come from a fork. A run of a fork's pull request has no workspace either.
+- A run on the repository's default branch works on a new branch made from it, named by the **Branch name for fixing a run** setting (`runBranchTemplate`, default `fix/{pipeline}-{runNumber}`). A second press finds that branch's workspace.
+- A run that built a tag, or a repository outside Azure Repos, has no workspace, and its buttons are off.
+- One action runs at a time per pull request or run; a second press while it starts says so.
+
+## Filters
+
+| `on` | Filter | Matches |
+| --- | --- | --- |
+| `workItem` | `type`, `state` | A name or a list, compared without case. |
+| `workItem` | `assignedToMe` | `true` or `false`. |
+| `pullRequest` | `role` | `author` or `reviewer`: you created it, or you are one of its reviewers. |
+| `pullRequest` | `draft` | `true` or `false`. |
+| `pullRequest` | `repo`, `target` | The repository name or target branch, as a pattern or a list of them. |
+| `run` | `result` | `succeeded`, `partiallySucceeded`, `failed` or `canceled`, or a list. A run still going matches none. |
+| `run` | `pipeline`, `branch` | The pipeline name or the branch, as a pattern or a list of them. |
+
+Patterns compare without case; `*` stands for any text and `?` for one character, so `release/*` matches `release/2.1`.
 
 ## The prompt
 
@@ -54,19 +98,23 @@ Everything after the front matter is the prompt. `{{name}}` is replaced with the
 
 | Variable | Value |
 | --- | --- |
-| `{{contextDir}}` | The context folder, relative to the workspace: `.orca-ado/context/<action>-<item id>` |
+| `{{contextDir}}` | The context folder, relative to the workspace: `.orca-ado/context/<action>-<item id>`, `<action>-pr-<id>` or `<action>-run-<id>` |
 | `{{outputFile}}` | `{{contextDir}}/output.json`, for actions that hand something back later |
 | `{{branch}}` | The workspace's branch |
-| `{{org}}`, `{{project}}` | The item's organisation and project |
-| `{{item.id}}`, `{{item.type}}`, `{{item.title}}`, `{{item.url}}` | The item |
+| `{{org}}`, `{{project}}` | The object's organisation and project |
+| `{{item.id}}`, `{{item.type}}`, `{{item.title}}`, `{{item.url}}` | The work item |
+| `{{pr.id}}`, `{{pr.title}}`, `{{pr.url}}`, `{{pr.source}}`, `{{pr.target}}`, `{{pr.repo}}` | The pull request |
+| `{{run.id}}`, `{{run.number}}`, `{{run.pipeline}}`, `{{run.url}}`, `{{run.branch}}` | The run |
 
-Values from the item are pasted as they are. Treat them as data in your prompt, for example by pointing the agent at the files rather than pasting the description.
+Each kind knows only its own variables; `{{pr.id}}` in a work item action is a problem. Values from Azure DevOps are pasted as they are. Treat them as data in your prompt, for example by pointing the agent at the files rather than pasting the description.
 
 The prompt must stay under 100,000 bytes (24,000 on Windows), as Orca passes it on the command line. Long material belongs in context files.
 
 ## Context files
 
 Before the agent starts, the plugin writes Markdown files into the context folder in the workspace. `.orca-ado` holds a `.gitignore` of `*`, so they are never committed. A rerun rewrites them and removes those the action no longer asks for.
+
+For a work item (default `[item]`):
 
 | Source | File | Holds |
 | --- | --- | --- |
@@ -76,6 +124,25 @@ Before the agent starts, the plugin writes Markdown files into the context folde
 | `tasks` | `tasks.md` | The tasks under the item, done or not |
 | `parent` | `parent.md` | The parent item, as `item.md` has it |
 | `linkedPrs` | `linked-prs.md` | Linked pull requests with state, target and build |
+
+For a pull request (default `[pr]`):
+
+| Source | File | Holds |
+| --- | --- | --- |
+| `pr` | `pr.md` | Repository, branches, author, status, merge state, checks, reviewers and their votes, and the description |
+| `changes` | `changes.md` | The changed files |
+| `diff` | `diff.md` | The diff of each changed file, at most 200 KB in all; files past that are listed for the agent to read in the workspace |
+| `threads` | `threads.md` | The comment threads with their file and line |
+| `linkedItems` | `linked-items.md` | Linked work items, at most 20 |
+
+For a run (default `[run]`):
+
+| Source | File | Holds |
+| --- | --- | --- |
+| `run` | `run.md` | Pipeline, number, state, branch, pull request, repository, reason, who asked for it and when |
+| `failures` | `failures.md` | The failed steps with their errors and warnings |
+| `failedLogs` | `failed-logs.md` | The last 200 lines of up to 10 failed steps' logs, at most 150 KB; logs past that are listed |
+| `timeline` | `timeline.md` | Stages, jobs and steps with their state and times |
 
 ## Custom agents
 
@@ -95,4 +162,42 @@ An action can start an agent with all the tools you allowed in Orca, so the plug
 
 ## Problems
 
-Files the plugin can't use are listed under **N action files have problems** below the buttons, with the file and the first problem found, such as `Unknown key "extra"` or `Line 4: indent with spaces, not tabs.` Fixing the file and reopening the item clears it.
+Files the plugin can't use are listed under **N action files have problems** below the buttons, with the file and the first problem found, such as `Unknown key "extra"` or `Line 4: indent with spaces, not tabs.` Fixing the file and pressing reload, or reopening the object, clears it.
+
+## More examples
+
+Review a pull request you were asked to review:
+
+```markdown
+---
+title: Review with the team agent
+on: pullRequest
+workspace: prSource
+when:
+  role: reviewer
+  draft: false
+  target: [main, release/*]
+agent:
+  cli: claude
+  name: reviewer
+context: [pr, changes, diff, threads, linkedItems]
+---
+Review pull request !{{pr.id}}, "{{pr.title}}", from {{pr.source}} into {{pr.target}}.
+Its details are in {{contextDir}}. Write your findings in the terminal; don't push.
+```
+
+Investigate a failed run:
+
+```markdown
+---
+title: Investigate the failure
+on: run
+workspace: runBranch
+when:
+  result: [failed, partiallySucceeded]
+  pipeline: "*-ci"
+context: [run, failures, failedLogs]
+---
+Run {{run.number}} of {{run.pipeline}} failed on {{run.branch}}. Read {{contextDir}}/failures.md and
+failed-logs.md, find the cause, fix it on {{branch}} and run the failing step locally.
+```

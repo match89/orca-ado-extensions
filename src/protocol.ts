@@ -1,4 +1,4 @@
-import type { ActionPreview, ItemActionInput, ItemActionResult, ItemActions } from './shared/actions'
+import type { ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from './shared/actions'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
@@ -64,9 +64,9 @@ declare module 'orca' {
     'work.startWork': { input: { org: string; id: number; board?: { teamId: string; boardId: string }; repo?: RepoPick }; output: StartWorkResult }
     'work.startAgent': { input: { org: string; id: number }; output: StartAgentResult }
     'work.openWorkspace': { input: { workspaceId: string }; output: { opened: true } }
-    'work.actions': { input: ItemActionInput; output: ItemActions }
-    'work.previewAction': { input: ItemActionInput & { key: string }; output: ActionPreview | StartRefused }
-    'work.runAction': { input: ItemActionInput & { key: string; hash: string; trust?: boolean }; output: ItemActionResult }
+    'actions.list': { input: { target: ActionTarget }; output: ActionList }
+    'actions.preview': { input: { target: ActionTarget; key: string }; output: ActionPreview | StartRefused }
+    'actions.run': { input: ActionRunInput; output: ActionResult }
     'work.cancelWorkspace': { input: ArmIdentity | { org?: undefined }; output: { ok: true } }
     'ui.visibility': {
       input: {

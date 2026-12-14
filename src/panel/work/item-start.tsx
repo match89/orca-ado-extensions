@@ -29,7 +29,8 @@ import {
 } from '../../shared/start-flow'
 import type { CloneTargets, WorkItemSummary, WorkspaceRef } from '../../shared/work'
 import { LONG_WAIT, messageOf } from '../state'
-import { placeActions, resetActions } from './item-actions'
+import { targetKey, type ActionTarget } from '../../shared/actions'
+import { forgetActions } from '../actions/actions-section'
 import { openItem } from './state'
 
 type Lookup = { status: 'loading' } | { status: 'ready'; workspace: WorkspaceRef | null }
@@ -37,6 +38,7 @@ type Waiting = Awaiting & { org: string; id: number; answered: boolean }
 type ClonePicker = Extract<Picker, { mode: 'clone' }>
 
 const lookup = atom<Lookup>({ status: 'loading' })
+const actionTarget = atom<ActionTarget | null>(null)
 const notice = atom<Notice | null>(null)
 const shortened = atom(false)
 const setupSkipped = atom(false)
@@ -82,7 +84,14 @@ function tellActions(): void {
   if (!open || found.status !== 'ready') return
   const shown = found.workspace ? null : read(picker)
   const pick = shown && pickOf(shown)
-  placeActions(open.org, open.id, { hasWorkspace: found.workspace !== null, repo: pick?.kind === 'orca' ? pick.key : undefined })
+  const next: ActionTarget = { kind: 'workItem', org: open.org, id: open.id, ...(pick?.kind === 'orca' ? { repo: pick.key } : {}) }
+  const current = read(actionTarget)
+  if (!current || targetKey(current) !== targetKey(next)) set(actionTarget, next)
+}
+
+/** The target for the open item's actions, once its workspace or picked repo is known. */
+export function itemActionTarget(): ActionTarget | null {
+  return read(actionTarget)
 }
 
 export function linkItemWorkspace(org: string, id: number, workspace: WorkspaceRef): void {
@@ -97,7 +106,8 @@ export function resetStart(org: string, id: number): void {
   set(setupSkipped, false)
   set(picker, null)
   set(busy, false)
-  resetActions()
+  set(actionTarget, null)
+  forgetActions('workItem')
   void lookUp(org, id)
 }
 

@@ -1,142 +1,126 @@
 import * as path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { ActionButton, ActionPreview, ItemActionInput, ItemActionResult, ItemActions } from '../../src/shared/actions'
-import type { StartRefused, WorkItemDetails } from '../../src/shared/work'
-import { branchName } from '../ado/pr-links'
-import {
-  ACTION_CHANGED,
-  ACTION_GONE,
-  ACTION_NEEDS_REPO,
-  ACTION_NOT_LISTED,
-  ACTION_PROMPT_TOO_LONG,
-  ACTION_UNTRUSTED,
-  agentNotFound,
-  BAD_AGENT,
-  contextNotWritten,
-  NO_ITEM_WORKSPACE,
-  NO_PROJECT
-} from '../messages'
+import { targetKey, type ActionButton, type ActionList, type ActionPreview, type ActionResult, type ActionRunInput, type ActionTarget } from '../../src/shared/actions'
+import type { StartRefused } from '../../src/shared/work'
+import { ACTION_CHANGED, ACTION_GONE, ACTION_NOT_LISTED, ACTION_PROMPT_TOO_LONG, ACTION_RUNNING, ACTION_UNTRUSTED, agentNotFound, BAD_AGENT, contextNotWritten } from '../messages'
 import type { DraftFs } from '../wiki/draft-files'
-import { branchFor } from '../workspace/arm'
 import { MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, validAgent } from '../workspace/command'
-import { focusedWorkspace, isLocalWorkspace, listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
-import { createItemWorkspace, launchItemAgent, projectIdOf, refuse, type LaunchDeps } from '../workspace/launch'
-import type { PendingLinks } from '../workspace/pending'
-import type { RemoteSets } from '../workspace/remotes'
-import { localRepos, type LocalRepo } from '../workspace/repo-candidates'
-import { projectOf } from '../workspace/repo-for-item'
-import { exclusively, refOf, workspaceOfItem, type Starting } from '../workspace/start'
+import { listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
+import { refuse } from '../workspace/launch'
+import { exclusively, refOf, type Starting } from '../workspace/start'
 import { claudeAgentLine, type AgentNames } from './agent-name'
 import { readCatalog, trustScope, type ActionFs, type ActionTrust, type LoadedAction } from './catalog'
-import { contextDirOf, contextFileNames, contextFiles, writeContext } from './context'
-import { render, type ActionDef, type AgentCli, type Variables, type WorkItemWhen } from './definition'
+import { contextDirOf, contextFileNames, writeContext } from './context'
+import { render, type ActionDef, type AgentCli, type Variables } from './definition'
+import { placeText, subjectOf, workspaceBranch, type Subject, type SubjectDeps } from './subjects'
 
-export interface ActionDeps extends LaunchDeps {
-  pending: PendingLinks
-  remoteSets: RemoteSets
+export { applies } from './subjects'
+
+export interface ActionDeps extends SubjectDeps {
   fs: ActionFs & DraftFs
   home: string
   platform: string
   trust: ActionTrust
   agentNames: AgentNames
-  item: (org: string, id: number) => Promise<{ id: number; title: string }>
-  details: (org: string, id: number, comments: boolean) => Promise<WorkItemDetails>
-  me: (org: string) => Promise<string | null>
-  branchTemplate: () => string
   defaultAgent: () => string
 }
 
-interface Place { workspace: WorkspaceEntry | null; repo: LocalRepo | null; projectId: string | null; projectPath: string | null }
-
-type RunInput = ItemActionInput & { key: string; hash: string; trust?: boolean }
-
-const OUTPUT_FILE = 'output.json'
-
 export function registerActionHandlers(orca: OrcaWorkerApi, deps: ActionDeps, starting: Starting): void {
-  orca.panels.handle('work.actions', input => itemActions(deps, input))
-  orca.panels.handle('work.previewAction', input => previewAction(deps, input))
-  orca.panels.handle('work.runAction', input => exclusively(deps, starting, input, 'agent', () => runAction(deps, input)))
+  const running = new Set<string>()
+  orca.panels.handle('actions.list', ({ target }) => listActions(deps, target))
+  orca.panels.handle('actions.preview', ({ target, key }) => previewAction(deps, target, key))
+  orca.panels.handle('actions.run', input => {
+    const { target } = input
+    if (target.kind === 'workItem') return exclusively(deps, starting, target, 'agent', () => runAction(deps, input))
+    return alone(running, targetKey(target), () => runAction(deps, input))
+  })
 }
 
-async function itemActions(deps: ActionDeps, input: ItemActionInput): Promise<ItemActions> {
-  const details = await deps.details(input.org, input.id, false)
-  const place = await placeOf(deps, input, details)
-  const catalog = await readCatalog(deps.fs, { projectPath: place.projectPath, home: deps.home })
-  const me = await meIfAsked(deps, input.org, catalog.actions)
-  const shown = catalog.actions.filter(loaded => applies(loaded.action.when, details, me))
-  return { actions: await Promise.all(shown.map(loaded => buttonOf(deps, place, loaded))), problems: catalog.problems }
+async function alone<T>(running: Set<string>, key: string, run: () => Promise<T>): Promise<T | StartRefused> {
+  if (running.has(key)) return refuse(ACTION_RUNNING, 'warning')
+  running.add(key)
+  try {
+    return await run()
+  } finally {
+    running.delete(key)
+  }
 }
 
-async function previewAction(deps: ActionDeps, input: ItemActionInput & { key: string }): Promise<ActionPreview | StartRefused> {
-  const details = await deps.details(input.org, input.id, false)
-  const place = await placeOf(deps, input, details)
-  const loaded = await findAction(deps, input, details, place)
+async function listActions(deps: ActionDeps, target: ActionTarget): Promise<ActionList> {
+  const subject = await subjectOf(deps, target)
+  const catalog = await readCatalog(deps.fs, { projectPath: subject.projectPath, home: deps.home })
+  const shown: LoadedAction[] = []
+  for (const loaded of catalog.actions) if (await subject.applies(loaded.action)) shown.push(loaded)
+  return { actions: await Promise.all(shown.map(loaded => buttonOf(deps, subject, loaded))), problems: catalog.problems }
+}
+
+async function previewAction(deps: ActionDeps, target: ActionTarget, key: string): Promise<ActionPreview | StartRefused> {
+  const subject = await subjectOf(deps, target)
+  const loaded = await findAction(deps, subject, key)
   if (!loaded) return refuse(ACTION_GONE, 'warning')
   const { action } = loaded
-  const branch = place.workspace ? branchName(place.workspace.branch ?? '') || place.workspace.name : branchFor(deps.branchTemplate(), details.item)
+  const where = await subject.where(action)
+  if ('status' in where) return where
   const cli = cliOf(deps, action)
+  const dir = contextDirOf(action.id, subject.objectId)
   return {
     key: loaded.key,
     title: action.title,
     hash: loaded.hash,
-    trusted: trusted(deps, place, loaded),
+    trusted: trusted(deps, subject, loaded),
     agent: cli,
     agentName: action.agent.name,
-    context: contextFileNames(action.context).map(name => `${contextDirOf(action.id, input.id)}/${name}`),
-    prompt: promptOf(action, cli, variablesOf(input, details, action, branch)),
-    warning: await agentWarning(deps, place, action, cli)
+    place: placeText(where),
+    context: contextFileNames(action.context).map(name => `${dir}/${name}`),
+    prompt: promptOf(action, cli, subject.variables(action, 'workspace' in where ? workspaceBranch(where.workspace) : where.create.name)),
+    warning: await agentWarning(deps, subject, action, cli)
   }
 }
 
-async function runAction(deps: ActionDeps, input: RunInput): Promise<ItemActionResult> {
-  const { org, id } = input
-  const ref = { org, itemId: id }
-  const summary = await deps.details(org, id, false)
-  const place = await placeOf(deps, input, summary)
-  const loaded = await findAction(deps, input, summary, place)
+async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionRunInput): Promise<ActionResult> {
+  const subject = await subjectOf(deps, target)
+  const loaded = await findAction(deps, subject, key)
   if (!loaded) return refuse(ACTION_GONE, 'warning')
-  if (loaded.hash !== input.hash) return refuse(ACTION_CHANGED, 'warning')
+  if (loaded.hash !== hash) return refuse(ACTION_CHANGED, 'warning')
   const { action } = loaded
-  if (!trusted(deps, place, loaded)) {
-    if (input.trust !== true) return refuse(ACTION_UNTRUSTED, 'warning')
-    await deps.trust.trust(trustScope(loaded.source, place.projectId), loaded.file, loaded.hash)
+  if (!trusted(deps, subject, loaded)) {
+    if (trust !== true) return refuse(ACTION_UNTRUSTED, 'warning')
+    await deps.trust.trust(trustScope(loaded.source, subject.projectId), loaded.file, loaded.hash)
   }
   const cli = cliOf(deps, action)
   if (!validAgent(cli)) return refuse(BAD_AGENT, 'danger')
-  const details = action.context.includes('comments') ? await deps.details(org, id, true) : summary
-  const parentId = details.item.parentId
-  const parent = action.context.includes('parent') && parentId ? await deps.details(org, parentId, false).catch(() => null) : null
+  const where = await subject.where(action)
+  if ('status' in where) return where
 
-  let workspace = place.workspace
+  let workspace: WorkspaceEntry
   let created = false
-  if (!workspace) {
-    if (action.workspace === 'current') return refuse(NO_ITEM_WORKSPACE, 'warning')
-    if (!place.repo) return refuse(ACTION_NEEDS_REPO, 'warning')
-    if (!place.projectId) return refuse(NO_PROJECT, 'danger')
-    const branch = branchFor(deps.branchTemplate(), details.item)
-    if (tooLong(deps, promptOf(action, cli, variablesOf(input, details, action, branch)))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
-    const made = await createItemWorkspace(deps, { projectId: place.projectId, branch, ref })
+  if ('create' in where) {
+    const { name } = where.create
+    if (tooLong(deps, promptOf(action, cli, subject.variables(action, name)))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
+    const made = await subject.create(where.create)
     if ('status' in made) return made
-    workspace = (await listWorkspaces(deps.call)).find(entry => entry.id === made.workspaceId) ?? null
-    if (!workspace) return { ...refuse(ACTION_NOT_LISTED, 'warning'), workspace: { id: made.workspaceId, name: branch } }
+    const listed = (await listWorkspaces(deps.call)).find(entry => entry.id === made.workspaceId)
+    if (!listed) return { ...refuse(ACTION_NOT_LISTED, 'warning'), workspace: { id: made.workspaceId, name } }
+    workspace = listed
     created = true
+  } else {
+    workspace = where.workspace
   }
 
-  const shown = refOf(workspace)
   // Once the workspace exists the panel must hear of it, even when the run stops short.
-  const stopped = (refused: StartRefused): ItemActionResult => (created ? { ...refused, workspace: shown } : refused)
-  const branch = branchName(workspace.branch ?? '') || workspace.name
-  const prompt = promptOf(action, cli, variablesOf(input, details, action, branch))
+  const stopped = (refused: StartRefused): ActionResult => (created ? { ...refused, workspace: refOf(workspace) } : refused)
+  const branch = workspaceBranch(workspace)
+  const prompt = promptOf(action, cli, subject.variables(action, branch))
   if (tooLong(deps, prompt)) return stopped(refuse(ACTION_PROMPT_TOO_LONG, 'danger'))
   try {
-    await writeContext(deps.fs, workspace.path, contextDirOf(action.id, id), contextFiles(action.context, { details, parent }))
+    await writeContext(deps.fs, workspace.path, contextDirOf(action.id, subject.objectId), await subject.context(action))
   } catch (error) {
     return stopped(refuse(contextNotWritten(error instanceof Error ? error.message : String(error)), 'danger'))
   }
   if (cli === 'copilot' && action.agent.name) deps.agentNames.expect(workspace.id, cli, action.agent.name)
-  let launched: Awaited<ReturnType<typeof launchItemAgent>>
+  let launched: Awaited<ReturnType<Subject['launch']>>
   try {
-    launched = await launchItemAgent(deps, { workspaceId: workspace.id, agent: cli, prompt, ref })
+    launched = await subject.launch({ workspaceId: workspace.id, agent: cli, prompt })
   } catch (error) {
     deps.agentNames.forget(workspace.id)
     throw error
@@ -148,33 +132,15 @@ async function runAction(deps: ActionDeps, input: RunInput): Promise<ItemActionR
   return created ? { status: 'created', branch, agent: cli, workspace: refOf(workspace) } : { status: 'sent', agent: cli, workspace: refOf(workspace) }
 }
 
-async function placeOf(deps: ActionDeps, { org, id, repo }: ItemActionInput, details: WorkItemDetails): Promise<Place> {
-  const listed = await listWorkspaces(deps.call)
-  const workspace = await workspaceOfItem(deps, listed, { org, id }, async () => details.item)
-  let picked: LocalRepo | null = null
-  let projectId = workspace?.projectId ?? null
-  if (!workspace && repo !== undefined) {
-    picked = (await localRepos(deps, listed)).find(each => each.key === repo) ?? null
-    projectId = picked && projectIdOf(picked, (await focusedWorkspace(deps.call, listed))?.id ?? null)
-  }
-  return { workspace, repo: picked, projectId, projectPath: projectId ? await projectPathOf(deps, projectId) : null }
+async function findAction(deps: ActionDeps, subject: Subject, key: string): Promise<LoadedAction | null> {
+  const catalog = await readCatalog(deps.fs, { projectPath: subject.projectPath, home: deps.home })
+  const loaded = catalog.actions.find(each => each.key === key)
+  return loaded && (await subject.applies(loaded.action)) ? loaded : null
 }
 
-async function projectPathOf(deps: ActionDeps, projectId: string): Promise<string | null> {
-  const { projects }: { projects: { id: string; hostId: string | null; path: string }[] } = await deps.call('project.list')
-  const project = projects.find(each => each.id === projectId)
-  return project && isLocalWorkspace({ hostId: project.hostId } as WorkspaceEntry) ? project.path : null
-}
-
-async function findAction(deps: ActionDeps, input: ItemActionInput & { key: string }, details: WorkItemDetails, place: Place): Promise<LoadedAction | null> {
-  const catalog = await readCatalog(deps.fs, { projectPath: place.projectPath, home: deps.home })
-  const loaded = catalog.actions.find(each => each.key === input.key)
-  if (!loaded) return null
-  return applies(loaded.action.when, details, await meIfAsked(deps, input.org, [loaded])) ? loaded : null
-}
-
-async function buttonOf(deps: ActionDeps, place: Place, loaded: LoadedAction): Promise<ActionButton> {
-  const isTrusted = trusted(deps, place, loaded)
+async function buttonOf(deps: ActionDeps, subject: Subject, loaded: LoadedAction): Promise<ActionButton> {
+  const isTrusted = trusted(deps, subject, loaded)
+  const where = await subject.where(loaded.action)
   return {
     key: loaded.key,
     title: loaded.action.title,
@@ -183,43 +149,17 @@ async function buttonOf(deps: ActionDeps, place: Place, loaded: LoadedAction): P
     hash: loaded.hash,
     trusted: isTrusted,
     confirm: !isTrusted || loaded.action.confirm === true,
-    warning: await agentWarning(deps, place, loaded.action, cliOf(deps, loaded.action))
+    warning: await agentWarning(deps, subject, loaded.action, cliOf(deps, loaded.action)),
+    blocked: 'status' in where ? where.message : null
   }
 }
 
-function trusted(deps: ActionDeps, place: Place, loaded: LoadedAction): boolean {
-  return deps.trust.trusted(trustScope(loaded.source, place.projectId), loaded.file, loaded.hash)
-}
-
-export function applies(when: WorkItemWhen, { item, assignee }: WorkItemDetails, me: string | null): boolean {
-  const named = (names: string[] | null, value: string) => names === null || names.some(name => name.toLowerCase() === value.toLowerCase())
-  if (!named(when.type, item.type) || !named(when.state, item.state)) return false
-  if (when.assignedToMe === null) return true
-  const mine = me !== null && assignee !== null && assignee.uniqueName.toLowerCase() === me.toLowerCase()
-  return mine === when.assignedToMe
-}
-
-async function meIfAsked(deps: ActionDeps, org: string, actions: LoadedAction[]): Promise<string | null> {
-  return actions.some(loaded => loaded.action.when.assignedToMe !== null) ? deps.me(org).catch(() => null) : null
+function trusted(deps: ActionDeps, subject: Subject, loaded: LoadedAction): boolean {
+  return deps.trust.trusted(trustScope(loaded.source, subject.projectId), loaded.file, loaded.hash)
 }
 
 function cliOf(deps: ActionDeps, action: ActionDef): string {
   return action.agent.cli ?? deps.defaultAgent()
-}
-
-function variablesOf({ org, id }: ItemActionInput, { item }: WorkItemDetails, action: ActionDef, branch: string): Variables {
-  const contextDir = contextDirOf(action.id, id)
-  return {
-    contextDir,
-    outputFile: `${contextDir}/${OUTPUT_FILE}`,
-    branch,
-    org,
-    project: projectOf(item.url) ?? '',
-    'item.id': String(item.id),
-    'item.type': item.type,
-    'item.title': item.title,
-    'item.url': item.url
-  }
 }
 
 function promptOf(action: ActionDef, cli: string, values: Variables): string {
@@ -231,10 +171,10 @@ function tooLong(deps: ActionDeps, prompt: string): boolean {
   return Buffer.byteLength(prompt) > (deps.platform === 'win32' ? MAX_WINDOWS_PROMPT_BYTES : MAX_PROMPT_BYTES)
 }
 
-async function agentWarning(deps: ActionDeps, place: Place, action: ActionDef, cli: string): Promise<string | null> {
+async function agentWarning(deps: ActionDeps, subject: Subject, action: ActionDef, cli: string): Promise<string | null> {
   const name = action.agent.name
   if (name === null || (cli !== 'copilot' && cli !== 'claude')) return null
-  const roots = [place.workspace?.path ?? place.projectPath, deps.home].filter((root): root is string => root !== null)
+  const roots = [subject.workspace?.path ?? subject.projectPath, deps.home].filter((root): root is string => root !== null)
   const candidates = roots.flatMap(root => agentFiles(root, root === deps.home, cli as AgentCli, name))
   for (const file of candidates) if ((await deps.fs.stat(file).catch(() => null))?.isFile()) return null
   return agentNotFound(name, cli)

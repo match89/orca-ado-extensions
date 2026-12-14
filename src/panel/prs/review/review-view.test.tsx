@@ -27,7 +27,7 @@ interface OpenOptions {
 }
 
 async function open(requests: MockRequests = {}, options: OpenOptions = {}) {
-  const mounted = await mountPanel(options.orgs ?? [org('contoso')], requests, {
+  const mounted = await mountPanel(options.orgs ?? [org('contoso')], { 'actions.list': { actions: [], problems: [] }, ...requests }, {
     persisted: { workspace: { tab: 'prs', openReview: OPEN_REVIEW, ...options.persisted } }
   })
   panel = mounted.panel
@@ -945,7 +945,7 @@ test('a refreshed diff reads the latest iteration', async () => {
   pushed = 99
   await panel.press({ type: 'IconButton', label: 'Refresh' })
   assert.equal(panel.find({ type: 'CodeView' })?.props.code, '+   1 │ iteration 99')
-  const names = (host.callsOf('plugin.request') as { name: string }[]).map(call => call.name)
+  const names = (host.callsOf('plugin.request') as { name: string }[]).map(call => call.name).filter(name => name.startsWith('reviews.'))
   assert.deepEqual(names.slice(-2), ['reviews.open', 'reviews.diff'], 'the diff is asked for once the review has loaded')
 })
 
@@ -1366,4 +1366,34 @@ test('thirty threads of ten short comments stay under 4,000 nodes in Files and C
   await showSection('comments')
   assert.equal(cardIds().length, 30)
   assert.ok(countNodes(panel.tree()) < 4_000, `comments: ${countNodes(panel.tree())} nodes`)
+})
+
+test('a review offers its pull request actions, and a plain one runs at a press with the review as its target', async () => {
+  const button = { key: 'project:review', title: 'Review with the team agent', source: 'project', workspace: 'prSource', hash: 'h1', trusted: true, confirm: false, warning: null, blocked: null } as const
+  const host = await open({
+    'actions.list': { actions: [button], problems: [] },
+    'actions.run': { status: 'sent', agent: 'copilot', workspace: { id: 'ws-1', name: 'hotfix' } }
+  })
+  const target = { kind: 'pullRequest', ...REVIEW_KEY }
+  assert.deepEqual(inputsTo(host, 'actions.list'), [{ target }])
+  await panel.press({ type: 'Button', text: button.title })
+  assert.deepEqual(inputsTo(host, 'actions.run'), [{ target, key: button.key, hash: 'h1' }])
+  assert.ok(callouts().some(([tone, text]) => tone === 'success' && String(text).startsWith('copilot is starting "Review with the team agent" in hotfix.')))
+})
+
+test('Refresh reads the pull request actions again, so a new action file shows without reopening', async () => {
+  const host = await open()
+  assert.equal(inputsTo(host, 'actions.list').length, 1)
+  await panel.press({ type: 'IconButton', label: 'Refresh' })
+  assert.equal(inputsTo(host, 'actions.list').length, 2)
+})
+
+test('an action that creates a workspace reads the actions again, so those needing that workspace turn on', async () => {
+  const button = { key: 'project:review', title: 'Review with the team agent', source: 'project', workspace: 'prSource', hash: 'h1', trusted: true, confirm: false, warning: null, blocked: null } as const
+  const host = await open({
+    'actions.list': { actions: [button], problems: [] },
+    'actions.run': { status: 'created', branch: 'hotfix', agent: 'copilot', workspace: { id: 'ws-1', name: 'hotfix' } }
+  })
+  await panel.press({ type: 'Button', text: button.title })
+  assert.equal(inputsTo(host, 'actions.list').length, 2)
 })

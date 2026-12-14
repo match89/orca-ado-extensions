@@ -31,8 +31,8 @@ import type { OrgStatus } from '../../shared/types'
 import type { WorkItemDetails } from '../../shared/work'
 import { foldedAfter } from '../folds'
 import { messageOf } from '../state'
-import { ActionsSection } from './item-actions'
-import { linkItemWorkspace, resetStart, StartSection } from './item-start'
+import { ActionsSection } from '../actions/actions-section'
+import { itemActionTarget, linkItemWorkspace, resetStart, StartSection } from './item-start'
 import { openItem } from './state'
 
 type Loaded = { status: 'loading' } | { status: 'ready'; details: WorkItemDetails; message?: string } | { status: 'failed'; message: string }
@@ -261,9 +261,15 @@ function Body({ org, details }: { org: string; details: WorkItemDetails }): Orca
         <NoticeFor section="link" />
       </Stack>
       <StartSection org={org} item={item} disabled={busy} />
-      <ActionsSection org={org} id={item.id} disabled={busy} onCreated={workspace => linkItemWorkspace(org, item.id, workspace)} />
+      <ItemActions org={org} id={item.id} disabled={busy} />
     </Stack>
   )
+}
+
+function ItemActions({ org, id, disabled }: { org: string; id: number; disabled: boolean }): OrcaNode {
+  const target = itemActionTarget()
+  if (target?.kind !== 'workItem' || target.org !== org || target.id !== id) return null
+  return <ActionsSection target={target} disabled={disabled} onCreated={workspace => linkItemWorkspace(org, id, workspace)} />
 }
 
 /** Whether the Work or Sprint tab gives way to an open item's details, which the panel then shows. */

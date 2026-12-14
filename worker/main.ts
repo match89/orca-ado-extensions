@@ -6,6 +6,7 @@ import * as tls from 'node:tls'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import manifest from '../orca-plugin.json' with { type: 'json' }
 import { cachedCodeRepos, type CodeRepos } from './ado/code-projects'
+import { repositoryDefaultBranch } from './ado/pullrequests'
 import { createAzCliProvider, createAzProfiles } from './auth/azcli'
 import { createEntraProvider } from './auth/entra-provider'
 import { within } from './abort'
@@ -338,7 +339,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     files: createStartFiles({ home, fs, now: Date.now, uid }),
     later: (ms, run) => void setTimeout(run, ms).unref(),
     fs,
-    me: async org => (await connections.list()).find(status => status.org === org)?.account?.uniqueName ?? null
+    me: async org => (await connections.list()).find(status => status.org === org)?.account?.uniqueName ?? null,
+    objects: {
+      myId: async org => (await connections.list()).find(status => status.org === org)?.account?.adoId ?? null,
+      pullRequest: key => reviews.pullRequest(key),
+      review: key => reviews.open(key),
+      fileDiff: input => reviews.diff(input),
+      runView: input => runViews.view(input),
+      runLog: input => runViews.log(input),
+      defaultBranch: (org, projectId, repoId) => repositoryDefaultBranch(http, org, projectId, repoId)
+    }
   })
   host.panels.handle('plugin.ping', () => ({ version: manifest.version }))
   registerOrgHandlers(host, connections, http)

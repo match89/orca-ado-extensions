@@ -21,6 +21,7 @@ import {
   type Tone,
   type Variant
 } from 'orca'
+import { ActionsSection } from '../../actions/actions-section'
 import { MAX_REVIEW_COMMENT, VOTE_BUTTON, VOTE_VALUE, votePhrase, type PrReview, type VoteChoice } from '../../../shared/reviews'
 import type { OrgStatus } from '../../../shared/types'
 import { cutLabel } from '../../label'
@@ -240,6 +241,7 @@ export function ReviewView({ org }: { org: OrgStatus }): OrcaNode {
       <Header review={loaded} />
       <Votes review={loaded} />
       <Checkout />
+      <ActionsSection target={{ kind: 'pullRequest', ...loaded.key }} />
       <Sections review={loaded} />
     </Stack>
   )

@@ -1,37 +1,65 @@
-import type { ActionWorkspace } from '../../src/shared/actions'
 import { validAgent } from '../workspace/command'
 import { splitFrontMatter, type Yaml, type YamlMap } from './front-matter'
 
 export const WORK_ITEM_SOURCES = ['item', 'comments', 'links', 'tasks', 'parent', 'linkedPrs'] as const
+export const PR_SOURCES = ['pr', 'changes', 'diff', 'threads', 'linkedItems'] as const
+export const RUN_SOURCES = ['run', 'failures', 'failedLogs', 'timeline'] as const
 
 export type WorkItemSource = (typeof WORK_ITEM_SOURCES)[number]
+export type PrSource = (typeof PR_SOURCES)[number]
+export type RunSource = (typeof RUN_SOURCES)[number]
+export type ContextSource = WorkItemSource | PrSource | RunSource
+
+export type ActionOn = 'workItem' | 'pullRequest' | 'run'
 
 export type AgentCli = 'copilot' | 'claude'
 
-export interface WorkItemWhen { type: string[] | null; state: string[] | null; assignedToMe: boolean | null }
+export const RUN_RESULTS = ['succeeded', 'partiallySucceeded', 'failed', 'canceled'] as const
 
-export interface ActionDef {
+export type RunResult = (typeof RUN_RESULTS)[number]
+
+export interface WorkItemWhen { type: string[] | null; state: string[] | null; assignedToMe: boolean | null }
+export interface PrWhen { role: 'author' | 'reviewer' | null; draft: boolean | null; repo: string[] | null; target: string[] | null }
+export interface RunWhen { result: RunResult[] | null; pipeline: string[] | null; branch: string[] | null }
+
+interface CommonDef {
   id: string
   title: string
-  on: 'workItem'
-  when: WorkItemWhen
-  workspace: ActionWorkspace
   agent: { cli: AgentCli | null; name: string | null }
-  context: WorkItemSource[]
   confirm: boolean | null
   body: string
 }
 
-export const WORK_ITEM_VARIABLES = ['contextDir', 'outputFile', 'branch', 'org', 'project', 'item.id', 'item.type', 'item.title', 'item.url'] as const
+export type WorkItemActionDef = CommonDef & { on: 'workItem'; when: WorkItemWhen; workspace: 'newBranch' | 'current'; context: WorkItemSource[] }
+export type PrActionDef = CommonDef & { on: 'pullRequest'; when: PrWhen; workspace: 'prSource' | 'current'; context: PrSource[] }
+export type RunActionDef = CommonDef & { on: 'run'; when: RunWhen; workspace: 'runBranch' | 'current'; context: RunSource[] }
+export type ActionDef = WorkItemActionDef | PrActionDef | RunActionDef
 
-export type Variables = Record<(typeof WORK_ITEM_VARIABLES)[number], string>
+const COMMON_VARIABLES = ['contextDir', 'outputFile', 'branch', 'org', 'project'] as const
+export const WORK_ITEM_VARIABLES = [...COMMON_VARIABLES, 'item.id', 'item.type', 'item.title', 'item.url'] as const
+export const PR_VARIABLES = [...COMMON_VARIABLES, 'pr.id', 'pr.title', 'pr.url', 'pr.source', 'pr.target', 'pr.repo'] as const
+export const RUN_VARIABLES = [...COMMON_VARIABLES, 'run.id', 'run.number', 'run.pipeline', 'run.url', 'run.branch'] as const
+
+export type Variables = Record<string, string>
 
 export const MAX_TITLE_CHARS = 60
 
+interface Kind {
+  noun: string
+  workspaces: readonly string[]
+  sources: readonly string[]
+  filters: readonly string[]
+  variables: readonly string[]
+}
+
+const KINDS: Record<ActionOn, Kind> = {
+  workItem: { noun: 'a work item', workspaces: ['newBranch', 'current'], sources: WORK_ITEM_SOURCES, filters: ['type', 'state', 'assignedToMe'], variables: WORK_ITEM_VARIABLES },
+  pullRequest: { noun: 'a pull request', workspaces: ['prSource', 'current'], sources: PR_SOURCES, filters: ['role', 'draft', 'repo', 'target'], variables: PR_VARIABLES },
+  run: { noun: 'a run', workspaces: ['runBranch', 'current'], sources: RUN_SOURCES, filters: ['result', 'pipeline', 'branch'], variables: RUN_VARIABLES }
+}
+
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const KEYS = new Set(['title', 'on', 'when', 'workspace', 'agent', 'context', 'output', 'confirm'])
-const LATER_ON = new Set(['pullRequest', 'run'])
-const LATER_WORKSPACE = new Set(['prSource', 'runBranch'])
 const LATER_OUTPUT = new Set(['pullRequestDraft', 'reviewComments'])
 const CLIS: ReadonlySet<string> = new Set<AgentCli>(['copilot', 'claude'])
 const VARIABLE = /\{\{\s*([^{}]*?)\s*\}\}/g
@@ -61,7 +89,13 @@ export function variablesIn(body: string): string[] {
 }
 
 export function render(body: string, values: Variables): string {
-  return body.replace(VARIABLE, (_, name: string) => values[name as keyof Variables])
+  return body.replace(VARIABLE, (match, name: string) => values[name] ?? match)
+}
+
+/** `*` matches any run of characters, slashes included, and `?` one; case is ignored. */
+export function globMatches(pattern: string, value: string): boolean {
+  const source = [...pattern].map(char => (char === '*' ? '.*' : char === '?' ? '.' : char.replace(/[\\^$.|+()[\]{}]/g, '\\$&'))).join('')
+  return new RegExp(`^${source}$`, 'i').test(value)
 }
 
 function actionOf(id: string, data: YamlMap, body: string): ActionDef {
@@ -71,12 +105,11 @@ function actionOf(id: string, data: YamlMap, body: string): ActionDef {
   if (title.length > MAX_TITLE_CHARS) throw new Invalid(`The title is longer than ${MAX_TITLE_CHARS} characters.`)
 
   const on = text(data.on, 'on')
-  if (LATER_ON.has(on)) throw new Invalid(`on: ${on} is supported in a later version.`)
-  if (on !== 'workItem') throw new Invalid(`on must be workItem, pullRequest or run, not ${quoted(on)}.`)
+  if (!(on in KINDS)) throw new Invalid(`on must be workItem, pullRequest or run, not ${quoted(on)}.`)
+  const kind = KINDS[on as ActionOn]
 
   const workspace = text(data.workspace, 'workspace')
-  if (LATER_WORKSPACE.has(workspace)) throw new Invalid(`workspace: ${workspace} is for a pull request or run action, supported in a later version.`)
-  if (workspace !== 'newBranch' && workspace !== 'current') throw new Invalid(`workspace must be newBranch or current for a work item, not ${quoted(workspace)}.`)
+  if (!kind.workspaces.includes(workspace)) throw new Invalid(`workspace must be ${kind.workspaces.join(' or ')} for ${kind.noun}, not ${quoted(workspace)}.`)
 
   const output = data.output === undefined || data.output === null ? 'none' : text(data.output, 'output')
   if (LATER_OUTPUT.has(output)) throw new Invalid(`output: ${output} is supported in a later version.`)
@@ -84,17 +117,31 @@ function actionOf(id: string, data: YamlMap, body: string): ActionDef {
 
   const confirm = data.confirm === undefined || data.confirm === null ? null : flag(data.confirm, 'confirm')
   if (body === '') throw new Invalid('The prompt after the front matter is empty.')
-  const unknownVariable = variablesIn(body).find(name => !(WORK_ITEM_VARIABLES as readonly string[]).includes(name))
-  if (unknownVariable !== undefined) throw new Invalid(`Unknown variable {{${unknownVariable}}}. Variables: ${WORK_ITEM_VARIABLES.join(', ')}.`)
+  const unknownVariable = variablesIn(body).find(name => !kind.variables.includes(name))
+  if (unknownVariable !== undefined) throw new Invalid(`Unknown variable {{${unknownVariable}}}. Variables: ${kind.variables.join(', ')}.`)
 
-  return { id, title, on, when: whenOf(data.when), workspace, agent: agentOf(data.agent), context: contextOf(data.context), confirm, body }
+  const common = { id, title, agent: agentOf(data.agent), confirm, body }
+  const when = filtersOf(data.when, kind)
+  const context = contextOf(data.context, kind)
+  switch (on as ActionOn) {
+    case 'workItem':
+      return { ...common, on: 'workItem', when: workItemWhen(when), workspace: workspace as WorkItemActionDef['workspace'], context: context as WorkItemSource[] }
+    case 'pullRequest':
+      return { ...common, on: 'pullRequest', when: prWhen(when), workspace: workspace as PrActionDef['workspace'], context: context as PrSource[] }
+    case 'run':
+      return { ...common, on: 'run', when: runWhen(when), workspace: workspace as RunActionDef['workspace'], context: context as RunSource[] }
+  }
 }
 
-function whenOf(value: Yaml | undefined): WorkItemWhen {
-  if (value === undefined || value === null) return { type: null, state: null, assignedToMe: null }
+function filtersOf(value: Yaml | undefined, kind: Kind): YamlMap {
+  if (value === undefined || value === null) return {}
   const map = mapOf(value, 'when')
-  const unknown = Object.keys(map).find(key => key !== 'type' && key !== 'state' && key !== 'assignedToMe')
-  if (unknown !== undefined) throw new Invalid(`when.${unknown} isn't a work item filter. Filters: type, state, assignedToMe.`)
+  const unknown = Object.keys(map).find(key => !kind.filters.includes(key))
+  if (unknown !== undefined) throw new Invalid(`when.${unknown} isn't a filter for ${kind.noun}. Filters: ${kind.filters.join(', ')}.`)
+  return map
+}
+
+function workItemWhen(map: YamlMap): WorkItemWhen {
   return {
     type: map.type === undefined ? null : names(map.type, 'when.type'),
     state: map.state === undefined ? null : names(map.state, 'when.state'),
@@ -102,7 +149,29 @@ function whenOf(value: Yaml | undefined): WorkItemWhen {
   }
 }
 
-function agentOf(value: Yaml | undefined): ActionDef['agent'] {
+function prWhen(map: YamlMap): PrWhen {
+  const role = map.role === undefined ? null : text(map.role, 'when.role')
+  if (role !== null && role !== 'author' && role !== 'reviewer') throw new Invalid(`when.role must be author or reviewer, not ${quoted(role)}.`)
+  return {
+    role,
+    draft: map.draft === undefined ? null : flag(map.draft, 'when.draft'),
+    repo: map.repo === undefined ? null : names(map.repo, 'when.repo'),
+    target: map.target === undefined ? null : names(map.target, 'when.target')
+  }
+}
+
+function runWhen(map: YamlMap): RunWhen {
+  const result = map.result === undefined ? null : names(map.result, 'when.result')
+  const wrong = result?.find(each => !(RUN_RESULTS as readonly string[]).includes(each))
+  if (wrong !== undefined) throw new Invalid(`when.result ${quoted(wrong)} isn't known. Results: ${RUN_RESULTS.join(', ')}.`)
+  return {
+    result: result as RunResult[] | null,
+    pipeline: map.pipeline === undefined ? null : names(map.pipeline, 'when.pipeline'),
+    branch: map.branch === undefined ? null : names(map.branch, 'when.branch')
+  }
+}
+
+function agentOf(value: Yaml | undefined): CommonDef['agent'] {
   if (value === undefined || value === null) return { cli: null, name: null }
   const map = mapOf(value, 'agent')
   const unknown = Object.keys(map).find(key => key !== 'cli' && key !== 'name')
@@ -114,12 +183,12 @@ function agentOf(value: Yaml | undefined): ActionDef['agent'] {
   return { cli: cli as AgentCli | null, name }
 }
 
-function contextOf(value: Yaml | undefined): WorkItemSource[] {
-  if (value === undefined || value === null) return ['item']
+function contextOf(value: Yaml | undefined, kind: Kind): string[] {
+  if (value === undefined || value === null) return [kind.sources[0]]
   const sources = names(value, 'context')
-  const unknown = sources.find(source => !(WORK_ITEM_SOURCES as readonly string[]).includes(source))
-  if (unknown !== undefined) throw new Invalid(`context ${quoted(unknown)} isn't known. Sources: ${WORK_ITEM_SOURCES.join(', ')}.`)
-  return [...new Set(sources)] as WorkItemSource[]
+  const unknown = sources.find(source => !kind.sources.includes(source))
+  if (unknown !== undefined) throw new Invalid(`context ${quoted(unknown)} isn't known for ${kind.noun}. Sources: ${kind.sources.join(', ')}.`)
+  return [...new Set(sources)]
 }
 
 function text(value: Yaml | undefined, key: string): string {
