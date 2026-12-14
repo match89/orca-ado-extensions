@@ -177,8 +177,8 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
     return entry.snapshot
   }
 
-  function compose(org: string, me: string, sets: ReleaseSet[], review: PrSummary[], message?: string): PrSnapshot {
-    const toReview = toReviewOf(review, me)
+  function compose(org: string, me: string, sets: ReleaseSet[], review: PrSummary[], teams: string[], message?: string): PrSnapshot {
+    const toReview = toReviewOf(review, me, new Set(teams))
     const reviewed = reviewedOf(review, me)
     const snapshot: PrSnapshot = {
       org,
@@ -187,6 +187,7 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       toReview,
       toReviewCount: toReview.length,
       reviewed,
+      myTeams: teams,
       autoComplete: deps.autoComplete(),
       updatedAt: now(),
       stale: false
@@ -237,7 +238,7 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       if (kind === 'full') {
         const loaded = await entry.source.full(me, projects, all, signal)
         signal.throwIfAborted()
-        const base = compose(org, me, releaseSets(loaded.mine, now()), loaded.review, offMessage(loaded))
+        const base = compose(org, me, releaseSets(loaded.mine, now()), loaded.review, teamIds(entry, me), offMessage(loaded))
         Object.assign(entry, { mine: loaded.mine, review: loaded.review, fullAt: now(), restored: false, failure: null })
         entry.fullLoads += 1
         deps.counts(org, base.toReviewCount)
@@ -247,9 +248,10 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       }
       const review = await entry.source.reviews(me, projects, false, signal)
       signal.throwIfAborted()
-      const toReview = toReviewOf(review, me)
+      const myTeams = teamIds(entry, me)
+      const toReview = toReviewOf(review, me, new Set(myTeams))
       const reviewed = reviewedOf(review, me)
-      const base = { ...(entry.base ?? compose(org, me, [], [])), me, toReview, toReviewCount: toReview.length, reviewed }
+      const base = { ...(entry.base ?? compose(org, me, [], [], myTeams)), me, toReview, toReviewCount: toReview.length, reviewed, myTeams }
       entry.review = review
       entry.failure = null
       deps.counts(org, base.toReviewCount)
@@ -290,7 +292,7 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       const threads = await threadsOf(entry, status, link.signal)
       if (link.signal.aborted) return
       baselined.add(org)
-      deps.notifier.observe(org, { me: status.account.adoId, review: entry.review, threads })
+      deps.notifier.observe(org, { me: status.account.adoId, teams: teamIds(entry, status.account.adoId), review: entry.review, threads })
     } finally {
       link.release()
     }
@@ -459,4 +461,8 @@ function isSavedPrs(value: unknown, org: string): value is PrSnapshot {
 
 export function samePr(pr: PrKey, key: PrKey): boolean {
   return pr.projectId === key.projectId && pr.repoId === key.repoId && pr.prId === key.prId
+}
+
+function teamIds(entry: { source: PrSource }, me: string): string[] {
+  return entry.source.myTeams(me).map(team => team.id)
 }

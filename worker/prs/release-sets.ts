@@ -1,4 +1,4 @@
-import type { PrSummary, ReleaseSet } from '../../src/shared/prs'
+import { teamAsked, type PrSummary, type ReleaseSet } from '../../src/shared/prs'
 
 export const COMPLETED_WINDOW_MS = 14 * 24 * 60 * 60_000
 
@@ -9,8 +9,9 @@ export function releaseSets(prs: PrSummary[], now: number): ReleaseSet[] {
     .sort(newestSetFirst)
 }
 
-export function toReviewOf(prs: PrSummary[], me: string): PrSummary[] {
-  return prs.filter(pr => isWaitingOn(pr, me)).sort(newestPrFirst)
+/** Waiting on you: you or one of `teams` is asked, and you haven't voted or declined. */
+export function toReviewOf(prs: PrSummary[], me: string, teams: ReadonlySet<string> = new Set()): PrSummary[] {
+  return prs.filter(pr => isWaitingOn(pr, me, teams)).sort(newestPrFirst)
 }
 
 export function reviewedOf(prs: PrSummary[], me: string): PrSummary[] {
@@ -22,8 +23,11 @@ function isRelevant(pr: PrSummary, now: number): boolean {
   return pr.status === 'completed' && pr.closedAt !== null && pr.closedAt >= now - COMPLETED_WINDOW_MS
 }
 
-function isWaitingOn(pr: PrSummary, me: string): boolean {
-  return isReviewable(pr, me) && pr.reviewers.some(reviewer => sameId(reviewer.id, me) && reviewer.vote === 0 && !reviewer.hasDeclined)
+function isWaitingOn(pr: PrSummary, me: string, teams: ReadonlySet<string>): boolean {
+  if (!isReviewable(pr, me)) return false
+  const own = pr.reviewers.find(reviewer => sameId(reviewer.id, me))
+  if (own) return own.vote === 0 && !own.hasDeclined
+  return teamAsked(pr, me, teams) !== null
 }
 
 function isVotedOn(pr: PrSummary, me: string): boolean {

@@ -39,6 +39,19 @@ export interface PrSummary extends PrKey {
   checks: PrChecks | null
 }
 
+/** The team a pull request asks for your review through, when it doesn't name you yourself. */
+export function teamAsked(pr: PrSummary, me: string, teams: Iterable<string>): PrReviewer | null {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  if (pr.reviewers.some(reviewer => same(reviewer.id, me))) return null
+  const ids = [...teams]
+  return pr.reviewers.find(reviewer => !reviewer.hasDeclined && ids.some(team => same(reviewer.id, team))) ?? null
+}
+
+/** A team reviewer's name without its "[Project]\" prefix. */
+export function teamName(reviewer: PrReviewer): string {
+  return reviewer.name.replace(/^\[[^\]]*\]\\/, '')
+}
+
 export type MergeStrategy = 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge'
 
 export const MERGE_STRATEGY_LABELS: Record<MergeStrategy, string> = {
@@ -69,6 +82,8 @@ export interface PrSnapshot {
   toReview: PrSummary[]
   toReviewCount: number
   reviewed: PrSummary[]
+  /** Ids of the teams you belong to; a review asked of one of them is yours too. */
+  myTeams?: string[]
   autoComplete: AutoCompleteOptions
   updatedAt: number
   stale: boolean

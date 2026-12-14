@@ -638,6 +638,15 @@ test("each To review group's list is named after its project and repository, and
   )
 })
 
+test('a To review row asked of my team names the team', async () => {
+  const grace = { id: 'u-grace', name: 'Grace Hopper' }
+  const team = { ...reviewerOf('[Fabrikam Web]\\Web Team', 0), id: 't-web', isGroup: true }
+  const toReview = [prOf(4110, { title: 'Harden the login redirect', createdBy: grace, reviewers: [team] })]
+  await open(snapshotOf({ toReview, toReviewCount: 1, myTeams: ['T-WEB'] }))
+  await showToReview()
+  assert.deepEqual(panel.findAll({ type: 'ListItem' }).map(item => item.props.description), ['!4110 · Grace Hopper · for Web Team'])
+})
+
 test('To review shows at most 50 pull requests and says how many there are', async () => {
   const toReview = Array.from({ length: 60 }, (_, index) => prOf(100 + index, { title: `Review ${index}` }))
   await open(snapshotOf({ toReview, toReviewCount: 75 }))
@@ -654,7 +663,7 @@ test('To review with nothing waiting shows its empty state', async () => {
   const empty = panel.find({ type: 'EmptyState' })
   assert.deepEqual(
     [empty?.label, empty?.props.description],
-    ['Nothing to review', 'Pull requests that name you as a reviewer show up here until you vote.']
+    ['Nothing to review', 'Pull requests that name you or one of your teams as a reviewer show up here until you vote.']
   )
   assert.equal(panel.find({ type: 'Collapsible' }), null)
   assert.deepEqual(cards(), [])

@@ -1,5 +1,5 @@
 import { Callout, List, ListItem, read, Skeleton, Stack, Text, type OrcaNode } from 'orca'
-import type { PrSnapshot, PrSummary, ReleaseSet } from '../../shared/prs'
+import { teamAsked, teamName, type PrSnapshot, type PrSummary, type ReleaseSet } from '../../shared/prs'
 import { votePhrase } from '../../shared/reviews'
 import type { OrgStatus } from '../../shared/types'
 import { counted, needYouHint } from '../copy'
@@ -83,12 +83,17 @@ function Mine({ org, current, choices }: View): OrcaNode {
   )
 }
 
+function reviewLine(pr: PrSummary, { me, myTeams = [] }: PrSnapshot): string {
+  const team = me === null ? null : teamAsked(pr, me, myTeams)
+  return `!${pr.prId} · ${pr.createdBy.name}${team ? ` · for ${teamName(team)}` : ''}`
+}
+
 function ToReview({ org, current, choices }: View): OrcaNode {
   const waiting = inScope(current.toReview, prPlaces, choices.scope)
   const reviewed = inScope(current.reviewed, prPlaces, choices.scope).slice(0, MAX_REVIEWED)
   const total = choices.scope.project === null ? current.toReviewCount : waiting.length
   if (total === 0 && waiting.length === 0 && reviewed.length === 0) {
-    return <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you as a reviewer show up here until you vote." />
+    return <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />
   }
   const shown = waiting.slice(0, MAX_TO_REVIEW)
   const layout: Layout<PrSummary> = {
@@ -98,7 +103,7 @@ function ToReview({ org, current, choices }: View): OrcaNode {
     draw: items => (
       <List label={toReviewLabel(items)}>
         {items.map(pr => (
-          <ListItem key={pr.prId} title={cutLabel(pr.title)} description={cutLabel(`!${pr.prId} · ${pr.createdBy.name}`)} onPress={() => showReview(org, pr)} />
+          <ListItem key={pr.prId} title={cutLabel(pr.title)} description={cutLabel(reviewLine(pr, current))} onPress={() => showReview(org, pr)} />
         ))}
       </List>
     )

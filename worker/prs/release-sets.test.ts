@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import type { PrReviewer, PrSummary } from '../../src/shared/prs'
+import { teamAsked, teamName, type PrReviewer, type PrSummary } from '../../src/shared/prs'
 import { COMPLETED_WINDOW_MS, releaseSets, reviewedOf, toReviewOf } from './release-sets'
 
 const ORG = 'contoso'
@@ -211,6 +211,24 @@ test('toReviewOf skips drafts, my own PRs, PRs I voted on and PRs I declined', (
 
   assert.deepEqual(idsOf(toReviewOf(input, ME)), [202, 201])
   assert.deepEqual(idsOf(input), [201, 203, 204, 205, 202, 206, 207, 208, 209])
+})
+
+test('toReviewOf counts a review asked of one of my teams until I vote myself, and names that team', () => {
+  const TEAM = 'c0ffee00-6666-4a7b-8c9d-0e1f2a3b4c5d'
+  const grace = { id: GRACE, name: 'Grace Hopper' }
+  const asTeam = (over: Partial<PrReviewer> = {}) => reviewer({ id: TEAM, name: '[Fabrikam Web]\\Web Team', isGroup: true, ...over })
+  const teamOnly = pr({ prId: 221, createdBy: grace, reviewers: [asTeam({ vote: 10 })] })
+  const iVoted = pr({ prId: 222, createdBy: grace, reviewers: [asTeam(), reviewer({ vote: 10 })] })
+  const iDeclined = pr({ prId: 223, createdBy: grace, reviewers: [asTeam(), reviewer({ hasDeclined: true })] })
+  const otherTeam = pr({ prId: 224, createdBy: grace, reviewers: [asTeam({ id: GRACE })] })
+
+  const input = [teamOnly, iVoted, iDeclined, otherTeam]
+  assert.deepEqual(idsOf(toReviewOf(input, ME, new Set([TEAM.toUpperCase()]))), [221], "a teammate's vote keeps it waiting on me")
+  assert.deepEqual(idsOf(reviewedOf(input, ME)), [222])
+  assert.deepEqual(idsOf(toReviewOf(input, ME)), [], 'without my teams only my own reviews count')
+  const team = teamAsked(teamOnly, ME, [TEAM])
+  assert.equal(team && teamName(team), 'Web Team')
+  assert.equal(teamAsked(iVoted, ME, [TEAM]), null, 'a review that names me is mine, not the team\'s')
 })
 
 test('toReviewOf ignores the case of identity ids', () => {

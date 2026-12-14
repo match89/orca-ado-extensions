@@ -17,6 +17,7 @@ import {
   isEvaluations,
   isMineActive,
   isMineCompleted,
+  isMyTeams,
   isPrList,
   isPrWorkItems,
   isRepositories,
@@ -120,7 +121,7 @@ function tally(ado: ReturnType<typeof fakePrs>) {
     review: ado.count(isReviewList),
     workItems: ado.count(isPrWorkItems),
     evaluations: ado.count(isEvaluations),
-    all: ado.calls.length
+    all: ado.calls.filter(call => !isMyTeams(call)).length
   }
 }
 
@@ -199,7 +200,7 @@ test('a background run asks only for reviews and updates the count', async () =>
   assert.deepEqual(h.posts, [], 'no snapshot is posted before its sets were loaded')
 
   await h.clock.tick(5 * MINUTE - 1)
-  assert.equal(h.ado.calls.length, 3)
+  assert.equal(tally(h.ado).all, 3)
   await h.clock.tick(1)
   assert.deepEqual(tally(h.ado), { repositories: 1, active: 0, completed: 0, review: 4, workItems: 0, evaluations: 0, all: 5 })
   assert.deepEqual(h.posts, [])
@@ -525,6 +526,7 @@ test('the snapshot holds release sets, to-review PRs and the saved auto-complete
     toReview: [],
     toReviewCount: 1,
     reviewed: [],
+    myTeams: [],
     autoComplete: AUTO,
     updatedAt: T0,
     stale: false

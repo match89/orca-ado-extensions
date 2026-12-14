@@ -1,5 +1,5 @@
 import type { PrChecks, PrKey, PrSummary } from '../../src/shared/prs'
-import type { NamedItem } from '../ado/core'
+import { listMyTeams, type MyTeam, type NamedItem } from '../ado/core'
 import { AdoError, withSignal, type AdoHttp } from '../ado/http'
 import { mapLimit } from '../ado/limit'
 import { checksDue, readChecks } from '../ado/policy'
@@ -18,6 +18,7 @@ const COMPLETED_TOP = 50
 const REVIEW_TOP = 100
 const COMPLETED_EVERY_MS = 5 * MINUTE
 const ENRICHMENT_OFF_MS = 10 * MINUTE
+const TEAMS_EVERY_MS = 30 * MINUTE
 
 export type Enrichment = 'workItems' | 'checks'
 
@@ -34,6 +35,8 @@ export interface PrSource {
   reviews(me: string, projects: NamedItem[], all: boolean, signal?: AbortSignal): Promise<PrSummary[]>
   active(me: string, projects: NamedItem[], all: boolean, signal?: AbortSignal): Promise<PrSummary[]>
   threads(prs: PrKey[], signal?: AbortSignal): Promise<ThreadRead[]>
+  /** The teams of `me` read by the last review load; their reviews count as yours. */
+  myTeams(me: string): MyTeam[]
 }
 
 type PrTables = Pick<OrgEntities, 'prs' | 'prChecks' | 'prWorkItems'>
@@ -45,6 +48,20 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
   const heat = createHeat<List>(now, longestTickMs)
   const kept = new Map<string, Kept>()
   const offUntil: Record<Enrichment, number> = { workItems: -Infinity, checks: -Infinity }
+  let teams: { me: string; list: MyTeam[]; at: number } | null = null
+
+  async function teamsOf(scoped: AdoHttp, me: string, all: boolean): Promise<MyTeam[]> {
+    if (teams?.me === me && !all && now() - teams.at < TEAMS_EVERY_MS) return teams.list
+    const kept = teams?.me === me ? teams.list : []
+    try {
+      teams = { me, list: await listMyTeams(scoped, org), at: now() }
+    } catch (error) {
+      if (!(error instanceof AdoError) || error.code === 'rate_limited' || error.code === 'unauthorized') throw error
+      // Without the teams, the reviews that name you still load; try again later.
+      teams = { me, list: kept, at: now() }
+    }
+    return teams.list
+  }
 
   function keptOf(me: string, projectId: string): Kept {
     const key = `${me}/${projectId}`
@@ -56,26 +73,28 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
   async function listsOf(scoped: AdoHttp, me: string, projects: NamedItem[], all: boolean, lists: readonly List[]): Promise<Kept[]> {
     const current = new Set(projects.map(project => `${me}/${project.id}`))
     for (const key of kept.keys()) if (!current.has(key)) kept.delete(key)
+    const mine = lists.includes('review') ? await teamsOf(scoped, me, all) : []
     const reads = projects.flatMap(project => {
       const entry = keptOf(me, project.id)
+      const reviewers = [me, ...mine.filter(team => team.projectId === project.id).map(team => team.id)]
       return lists.flatMap(list => {
-        const criteria = (all || !entry[list] || heat.due(list, project.id)) && criteriaOf(me, entry, list)
+        const criteria = (all || !entry[list] || heat.due(list, project.id)) && criteriaOf(me, entry, list, reviewers)
         return criteria ? [{ entry, projectId: project.id, list, criteria }] : []
       })
     })
     await mapLimit(reads, IN_FLIGHT, async ({ entry, projectId, list, criteria }) => {
-      entry[list] = await listed(scoped, projectId, criteria)
+      entry[list] = merged(await Promise.all(criteria.map(each => listed(scoped, projectId, each))))
       if (list === 'completed') entry.completedAt = now()
     })
     for (const { entry, projectId, list } of reads) heat.saw(list, projectId, found(entry))
     return projects.map(project => keptOf(me, project.id))
   }
 
-  function criteriaOf(me: string, entry: Kept, list: List): PrCriteria | null {
-    if (list === 'mine') return activeOf(me)
-    if (list === 'review') return reviewerOf(me)
+  function criteriaOf(me: string, entry: Kept, list: List, reviewers: string[]): PrCriteria[] | null {
+    if (list === 'mine') return [activeOf(me)]
+    if (list === 'review') return reviewers.map(reviewerOf)
     if (entry.completedAt !== undefined && now() - entry.completedAt < COMPLETED_EVERY_MS) return null
-    return { creatorId: me, status: 'completed', closedSince: now() - COMPLETED_WINDOW_MS, top: COMPLETED_TOP }
+    return [{ creatorId: me, status: 'completed', closedSince: now() - COMPLETED_WINDOW_MS, top: COMPLETED_TOP }]
   }
 
   async function listed(scoped: AdoHttp, projectId: string, criteria: PrCriteria): Promise<Listed[]> {
@@ -136,6 +155,8 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
       return held.flatMap(entry => entry.mine ?? []).map(summaryOf)
     },
 
+    myTeams: me => (teams?.me === me ? teams.list : []),
+
     threads(prs, signal) {
       const scoped = withSignal(http, signal)
       return mapLimit(prs, IN_FLIGHT, async (pr): Promise<ThreadRead> => {
@@ -159,8 +180,19 @@ function activeOf(me: string): PrCriteria {
   return { creatorId: me, status: 'active', top: MINE_TOP }
 }
 
-function reviewerOf(me: string): PrCriteria {
-  return { reviewerId: me, status: 'active', top: REVIEW_TOP }
+function reviewerOf(reviewer: string): PrCriteria {
+  return { reviewerId: reviewer, status: 'active', top: REVIEW_TOP }
+}
+
+/** One list from several reads, each pull request once. */
+function merged(lists: Listed[][]): Listed[] {
+  const seen = new Set<string>()
+  return lists.flat().filter(pr => {
+    const key = `${pr.repoId}/${pr.prId}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 function found(entry: Kept): boolean {

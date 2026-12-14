@@ -68,9 +68,9 @@ Pull requests in a set often share one source branch. With "delete the source br
 
 ### To review
 
-**To review** lists the active pull requests waiting for you, under the same project groups and repository sub-groups as Mine. You are named as a reviewer yourself and haven't voted or declined, you didn't create it and it isn't a draft. A pull request that reaches you only through a group isn't listed or counted. The count shows on the status bar (see [The status bar](reference.md#the-status-bar)).
+**To review** lists the active pull requests waiting for you, under the same project groups and repository sub-groups as Mine. You didn't create it, it isn't a draft, and either you are named as a reviewer yourself and haven't voted or declined, or one of your teams is named and you aren't. A team's pull request stays listed after a teammate votes, until you vote yourself. Your teams are the project teams you belong to, read every 30 minutes; a team is only looked up in its own project, so a team from another project, or an Azure DevOps group that isn't a team, doesn't bring a pull request in. The count shows on the status bar (see [The status bar](reference.md#the-status-bar)).
 
-Its rows are compact, not set cards: the title, then `!N · author`. Press a row to open the review (see Reviewing a pull request). The tab shows up to 50 rows and says when it leaves some out.
+Its rows are compact, not set cards: the title, then `!N · author`, with `· for <team>` when only your team was asked. Press a row to open the review (see Reviewing a pull request). The tab shows up to 50 rows and says when it leaves some out.
 
 **Reviewed by you** is a group under them. It lists the active pull requests you have voted on: active, not a draft, not created by you, you voted and haven't declined. Each row shows your vote. It holds up to 50, and it isn't part of the count. The lists refresh after you vote.
 

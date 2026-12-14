@@ -4,7 +4,7 @@ import { loadPrChips } from '../ado/pr-links'
 import type { RawPullRequest } from '../ado/pullrequests'
 import { fixture, json, ORG, PROJECT, type AdoCall } from '../boards/fake-ado'
 import { createEntities } from '../data/entities'
-import { fakePrs, isEvaluations, isMineActive, isMineCompleted, isPrWorkItems, isReviewList, ME, PLATFORM, projectOf } from './fake-prs'
+import { fakePrs, isEvaluations, isMineActive, isMineCompleted, isMyTeams, isPrWorkItems, isReviewList, ME, PLATFORM, projectOf } from './fake-prs'
 import { createPrSource } from './load'
 
 const T0 = Date.parse('2026-11-05T09:00:00Z')
@@ -155,10 +155,41 @@ test('reviews asks only for the to-review list of each project', async () => {
   const { ado, source } = setup()
   const review = await source.reviews(ME, PROJECTS, true)
   assert.deepEqual(review.map(pr => pr.prId), [4110, 4111])
-  assert.equal(ado.calls.length, 2)
-  assert.ok(ado.calls.every(isReviewList))
+  const lists = ado.calls.filter(call => !isMyTeams(call))
+  assert.equal(lists.length, 2)
+  assert.ok(lists.every(isReviewList))
   assert.deepEqual(
-    ado.calls.map(call => Object.fromEntries(call.query)),
+    lists.map(call => Object.fromEntries(call.query)),
     PROJECTS.map(() => ({ 'searchCriteria.reviewerId': ME, 'searchCriteria.status': 'active', $top: '100', 'api-version': '7.1' }))
   )
+})
+
+test('reviews also asks for the reviews of my teams in their own project, reading the teams every 30 minutes', async () => {
+  const { ado, clock, source } = setup()
+  const TEAM = 'c0ffee00-6666-4a7b-8c9d-0e1f2a3b4c5d'
+  ado.on(isMyTeams, () =>
+    json(200, { value: [{ id: TEAM, name: 'Web Team', projectId: PROJECT }, { id: 'elsewhere', name: 'Ops', projectId: 'not-a-code-project' }] })
+  )
+  const review = await source.reviews(ME, PROJECTS, true)
+  assert.deepEqual(review.map(pr => pr.prId), [4110, 4111], 'a pull request in both lists shows once')
+  const reviewers = (project: string) =>
+    ado.calls.filter(call => isReviewList(call) && projectOf(call) === project).map(call => call.query.get('searchCriteria.reviewerId'))
+  assert.deepEqual(reviewers(PROJECT), [ME, TEAM])
+  assert.deepEqual(reviewers(PLATFORM), [ME])
+  assert.deepEqual(source.myTeams(ME).map(team => team.id), [TEAM, 'elsewhere'])
+  assert.deepEqual(source.myTeams('someone-else'), [])
+
+  clock.now += 29 * MINUTE
+  await source.reviews(ME, PROJECTS, false)
+  assert.equal(ado.count(isMyTeams), 1)
+  clock.now += 2 * MINUTE
+  await source.reviews(ME, PROJECTS, false)
+  assert.equal(ado.count(isMyTeams), 2)
+})
+
+test('reviews that name me still load when my teams cannot be read', async () => {
+  const { ado, source } = setup()
+  ado.on(isMyTeams, () => json(403, { message: 'Access denied.' }))
+  assert.deepEqual((await source.reviews(ME, PROJECTS, true)).map(pr => pr.prId), [4110, 4111])
+  assert.deepEqual(source.myTeams(ME), [])
 })

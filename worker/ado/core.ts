@@ -43,6 +43,26 @@ export async function listTeams(http: AdoHttp, org: string, projectId: string): 
   return byName(items)
 }
 
+export interface MyTeam extends NamedItem {
+  projectId: string
+}
+
+/** The teams the signed-in user belongs to, in every project of the organization. */
+export async function listMyTeams(http: AdoHttp, org: string): Promise<MyTeam[]> {
+  const items: MyTeam[] = []
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const { data } = await http.json<{ value: MyTeam[] }>({
+      org,
+      path: '/_apis/teams',
+      query: { $mine: true, $top: PAGE_SIZE, $skip: page * PAGE_SIZE },
+      apiVersion: '7.1-preview.3'
+    })
+    items.push(...data.value.map(({ id, name, projectId }) => ({ id, name, projectId })))
+    if (data.value.length < PAGE_SIZE) break
+  }
+  return items
+}
+
 export async function resolveBoards(http: AdoHttp, org: string, projectId: string, teamId: string): Promise<BoardsTarget | null> {
   try {
     const project = (await listProjects(http, org)).find(item => item.id === projectId)

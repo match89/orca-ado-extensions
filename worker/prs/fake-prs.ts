@@ -27,6 +27,7 @@ export const isReviewList = (call: AdoCall) => isPrList(call) && call.query.has(
 export const isOnePr = (call: AdoCall) => call.method === 'GET' && ONE_PR.test(call.path) && known(Number(ONE_PR.exec(call.path)?.[1])) !== undefined
 export const isPrWorkItems = (call: AdoCall) => call.method === 'GET' && PR_WORK_ITEMS.test(call.path)
 export const isEvaluations = (call: AdoCall) => call.method === 'GET' && call.path.endsWith('/_apis/policy/evaluations')
+export const isMyTeams = (call: AdoCall) => call.method === 'GET' && call.path === `/${ORG}/_apis/teams`
 export const isThreads = (call: AdoCall) => call.method === 'GET' && PR_THREADS.test(call.path)
 
 export function projectOf(call: AdoCall): string | undefined {
@@ -45,6 +46,7 @@ export function fakePrs(): FakeAdo {
   ado.on(isPrWorkItems, call => json(200, workItemsOf(Number(PR_WORK_ITEMS.exec(call.path)?.[1]))))
   ado.on(call => call.method === 'GET' && PR_REVIEWERS.test(call.path), () => json(200, fixture('pull-request-reviewers')))
   ado.on(isThreads, () => json(200, { value: [], count: 0 }))
+  ado.on(isMyTeams, () => json(200, { value: [], count: 0 }))
   return ado
 }
 

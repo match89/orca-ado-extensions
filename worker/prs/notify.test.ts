@@ -10,7 +10,7 @@ import { createEntities } from '../data/entities'
 import { createPersisted } from '../data/persist'
 import { createSavedTables } from '../data/saved-tables'
 import { drain, fakeClock, memoryCache, paced, withWorker } from '../test-support'
-import { fakePrs, isMineActive, isReviewList, isThreads, ME, projectOf, threadsPrIdOf } from './fake-prs'
+import { fakePrs, isMineActive, isMyTeams, isReviewList, isThreads, ME, projectOf, threadsPrIdOf } from './fake-prs'
 import { createPrNotifier, MAX_WATCHED_PRS } from './notify'
 import { createPrsService, type PrsService } from './service'
 import type { PrNotifyPrefs } from './settings'
@@ -177,6 +177,20 @@ test('the first load notifies nothing and sets the baseline', async () => {
     open.comments?.push(comment(2, GRACE, T0 + 6 * MINUTE, 'And a changelog line.'))
     assert.deepEqual((await h.poll()).map(note => note.title), ['Review requested: Pull Request 4120', 'New comment on Pull Request 4101'])
     assert.deepEqual(h.logs(), [])
+  })
+})
+
+test('a review asked of my team notifies once and names the team', async () => {
+  await withPrNotifications(async h => {
+    const TEAM = 'c0ffee00-6666-4a7b-8c9d-0e1f2a3b4c5d'
+    h.ado.on(isMyTeams, () => json(200, { value: [{ id: TEAM, name: 'Web Team', projectId: PROJECT }] }))
+    h.setOrgs([status()])
+    await h.poll(0)
+
+    const team = { id: TEAM, displayName: '[Fabrikam Web]\\Web Team', vote: 0, isContainer: true }
+    h.review.push(requested(4130, 'Split the session store', { reviewers: [team] }))
+    assert.deepEqual(await h.poll(), [{ title: 'Review requested: Pull Request 4130', body: 'Split the session store\nGrace Hopper · web-app · for Web Team' }])
+    assert.deepEqual(await h.poll(), [], 'once')
   })
 })
 

@@ -1,4 +1,4 @@
-import type { PrKey, PrSummary } from '../../src/shared/prs'
+import { teamAsked, teamName, type PrKey, type PrSummary } from '../../src/shared/prs'
 import type { RawThread } from '../ado/pr-review'
 import { textOr, timestamp } from '../ado/workitems'
 import {
@@ -27,6 +27,8 @@ export interface PrThreads {
 
 export interface PrUpdate {
   me: string
+  /** Ids of your teams; a review asked of one of them is yours too. */
+  teams: string[]
   review: PrSummary[]
   threads: readonly PrThreads[] | null
 }
@@ -65,7 +67,7 @@ function prNotificationsFor(input: {
   }
   const waiting = baseline.toReview
   if (prefs.reviews && waiting) {
-    for (const pr of toReviewOf(update.review, update.me)) if (!waiting.has(keyOf(pr))) add(reviewNote(org, update.me, pr))
+    for (const pr of toReviewOf(update.review, update.me, new Set(update.teams))) if (!waiting.has(keyOf(pr))) add(reviewNote(org, update, pr))
   }
   if (prefs.comments) {
     for (const { pr, threads } of update.threads ?? []) {
@@ -79,7 +81,7 @@ function prNotificationsFor(input: {
 }
 
 function nextBaseline(update: PrUpdate, previous: PrBaseline, prefs: PrNotifyPrefs): PrBaseline {
-  return { toReview: new Set(toReviewOf(update.review, update.me).map(keyOf)), comments: nextComments(update.threads, previous.comments, prefs.comments) }
+  return { toReview: new Set(toReviewOf(update.review, update.me, new Set(update.teams)).map(keyOf)), comments: nextComments(update.threads, previous.comments, prefs.comments) }
 }
 
 function nextComments(read: readonly PrThreads[] | null, previous: ReadonlyMap<string, number>, reading: boolean): ReadonlyMap<string, number> {
@@ -111,11 +113,12 @@ export function createPrNotifier(deps: {
   }
 }
 
-function reviewNote(org: string, me: string, pr: PrSummary): DesktopNotification {
+function reviewNote(org: string, { me, teams }: PrUpdate, pr: PrSummary): DesktopNotification {
+  const team = teamAsked(pr, me, teams)
   return {
     key: `review:${org}:${me.toLowerCase()}:${keyOf(pr)}`,
     title: reviewRequestedTitle(pr.prId),
-    body: reviewRequestedBody(pr.title, pr.createdBy.name, pr.repoName)
+    body: reviewRequestedBody(pr.title, pr.createdBy.name, pr.repoName, team && teamName(team))
   }
 }
 

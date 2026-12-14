@@ -414,8 +414,8 @@ export function reviewRequestedTitle(prId: number): string {
   return `Review requested: Pull Request ${prId}`
 }
 
-export function reviewRequestedBody(title: string, author: string, repo: string): string {
-  return `${title}\n${author} · ${repo}`
+export function reviewRequestedBody(title: string, author: string, repo: string, team: string | null = null): string {
+  return `${title}\n${author} · ${repo}${team ? ` · for ${team}` : ''}`
 }
 
 export function newCommentsTitle(prId: number, count: number): string {
