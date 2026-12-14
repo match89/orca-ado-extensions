@@ -37,7 +37,7 @@
       .rich th, .rich td { border: 1px solid var(--orca-border); padding: 3px 8px; }
       .rich a { color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
       .rich .empty { color: var(--orca-muted-foreground); font-style: italic; }
-      .field-head { display: flex; align-items: center; justify-content: space-between; }
+      .field-head { display: flex; align-items: center; gap: 8px; }
       .field-head .segmented button { padding: 1px 10px; font-size: 12px; }
       .preview { min-height: 120px; padding: 6px 8px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); background: var(--orca-background); cursor: text; }
       .dialog .heading { display: flex; align-items: center; gap: 6px; }
@@ -88,15 +88,32 @@
       .lane-head.link { cursor: pointer; }
       .lane-head.link:hover { background: var(--orca-accent, var(--orca-muted)); }
       .overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--orca-background) 60%, transparent); }
-      .dialog { display: flex; flex-direction: column; gap: 10px; width: min(1040px, 100%); height: min(860px, 100%); overflow: auto; padding: 16px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); background: var(--orca-card); color: var(--orca-card-foreground); box-shadow: 0 16px 40px color-mix(in srgb, var(--orca-foreground) 30%, transparent); }
+      .dialog { display: flex; flex-direction: column; gap: 10px; width: min(960px, 100%); height: min(860px, 100%); overflow: auto; padding: 16px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); background: var(--orca-card); color: var(--orca-card-foreground); box-shadow: 0 16px 40px color-mix(in srgb, var(--orca-foreground) 30%, transparent); }
       .dialog .meta { color: var(--orca-muted-foreground); font-size: 12px; }
       .dialog .banner { margin: 0; }
       .field { display: flex; flex-direction: column; gap: 3px; }
       .field input, .field select, .field textarea { max-width: none; width: 100%; box-sizing: border-box; background: var(--orca-background); color: var(--orca-foreground); border: 1px solid var(--orca-input); border-radius: var(--orca-radius); padding: 4px 6px; font: inherit; }
       .field textarea { resize: vertical; min-height: 220px; }
-      .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+      .dialog-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+      .dialog-top .heading { flex-shrink: 0; min-height: 22px; }
+      .tag-list { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
+      .tag { display: inline-flex; align-items: center; gap: 2px; line-height: 20px; padding-right: 2px; }
+      .tag-remove { padding: 0 4px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; line-height: 18px; opacity: 0.6; cursor: pointer; }
+      .tag-remove:hover, .tag-remove:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
+      .tag-add { min-width: 22px; height: 22px; padding: 0 6px; border: 1px dashed var(--orca-border); border-radius: 999px; background: transparent; color: var(--orca-muted-foreground); font-size: 12px; cursor: pointer; }
+      .tag-add:hover { color: var(--orca-foreground); border-color: var(--orca-input); }
+      .tag-input { width: 120px; height: 22px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--orca-input); border-radius: 999px; background: var(--orca-background); color: var(--orca-foreground); font: inherit; font-size: 12px; }
+      .title-input { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--orca-input); border-radius: var(--orca-radius); background: var(--orca-background); color: var(--orca-foreground); font: inherit; font-size: 16px; font-weight: 600; }
+      .dialog-body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; align-items: start; gap: 16px; }
+      .dialog-main, .dialog-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .dialog-main .preview { max-width: none; }
+      @media (max-width: 720px) {
+        .dialog-body { grid-template-columns: minmax(0, 1fr); }
+        .dialog-side { order: -1; }
+      }
       .small { font-size: 12px; margin: 0; }
-      .dialog-actions { margin-top: auto; display: flex; justify-content: flex-end; gap: 8px; }
+      .dialog-head { position: sticky; top: -16px; z-index: 1; display: flex; flex-direction: column; gap: 10px; margin: -16px -16px 0; padding: 16px 16px 10px; border-bottom: 1px solid var(--orca-border); background: var(--orca-card); }
+      .dialog-actions { position: sticky; bottom: -16px; z-index: 1; margin: auto -16px -16px; padding: 10px 16px 16px; border-top: 1px solid var(--orca-border); background: var(--orca-card); display: flex; justify-content: flex-end; gap: 8px; }
       .dialog-actions .icon:first-child { margin-right: auto; }
       [hidden] { display: none !important; }
     </style>

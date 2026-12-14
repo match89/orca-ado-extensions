@@ -1,6 +1,7 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
   Collapsible,
@@ -26,6 +27,7 @@ import {
 } from 'orca'
 import { chipOf } from '../../shared/chips'
 import { recordOwn, withOwn, type OwnComments } from '../../shared/own-comments'
+import type { OrgStatus } from '../../shared/types'
 import type { WorkItemDetails } from '../../shared/work'
 import { foldedAfter } from '../folds'
 import { messageOf } from '../state'
@@ -214,12 +216,6 @@ function Body({ org, details }: { org: string; details: WorkItemDetails }): Orca
   const draft = read(linkDraft)
   return (
     <Stack gap="md">
-      <Stack gap="xs">
-        <Heading level={3}>{item.title}</Heading>
-        <Text muted size="xs">
-          Read <RelativeTime at={details.readAt} />
-        </Text>
-      </Stack>
       <KeyValue
         items={[
           { label: 'Type', value: item.type },
@@ -270,24 +266,45 @@ function Body({ org, details }: { org: string; details: WorkItemDetails }): Orca
   )
 }
 
+/** Whether the Work or Sprint tab gives way to an open item's details, which the panel then shows. */
+export function showsItemDetails(org: OrgStatus, tab: string): boolean {
+  if (read(openItem)?.org !== org.org) return false
+  return tab === 'sprint' || (tab === 'work' && Boolean(org.boards))
+}
+
 export function ItemDetails({ org }: { org: string }): OrcaNode {
   const state = read(loaded)
   return (
-    <Stack gap="md">
-      <Row align="center" gap="sm">
-        <IconButton icon="close" label="Back" variant="ghost" size="sm" onPress={closeDetails} />
-        <IconButton
-          icon="refresh"
-          label="Refresh"
-          variant="ghost"
-          size="sm"
-          disabled={state.status === 'loading' || read(refreshing)}
-          onPress={refreshDetails}
-        />
-      </Row>
+    <Box grow minHeight={0} gap="md">
+      <Stack gap="xs">
+        <Row align="center" gap="sm">
+          <IconButton icon="close" label="Back" variant="ghost" size="sm" onPress={closeDetails} />
+          <IconButton
+            icon="refresh"
+            label="Refresh"
+            variant="ghost"
+            size="sm"
+            disabled={state.status === 'loading' || read(refreshing)}
+            onPress={refreshDetails}
+          />
+        </Row>
+        {state.status === 'ready' ? (
+          <>
+            <Heading level={3}>{state.details.item.title}</Heading>
+            <Text muted size="xs">
+              Read <RelativeTime at={state.details.readAt} />
+            </Text>
+          </>
+        ) : null}
+      </Stack>
       {state.status === 'loading' ? <Skeleton lines={4} label="Loading details" /> : null}
       {state.status !== 'loading' && state.message ? <Callout tone="danger">{state.message}</Callout> : null}
-      {state.status === 'ready' ? <Body org={org} details={state.details} /> : null}
-    </Stack>
+      {state.status === 'ready' ? (
+        // The kit has no sticky position, so the header stays put by scrolling the rest on its own.
+        <Box grow scroll="y">
+          <Body org={org} details={state.details} />
+        </Box>
+      ) : null}
+    </Box>
   )
 }

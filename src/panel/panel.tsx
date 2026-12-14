@@ -36,6 +36,7 @@ import { syncSprint } from './sprint/state'
 import { WikiTab } from './wiki/wiki-tab'
 import { acceptAgentWorking, acceptWorkspaceReady } from './work/item-start'
 import { acceptChange, hideWork, syncWork } from './work/state'
+import { ItemDetails, showsItemDetails } from './work/item-details'
 import { WorkTab } from './work/work-tab'
 
 type ProblemState = Exclude<OrgState, 'connected' | 'signing-in'>
@@ -230,6 +231,17 @@ function Header({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): Or
 
 function Hub({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): OrcaNode {
   const error = read(actionError)
+  if (org.state === 'connected' && showsItemDetails(org, read(tab))) {
+    // Outside Tabs and as tall as the panel, so only the details' body scrolls, under their header.
+    return (
+      <Box height="100%" gap="md">
+        <Header org={org} all={all} />
+        {error ? <Callout tone="danger">{error}</Callout> : null}
+        <Workspace />
+        <ItemDetails org={org.org} />
+      </Box>
+    )
+  }
   return (
     <Stack gap="md">
       <Header org={org} all={all} />

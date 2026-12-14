@@ -12,9 +12,9 @@ import { chooseWorkView, workViewIn, workViewKey, workViews, type WorkView } fro
 import { LoadFailure } from '../snapshot-parts'
 import { foldActions, Segmented, TabToolbar, type ToolAction } from '../toolbar'
 import { ItemCard, ParentCard } from './item-card'
-import { ItemDetails } from './item-details'
+import { showsItemDetails } from './item-details'
 import { byColumn, byLane, GROUP_PAGE, planWork, tasksKey, tasksOpenByDefault, WORK_NODE_BUDGET, type LaneGroup, type TaskRow, type WorkCard, type WorkPlan } from './plan'
-import { dismiss, load, move, notice, openBoard, openItem, pages, refresh, refreshing, retryLoad, showNextPage, snapshot } from './state'
+import { dismiss, load, move, notice, openBoard, pages, refresh, refreshing, retryLoad, showNextPage, snapshot } from './state'
 import { TaskRows } from './task-rows'
 
 const MAX_NUDGES = 10
@@ -243,8 +243,7 @@ export function WorkTab({ org }: { org: OrgStatus }): OrcaNode {
       </EmptyState>
     )
   }
-  const open = read(openItem)
-  if (open?.org === org.org) return <ItemDetails org={org.org} />
+  if (showsItemDetails(org, 'work')) return null
   const stored = read(snapshot)
   const current = stored?.org === org.org ? stored : null
   const status = read(load)

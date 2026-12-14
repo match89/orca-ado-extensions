@@ -27,6 +27,73 @@ function field(label: string, control: HTMLElement): HTMLElement {
 
 const NONE = ''
 
+export function splitTags(text: string): string[] {
+  const tags: string[] = []
+  for (const raw of text.split(';')) {
+    const tag = raw.trim()
+    if (tag && !tags.some(each => each.toLowerCase() === tag.toLowerCase())) tags.push(tag)
+  }
+  return tags
+}
+
+// Pills with × to remove and + to type new ones; several can be typed at once, separated by `;`.
+function tagEditor(initial: string): { node: HTMLElement; value: () => string } {
+  let tags = splitTags(initial)
+  const list = el('div', 'tag-list')
+  list.setAttribute('role', 'group')
+  list.setAttribute('aria-label', 'Tags')
+  const input = el('input', 'tag-input')
+  input.setAttribute('aria-label', 'New tag')
+  input.placeholder = 'Tag'
+  input.hidden = true
+  const add = el('button', 'tag-add', '+')
+  add.type = 'button'
+  add.title = 'Add tag'
+  add.setAttribute('aria-label', 'Add tag')
+  const draw = () => {
+    const pills = tags.map(tag => {
+      const pill = el('span', 'pill tag', tag)
+      const remove = el('button', 'tag-remove', '×')
+      remove.type = 'button'
+      remove.title = `Remove ${tag}`
+      remove.setAttribute('aria-label', `Remove tag ${tag}`)
+      remove.addEventListener('click', () => {
+        tags = tags.filter(each => each !== tag)
+        draw()
+        add.focus()
+      })
+      pill.append(remove)
+      return pill
+    })
+    list.replaceChildren(...pills, input, add)
+  }
+  const close = (keep: boolean) => {
+    if (input.hidden) return
+    const typed = input.value
+    input.hidden = true
+    input.value = ''
+    add.hidden = false
+    if (keep) tags = splitTags([...tags, typed].join(';'))
+    draw()
+  }
+  add.addEventListener('click', () => {
+    add.hidden = true
+    input.hidden = false
+    input.focus()
+  })
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return
+    event.preventDefault()
+    // Escape here cancels the tag, not the whole dialog.
+    event.stopPropagation()
+    close(event.key === 'Enter')
+    add.focus()
+  })
+  input.addEventListener('blur', () => close(true))
+  draw()
+  return { node: list, value: () => tags.join('; ') }
+}
+
 // Shows rendered markdown, with a switch to the textarea that holds the source.
 function markdownField(label: string, area: HTMLTextAreaElement, open: (url: string) => void): HTMLElement {
   const wrap = el('div', 'field')
@@ -74,7 +141,7 @@ export function changesOf(before: SprintItemDetail, form: {
   if ((before.assignee?.uniqueName ?? NONE) !== form.assignee) {
     changes.assignee = form.assignee === NONE ? null : (members.find(member => member.uniqueName === form.assignee) ?? null)
   }
-  if (form.tags.trim() !== before.tags.trim()) changes.tags = form.tags
+  if (splitTags(form.tags).join(';') !== splitTags(before.tags).join(';')) changes.tags = form.tags
   const texts = before.texts.filter(entry => form.texts[entry.ref] !== entry.text)
   if (texts.length > 0) changes.texts = Object.fromEntries(texts.map(entry => [entry.ref, form.texts[entry.ref]]))
   const numbers = before.numbers.flatMap(entry => {
@@ -136,9 +203,7 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
     const who = el('select')
     who.append(new Option('Unassigned', NONE), ...members.map(member => new Option(member.displayName, member.uniqueName)))
     who.value = detail.assignee?.uniqueName ?? NONE
-    const tags = el('input')
-    tags.value = detail.tags
-    tags.placeholder = 'Tag1; Tag2'
+    const tags = tagEditor(detail.tags)
     const numbers = Object.fromEntries(
       detail.numbers.map(entry => {
         const input = el('input')
@@ -163,7 +228,7 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
           title: title.value,
           state: state.value,
           assignee: who.value,
-          tags: tags.value,
+          tags: tags.value(),
           texts: Object.fromEntries(Object.entries(texts).map(([ref, area]) => [ref, area.value])),
           numbers: Object.fromEntries(Object.entries(numbers).map(([ref, input]) => [ref, input.value]))
         },
@@ -189,17 +254,22 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
         alert.hidden = false
       }
     }
-    const grid = el('div', 'fields')
-    grid.append(field('State', state), field('Assigned to', who), ...detail.numbers.map(entry => field(entry.label, numbers[entry.ref])), field('Tags', tags))
+    title.className = 'title-input'
     const heading = el('div', 'meta')
     heading.classList.add('heading')
     heading.append(typeIcon(detail.type), el('span', '', `${detail.type} #${detail.id}`))
-    const parts: HTMLElement[] = [heading, field('Title', title), grid]
-    parts.unshift(alert)
-    for (const entry of detail.texts) parts.push(markdownField(entry.label, texts[entry.ref], host.openExternal))
-    if (detail.texts.length > 0) parts.push(el('p', 'muted small', 'Text fields use markdown. Saving one converts it back to HTML, so formatting beyond markdown in an edited field is lost.'))
-    parts.push(footer(openLink, button('Cancel', 'icon', close), save))
-    dialog.replaceChildren(...parts)
+    const top = el('div', 'dialog-top')
+    top.append(heading, tags.node)
+    const head = el('div', 'dialog-head')
+    head.append(alert, top, title)
+    const main = el('div', 'dialog-main')
+    for (const entry of detail.texts) main.append(markdownField(entry.label, texts[entry.ref], host.openExternal))
+    if (detail.texts.length > 0) main.append(el('p', 'muted small', 'Text fields use markdown. Saving one converts it back to HTML, so formatting beyond markdown in an edited field is lost.'))
+    const side = el('div', 'dialog-side')
+    side.append(field('State', state), field('Assigned to', who), ...detail.numbers.map(entry => field(entry.label, numbers[entry.ref])))
+    const body = el('div', 'dialog-body')
+    body.append(main, side)
+    dialog.replaceChildren(head, body, footer(openLink, button('Cancel', 'icon', close), save))
     title.focus()
   }
 

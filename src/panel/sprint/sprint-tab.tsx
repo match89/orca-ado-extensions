@@ -3,9 +3,8 @@ import type { Sprint, SprintItem } from '../../shared/sprints'
 import type { OrgStatus } from '../../shared/types'
 import { cutLabel } from '../label'
 import { LoadFailure } from '../snapshot-parts'
-import { ItemDetails, openDetails } from '../work/item-details'
+import { openDetails, showsItemDetails } from '../work/item-details'
 import { cutTitle, typeIcon } from '../work/plan'
-import { openItem } from '../work/state'
 import { dateRange, planSprint, type SprintGroup } from './plan'
 import { chooseProject, chooseSprint, chooseTeam, chosenSprint, currentSprint, items, itemsLoad, notice, openSprintBoard, projects, refreshSprint, resetTarget, sprints, sprintsLoad, sprintTargets, targetOf, teams } from './state'
 
@@ -138,8 +137,7 @@ function Body({ org }: { org: OrgStatus }): OrcaNode {
 }
 
 export function SprintTab({ org }: { org: OrgStatus }): OrcaNode {
-  const open = read(openItem)
-  if (open?.org === org.org) return <ItemDetails org={org.org} />
+  if (showsItemDetails(org, 'sprint')) return null
   if (!targetOf(org)) {
     return <EmptyState title="Choose a team" description="Open the organization's settings to pick a boards project and team." />
   }

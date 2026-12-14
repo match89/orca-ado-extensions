@@ -488,6 +488,29 @@ test("pressing a card's title or type opens its details", async () => {
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Broken export')
 })
 
+test('the details fill the panel outside the tabs, with Back, Refresh and the title above a body that scrolls on its own, in Work and Sprint', async () => {
+  await open(snapshotOf({ mine: [item(101, { title: 'Fix login redirect' })] }), {
+    'work.details': () => detailsOf({ item: item(101, { title: 'Fix login redirect' }) }),
+    'sprint.list': () => []
+  })
+  await openCard('Fix login redirect')
+  const has = (node: TreeSnapshot | string | null, type: string): boolean =>
+    node !== null && typeof node !== 'string' && (node.type === type || (node.children ?? []).some(child => has(child, type)))
+  const check = () => {
+    const page = nodesOf('Box').find(box => box.props?.height === '100%')
+    const body = nodesOf('Box').find(box => box.props?.scroll === 'y')
+    assert.ok(page && body)
+    assert.equal(body.props?.grow, true)
+    assert.ok(has(page, 'Tabs') && (page.children ?? []).some(child => child !== body && has(child, 'KeyValue') && !has(child, 'Tabs')))
+    assert.equal(nodesOf('Tabs').some(tabs => has(tabs, 'KeyValue')), false)
+    for (const type of ['IconButton', 'Heading']) assert.equal(has(body, type), false)
+    assert.ok(has(body, 'KeyValue'))
+  }
+  check()
+  await panel.select({ type: 'Tabs' }, 'sprint')
+  check()
+})
+
 test("Tasks n/m opens the tasks inside the card, one line each, with state and other people's names, Unassigned for nobody, done ones muted, and + N more", async () => {
   const host = await open(
     snapshotOf({
