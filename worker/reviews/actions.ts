@@ -17,6 +17,7 @@ import {
   LINE_UNCHECKED,
   lineOutOfRange,
   NO_LINES,
+  postedGeneral,
   REACTIVATED,
   REPLIED,
   RESOLVED,
@@ -35,7 +36,14 @@ export interface ReviewActions {
   vote(input: ReviewKey & { vote: VoteChoice }): Promise<ReviewResult>
   reply(input: ReviewKey & { threadId: number; text: string }): Promise<ReviewResult>
   setStatus(input: ReviewKey & { threadId: number; status: 'fixed' | 'active' }): Promise<ReviewResult>
-  comment(input: ReviewKey & { text: string; path?: string; line?: number }): Promise<ReviewResult>
+  comment(input: CommentInput, options?: CommentOptions): Promise<ReviewResult>
+}
+
+export type CommentInput = ReviewKey & { text: string; path?: string; line?: number; side?: 'new' | 'old' }
+
+export interface CommentOptions {
+  /** Posts on the whole pull request, naming the spot, when the file or line can't take the comment. */
+  orGeneral?: boolean
 }
 
 export interface ReviewActionsDeps {
@@ -84,18 +92,23 @@ export function createReviewActions({ http, reviews, me, after }: ReviewActionsD
     return ok(status === 'fixed' ? RESOLVED : REACTIVATED)
   }
 
-  async function comment({ text, path, line, ...key }: ReviewKey & { text: string; path?: string; line?: number }): Promise<ReviewResult> {
+  async function comment({ text, path, line, side: wanted, ...key }: CommentInput, options: CommentOptions = {}): Promise<ReviewResult> {
     const content = checkedText(text)
     const spot = checkedLine(path, line)
     if (path === undefined) {
       await createThread(http, key.org, key, { content })
       return ok(COMMENTED)
     }
+    const general = async (problem: string): Promise<ReviewResult> => {
+      if (!options.orGeneral) return refused(problem)
+      await createThread(http, key.org, key, { content: `\`${path}${spot === null ? '' : `:${spot}`}\`\n\n${content}` })
+      return { ...ok(postedGeneral(problem)), warn: true }
+    }
     const facts = await reviews.fileFacts({ ...key, path })
-    if (facts === null) return refused(FILE_NOT_IN_PR)
-    const side = facts.file.kind === 'deleted' ? 'old' : 'new'
+    if (facts === null) return general(FILE_NOT_IN_PR)
+    const side = facts.file.kind === 'deleted' ? 'old' : (wanted ?? 'new')
     const problem = spot === null ? null : lineProblem(facts, side, spot)
-    if (problem !== null) return refused(problem)
+    if (problem !== null) return general(problem)
     const { changeTrackingId } = facts.file
     await createThread(http, key.org, key, { content, file: { path, line: spot, side, changeTrackingId, iterationId: facts.iterationId } })
     return ok(commentedOn(path, spot))
@@ -105,7 +118,7 @@ export function createReviewActions({ http, reviews, me, after }: ReviewActionsD
     vote: input => attempt(() => vote(input)),
     reply: input => attempt(() => reply(input)),
     setStatus: input => attempt(() => setStatus(input)),
-    comment: input => attempt(() => comment(input))
+    comment: (input, options) => attempt(() => comment(input, options))
   }
 }
 

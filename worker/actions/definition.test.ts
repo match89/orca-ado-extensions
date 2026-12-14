@@ -20,6 +20,7 @@ test('an action file becomes a definition with defaults', () => {
       agent: { cli: 'copilot', name: 'implementer' },
       context: ['item', 'comments'],
       confirm: null,
+      output: null,
       body: 'Implement {{item.title}}. Context: {{contextDir}}.'
     }
   })
@@ -39,7 +40,16 @@ test('pull request and run actions have their own workspaces, filters, context a
   assert.match(problemOf(file('title: R\non: pullRequest\nworkspace: prSource\ncontext: [item]', 'Go.')) ?? '', /^context "item" isn't known for a pull request/)
   assert.match(problemOf(file('title: R\non: run\nworkspace: runBranch\nwhen:\n  result: [green]', 'Go.')) ?? '', /^when.result "green" isn't known/)
   assert.match(problemOf(file('title: R\non: run\nworkspace: runBranch'), 'r.md') ?? 'ok', /Unknown variable \{\{item.title\}\}/, 'variables belong to their kind')
-  assert.equal(problemOf(file(`${BASIC}\noutput: reviewComments`)), 'output: reviewComments is supported in a later version.')
+})
+
+test('a review is handed back from pull request actions and a pull request draft from work item actions', () => {
+  const draft = readAction('implement.md', file(`${BASIC}\noutput: pullRequestDraft`))
+  assert.ok('action' in draft && draft.action.output === 'pullRequestDraft')
+  const review = readAction('review.md', file('title: R\non: pullRequest\nworkspace: prSource\noutput: reviewComments', 'Go.'))
+  assert.ok('action' in review && review.action.output === 'reviewComments')
+  assert.equal(problemOf(file(`${BASIC}\noutput: reviewComments`)), 'output: reviewComments is for actions on a pull request.')
+  assert.equal(problemOf(file('title: R\non: run\nworkspace: runBranch\noutput: pullRequestDraft', 'Go.')), 'output: pullRequestDraft is for actions on a work item.')
+  assert.match(problemOf(file(`${BASIC}\noutput: patch`)) ?? '', /^output must be none, pullRequestDraft or reviewComments/)
 })
 
 test('globs match whole names, ignoring case', () => {

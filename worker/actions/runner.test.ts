@@ -15,6 +15,8 @@ import { createPendingLinks } from '../workspace/pending'
 import type { AdoRemote } from '../workspace/remotes'
 import { createAgentNames } from './agent-name'
 import { createActionTrust } from './catalog'
+import { createHandbacks } from './handback'
+import { outputContract } from './output'
 import { createCreateGuard } from '../workspace/create-guard'
 import { applies, registerActionHandlers, type ActionDeps } from './runner'
 import { prApplies, runApplies } from './subjects'
@@ -140,6 +142,7 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
   const links = await createLinkStore(store, () => T0)
   const agentNames = createAgentNames(() => T0)
   const creating = createCreateGuard()
+  const handbacks = await createHandbacks(store, () => T0)
   const guarded: string[] = []
   const deps: ActionDeps = {
     call: async (method, params) => {
@@ -169,6 +172,8 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     disarm: () => {},
     remoteSets: async folder => ({ ado: folder === main.path || listed.some(each => each.path === folder && each.id.startsWith('new:')) ? [WEB] : [], other: null }),
     fs,
+    handbacks,
+    now: () => T0,
     home: path.join(dir, 'home'),
     platform: 'darwin',
     trust: await createActionTrust(store),
@@ -191,7 +196,7 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
   }
   const w = await mountWorker({ default: orca => registerActionHandlers(orca, deps, new Map()) })
   const methods = () => calls.map(call => call.method).filter(method => method !== 'workspace.list' && method !== 'project.list' && method !== 'workspace.readContext')
-  return { w, calls, methods, main, created, agentNames, guarded, listed, home: deps.home }
+  return { w, calls, methods, main, created, agentNames, guarded, listed, handbacks, home: deps.home }
 }
 
 test('a new-branch action needs trust, then creates the workspace bare, writes context and launches the named agent', () =>
@@ -304,6 +309,29 @@ test('a pull request action creates a workspace on the source branch, then reuse
     const again = await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash })
     assert.deepEqual(again, { status: 'sent', agent: 'claude', workspace: { id: `new:${SOURCE}`, name: SOURCE } })
     assert.deepEqual(methods(), ['workspace.create', 'agent.launch', 'terminal.focus', 'agent.launch', 'terminal.focus'])
+  }))
+
+test('an action that hands back a draft asks for it in the prompt, clears the last one and expects the new one', () =>
+  setup(async ({ w, calls, main, handbacks }) => {
+    await writeAction(main, 'review-pr', PR_REVIEW.replace('context: [pr, diff]', 'context: [pr]\noutput: reviewComments'))
+    const [action] = (await w.request('actions.list', { target: PR_TARGET })).actions
+    const dir = path.join(main.path, '..', SOURCE.replace(/\W+/g, '-'), '.orca-ado/context/review-pr-pr-77')
+    const preview = await w.request('actions.preview', { target: PR_TARGET, key: action.key })
+    assert.ok(!('status' in preview))
+    const contract = outputContract('reviewComments').replace('{{outputFile}}', '.orca-ado/context/review-pr-pr-77/output.json')
+    assert.equal(preview.prompt, `Review !77 (${SOURCE} into main). Context: .orca-ado/context/review-pr-pr-77.\n\n${contract}`)
+
+    await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash, trust: true })
+    await fs.writeFile(path.join(dir, 'output.json'), '{"summary":"old"}')
+    await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash })
+    assert.equal(calls.filter(call => call.method === 'agent.launch').length, 2)
+    assert.deepEqual((await fs.readdir(dir)).sort(), ['pr.md'], "the last run's draft is gone before the agent starts")
+    assert.deepEqual(
+      handbacks.of(PR_TARGET).map(record => [record.id, record.actionTitle, record.output, record.contextDir, record.seen]),
+      [[`new:${SOURCE}:.orca-ado/context/review-pr-pr-77`, 'Review with the team agent', 'reviewComments', '.orca-ado/context/review-pr-pr-77', null]],
+      'a rerun replaces the record'
+    )
+    assert.deepEqual(handbacks.of(ITEM), [])
   }))
 
 test('pull request actions follow their filters and refuse forks', async () => {

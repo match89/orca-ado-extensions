@@ -32,6 +32,7 @@ import type { WorkItemDetails } from '../../shared/work'
 import { foldedAfter } from '../folds'
 import { messageOf } from '../state'
 import { ActionsSection } from '../actions/actions-section'
+import { HandbackSection } from '../actions/handback-section'
 import { itemActionTarget, linkItemWorkspace, resetStart, StartSection } from './item-start'
 import { openItem } from './state'
 
@@ -269,7 +270,12 @@ function Body({ org, details }: { org: string; details: WorkItemDetails }): Orca
 function ItemActions({ org, id, disabled }: { org: string; id: number; disabled: boolean }): OrcaNode {
   const target = itemActionTarget()
   if (target?.kind !== 'workItem' || target.org !== org || target.id !== id) return null
-  return <ActionsSection target={target} disabled={disabled} onCreated={workspace => linkItemWorkspace(org, id, workspace)} />
+  return (
+    <Stack gap="sm">
+      <ActionsSection target={target} disabled={disabled} onCreated={workspace => linkItemWorkspace(org, id, workspace)} />
+      <HandbackSection target={target} disabled={disabled} />
+    </Stack>
+  )
 }
 
 /** Whether the Work or Sprint tab gives way to an open item's details, which the panel then shows. */

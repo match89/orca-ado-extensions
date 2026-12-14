@@ -51,3 +51,56 @@ export function actionNotice(title: string, result: ActionResult): StartNotice {
       return { tone: 'success', text: `${result.agent} is starting "${title}" in ${result.workspace.name}.`, show: result.workspace }
   }
 }
+
+export const HANDBACK_LABELS = {
+  summary: 'Post the summary as a comment',
+  applyVote: 'Apply vote',
+  dismiss: 'Dismiss',
+  forget: 'Forget',
+  reload: 'Check again',
+  posted: 'Posted',
+  title: 'Title',
+  description: 'Description',
+  target: 'Merge into',
+  draft: 'Create as a draft',
+  create: 'Create pull request',
+  openPr: 'Open pull request',
+  invalidHint: 'Ask the agent to fix output.json, or dismiss the draft.'
+} as const
+
+export function reviewTitle(actionTitle: string): string {
+  return `Agent review: ${actionTitle}`
+}
+
+export function prDraftTitle(actionTitle: string): string {
+  return `Pull request draft: ${actionTitle}`
+}
+
+export function fromWorkspace(name: string): string {
+  return `From ${name}`
+}
+
+export function waitingLine(actionTitle: string, workspace: string): string {
+  return `${actionTitle}: waiting for the agent's draft in ${workspace}.`
+}
+
+export function unreadableTitle(actionTitle: string): string {
+  return `${actionTitle}: the draft can't be read`
+}
+
+export function suggestedVote(vote: string): string {
+  return `Suggested vote: ${vote}`
+}
+
+export function spotOf(comment: { file: string | null; line: number | null }): string {
+  if (comment.file === null) return 'On the pull request'
+  return comment.line === null ? comment.file : `${comment.file}, line ${comment.line}`
+}
+
+export function publishLabel(count: number): string {
+  return count === 1 ? 'Publish 1 comment' : `Publish ${count} comments`
+}
+
+export function linksLine(ids: number[]): string {
+  return `Links ${ids.map(id => `#${id}`).join(', ')}`
+}

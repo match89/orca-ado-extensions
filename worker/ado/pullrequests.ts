@@ -97,6 +97,61 @@ export async function repositoryDefaultBranch(http: AdoHttp, org: string, projec
   return typeof data?.defaultBranch === 'string' && data.defaultBranch !== '' ? branchName(data.defaultBranch) : null
 }
 
+export interface RepoRef { id: string; projectId: string; defaultBranch: string | null }
+
+/** A repository by its name or id within a project. */
+export async function repositoryOf(http: AdoHttp, org: string, project: string, repo: string): Promise<RepoRef> {
+  const { data } = await http.json<{ id?: unknown; project?: { id?: unknown }; defaultBranch?: unknown }>({
+    org,
+    project,
+    path: `/_apis/git/repositories/${encodeURIComponent(repo)}`
+  })
+  return shape(() => ({
+    id: expectText(data?.id),
+    projectId: expectText(data?.project?.id),
+    defaultBranch: typeof data?.defaultBranch === 'string' && data.defaultBranch !== '' ? branchName(data.defaultBranch) : null
+  }))
+}
+
+export async function branchExists(http: AdoHttp, org: string, repo: RepoRef, branch: string): Promise<boolean> {
+  const ref = `refs/heads/${branch}`
+  const { data } = await http.json<{ value: { name?: unknown }[] }>({
+    org,
+    project: repo.projectId,
+    path: `/_apis/git/repositories/${encodeURIComponent(repo.id)}/refs`,
+    query: { filter: ref.slice('refs/'.length) }
+  })
+  // The filter matches by prefix, so feature/a also finds feature/ab.
+  return shape(() => expectList<{ name?: unknown }>(data.value).some(each => each.name === ref))
+}
+
+export interface NewPullRequest {
+  source: string
+  target: string
+  title: string
+  description: string
+  draft: boolean
+  workItems: number[]
+}
+
+export async function createPullRequest(http: AdoHttp, org: string, repo: RepoRef, pr: NewPullRequest): Promise<RawPullRequest> {
+  const { data } = await http.json<RawPullRequest>({
+    org,
+    project: repo.projectId,
+    method: 'POST',
+    path: `/_apis/git/repositories/${encodeURIComponent(repo.id)}/pullrequests`,
+    body: {
+      sourceRefName: `refs/heads/${pr.source}`,
+      targetRefName: `refs/heads/${pr.target}`,
+      title: pr.title,
+      description: pr.description,
+      isDraft: pr.draft,
+      workItemRefs: pr.workItems.map(id => ({ id: String(id) }))
+    }
+  })
+  return data ?? malformed(MALFORMED.pullRequest)
+}
+
 export async function pullRequestWorkItems(http: AdoHttp, org: string, key: PrKey): Promise<number[]> {
   const { data } = await http.json<{ value: { id: unknown }[] }>({
     org,

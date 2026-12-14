@@ -12,12 +12,16 @@ import { claudeAgentLine, type AgentNames } from './agent-name'
 import { readCatalog, trustScope, type ActionFs, type ActionTrust, type LoadedAction } from './catalog'
 import { contextDirOf, contextFileNames, writeContext } from './context'
 import { render, type ActionDef, type AgentCli, type Variables } from './definition'
+import { clearOutput, type HandbackFs, type Handbacks } from './handback'
+import { outputContract } from './output'
 import { placeText, subjectOf, workspaceBranch, type Subject, type SubjectDeps } from './subjects'
 
 export { applies } from './subjects'
 
 export interface ActionDeps extends SubjectDeps {
-  fs: ActionFs & DraftFs
+  fs: ActionFs & DraftFs & HandbackFs
+  handbacks: Handbacks
+  now: () => number
   home: string
   platform: string
   trust: ActionTrust
@@ -112,8 +116,10 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
   const branch = workspaceBranch(workspace)
   const prompt = promptOf(action, cli, subject.variables(action, branch))
   if (tooLong(deps, prompt)) return stopped(refuse(ACTION_PROMPT_TOO_LONG, 'danger'))
+  const contextDir = contextDirOf(action.id, subject.objectId)
   try {
-    await writeContext(deps.fs, workspace.path, contextDirOf(action.id, subject.objectId), await subject.context(action))
+    await writeContext(deps.fs, workspace.path, contextDir, await subject.context(action))
+    if (action.output) await clearOutput(deps.fs, workspace.path, contextDir)
   } catch (error) {
     return stopped(refuse(contextNotWritten(error instanceof Error ? error.message : String(error)), 'danger'))
   }
@@ -128,6 +134,18 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
   if ('status' in launched) {
     deps.agentNames.forget(workspace.id)
     return stopped(launched)
+  }
+  if (action.output) {
+    await deps.handbacks.record({
+      target,
+      actionTitle: action.title,
+      output: action.output,
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      workspacePath: workspace.path,
+      contextDir,
+      startedAt: deps.now()
+    })
   }
   return created ? { status: 'created', branch, agent: cli, workspace: refOf(workspace) } : { status: 'sent', agent: cli, workspace: refOf(workspace) }
 }
@@ -163,7 +181,8 @@ function cliOf(deps: ActionDeps, action: ActionDef): string {
 }
 
 function promptOf(action: ActionDef, cli: string, values: Variables): string {
-  const body = render(action.body, values)
+  const asked = render(action.body, values)
+  const body = action.output ? `${asked}\n\n${render(outputContract(action.output), values)}` : asked
   return cli === 'claude' && action.agent.name ? `${claudeAgentLine(action.agent.name)}\n\n${body}` : body
 }
 

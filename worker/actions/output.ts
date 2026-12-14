@@ -1,0 +1,138 @@
+import { createHash } from 'node:crypto'
+import type { ActionOutput, DraftComment, PrDraft, ReviewDraft } from '../../src/shared/handback'
+import { MAX_REVIEW_COMMENT, type VoteChoice } from '../../src/shared/reviews'
+
+export const OUTPUT_FILE = 'output.json'
+export const PUBLISHED_FILE = 'output.published.json'
+export const DISMISSED_FILE = 'output.dismissed.json'
+export const MAX_OUTPUT_BYTES = 512 * 1024
+export const MAX_DRAFT_COMMENTS = 50
+export const MAX_PR_TITLE = 400
+export const MAX_PR_DESCRIPTION = 4000
+export const MAX_DRAFT_ITEMS = 20
+
+const VOTES: Record<string, VoteChoice> = {
+  approve: 'approve',
+  approveWithSuggestions: 'suggestions',
+  waitForAuthor: 'waitForAuthor',
+  reject: 'reject'
+}
+
+const REVIEW_CONTRACT = `## Hand back your review
+
+Don't post anything to Azure DevOps yourself. When you are done, write your review as JSON to \`{{outputFile}}\` (relative to the workspace root); the user reads it in Orca and publishes what they choose.
+
+\`\`\`json
+{
+  "summary": "Optional overall assessment, in Markdown",
+  "vote": "Optional: approve, approveWithSuggestions, waitForAuthor or reject",
+  "comments": [
+    { "file": "/src/search.ts", "line": 42, "side": "new", "text": "The comment, in Markdown" }
+  ]
+}
+\`\`\`
+
+\`file\`, \`line\` and \`side\` are optional: leave out \`file\` for a comment on the whole pull request. Write paths as the pull request shows them, starting with /. Lines count in the new version of the file unless \`side\` is "old". At most ${MAX_DRAFT_COMMENTS} comments of up to ${MAX_REVIEW_COMMENT.toLocaleString('en-US')} characters each.`
+
+const PR_CONTRACT = `## Hand back a pull request draft
+
+Don't create the pull request yourself. When you are done, write a draft as JSON to \`{{outputFile}}\` (relative to the workspace root); the user reads it in Orca and creates the pull request. The branch must be pushed before it can be created.
+
+\`\`\`json
+{
+  "title": "Up to ${MAX_PR_TITLE} characters",
+  "description": "Markdown, up to ${MAX_PR_DESCRIPTION.toLocaleString('en-US')} characters",
+  "targetBranch": "Optional: the branch to merge into; the repository's default branch when left out",
+  "draft": false,
+  "workItems": [1234]
+}
+\`\`\`
+
+\`draft\` and \`workItems\` are optional. The work item this action started from is always linked.`
+
+/** Appended to the action's prompt; `{{outputFile}}` is filled in like the prompt's own variables. */
+export function outputContract(output: ActionOutput): string {
+  return output === 'reviewComments' ? REVIEW_CONTRACT : PR_CONTRACT
+}
+
+export function hashOf(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16)
+}
+
+export type ParsedOutput = { draft: ReviewDraft | PrDraft } | { problem: string }
+
+export function parseOutput(output: ActionOutput, text: string): ParsedOutput {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return { problem: `${OUTPUT_FILE} isn't valid JSON.` }
+  }
+  if (!isObject(data)) return { problem: `${OUTPUT_FILE} must hold a JSON object.` }
+  try {
+    return { draft: output === 'reviewComments' ? reviewDraft(data) : prDraft(data) }
+  } catch (error) {
+    if (error instanceof Invalid) return { problem: error.message }
+    throw error
+  }
+}
+
+class Invalid extends Error {}
+
+function reviewDraft(data: Record<string, unknown>): ReviewDraft {
+  const summary = optionalText(data.summary, 'summary', MAX_REVIEW_COMMENT)
+  const vote = data.vote === undefined || data.vote === null ? null : VOTES[String(data.vote)]
+  if (vote === undefined) throw new Invalid(`vote must be approve, approveWithSuggestions, waitForAuthor or reject, not ${JSON.stringify(data.vote)}.`)
+  const list = data.comments === undefined || data.comments === null ? [] : data.comments
+  if (!Array.isArray(list)) throw new Invalid('comments must be a list.')
+  if (list.length > MAX_DRAFT_COMMENTS) throw new Invalid(`There are ${list.length} comments; at most ${MAX_DRAFT_COMMENTS} can be handed back.`)
+  const comments = list.map((each, index) => commentOf(each, index + 1))
+  if (summary === null && comments.length === 0 && vote === null) throw new Invalid('The review has no summary, vote or comments.')
+  return { kind: 'reviewComments', summary, vote, comments }
+}
+
+function commentOf(value: unknown, number: number): DraftComment {
+  const where = `Comment ${number}`
+  if (!isObject(value)) throw new Invalid(`${where} must be an object.`)
+  const text = requiredText(value.text, `${where}: text`, MAX_REVIEW_COMMENT)
+  const raw = optionalText(value.file, `${where}: file`, 1000)
+  const file = raw === null ? null : raw.startsWith('/') ? raw : `/${raw}`
+  const line = value.line === undefined || value.line === null ? null : value.line
+  if (line !== null && (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1)) throw new Invalid(`${where}: line must be a whole number from 1 up.`)
+  if (line !== null && file === null) throw new Invalid(`${where}: a line needs a file.`)
+  const side = value.side === undefined || value.side === null ? null : value.side
+  if (side !== null && side !== 'new' && side !== 'old') throw new Invalid(`${where}: side must be new or old.`)
+  return { file, line, side, text }
+}
+
+function prDraft(data: Record<string, unknown>): PrDraft {
+  const title = requiredText(data.title, 'title', MAX_PR_TITLE)
+  const description = optionalText(data.description, 'description', MAX_PR_DESCRIPTION) ?? ''
+  const target = optionalText(data.targetBranch, 'targetBranch', 250)
+  const draft = data.draft === undefined || data.draft === null ? false : data.draft
+  if (typeof draft !== 'boolean') throw new Invalid('draft must be true or false.')
+  const list = data.workItems === undefined || data.workItems === null ? [] : data.workItems
+  if (!Array.isArray(list) || list.some(id => typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1)) {
+    throw new Invalid('workItems must be a list of work item ids.')
+  }
+  if (list.length > MAX_DRAFT_ITEMS) throw new Invalid(`List at most ${MAX_DRAFT_ITEMS} work items.`)
+  return { kind: 'pullRequestDraft', title, description, targetBranch: target?.replace(/^refs\/heads\//, '') ?? null, draft, workItems: [...new Set(list as number[])] }
+}
+
+function requiredText(value: unknown, key: string, max: number): string {
+  const text = optionalText(value, key, max)
+  if (text === null) throw new Invalid(`${key} is required.`)
+  return text
+}
+
+function optionalText(value: unknown, key: string, max: number): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw new Invalid(`${key} must be text.`)
+  const text = value.trim()
+  if (text.length > max) throw new Invalid(`${key} is longer than ${max.toLocaleString('en-US')} characters.`)
+  return text === '' ? null : text
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}

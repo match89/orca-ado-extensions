@@ -1,4 +1,5 @@
 import { afterEach, assert, hostError, test, type MockRequests, type TestElement, type TestPanel, type TestQuery, type TreeSnapshot } from 'orca/testing'
+import type { Handback } from '../../../shared/handback'
 import { BAD_LINE } from '../../../shared/messages'
 import {
   VOTE_BUTTON,
@@ -27,7 +28,7 @@ interface OpenOptions {
 }
 
 async function open(requests: MockRequests = {}, options: OpenOptions = {}) {
-  const mounted = await mountPanel(options.orgs ?? [org('contoso')], { 'actions.list': { actions: [], problems: [] }, ...requests }, {
+  const mounted = await mountPanel(options.orgs ?? [org('contoso')], { 'actions.list': { actions: [], problems: [] }, 'actions.handbacks': [], ...requests }, {
     persisted: { workspace: { tab: 'prs', openReview: OPEN_REVIEW, ...options.persisted } }
   })
   panel = mounted.panel
@@ -1396,4 +1397,42 @@ test('an action that creates a workspace reads the actions again, so those needi
   })
   await panel.press({ type: 'Button', text: button.title })
   assert.equal(inputsTo(host, 'actions.list').length, 2)
+})
+
+test('an agent review shows its comments to tick and edit, and Publish sends only the chosen ones', async () => {
+  const target = { kind: 'pullRequest', ...REVIEW_KEY }
+  const handback: Handback = {
+    id: 'ws-1:.orca-ado/review-pr-7',
+    actionTitle: 'Review with the team agent',
+    output: 'reviewComments',
+    workspace: { id: 'ws-1', name: 'hotfix' },
+    startedAt: NOW,
+    defaultTarget: null,
+    state: {
+      status: 'ready',
+      hash: 'h1',
+      posted: [],
+      draft: {
+        kind: 'reviewComments',
+        summary: 'Fine overall.',
+        vote: 'suggestions',
+        comments: [
+          { file: '/src/a.ts', line: 3, side: 'new', text: 'Rename this.' },
+          { file: null, line: null, side: null, text: 'Add a test.' }
+        ]
+      }
+    }
+  }
+  const host = await open({
+    'actions.handbacks': [handback],
+    'actions.publishReview': { status: 'done', message: 'Published 1 comment.' }
+  })
+  assert.deepEqual(inputsTo(host, 'actions.handbacks'), [{ target }])
+  assert.ok(panel.findAll({ type: 'Callout' }).some(callout => callout.props.title === 'Agent review: Review with the team agent'))
+  assert.ok(button('Publish 2 comments'))
+  await panel.toggle({ type: 'Checkbox', label: 'On the pull request' })
+  await panel.type({ type: 'Textarea', label: '/src/a.ts, line 3' }, ' Please.')
+  await panel.press({ type: 'Button', text: 'Publish 1 comment' })
+  assert.deepEqual(inputsTo(host, 'actions.publishReview'), [{ target, id: handback.id, hash: 'h1', summary: null, comments: [{ index: 0, text: 'Rename this. Please.' }] }])
+  assert.ok(callouts().some(([tone, text]) => tone === 'success' && String(text).includes('Published 1 comment.')))
 })

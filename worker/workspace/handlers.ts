@@ -5,6 +5,7 @@ import type { StorePort } from '../connections'
 import type { Entities } from '../data/entities'
 import { createAgentNames } from '../actions/agent-name'
 import { createActionTrust, type ActionFs } from '../actions/catalog'
+import type { HandbackFs, Handbacks } from '../actions/handback'
 import { registerActionHandlers } from '../actions/runner'
 import type { ObjectSources } from '../actions/subjects'
 import type { DraftFs } from '../wiki/draft-files'
@@ -40,14 +41,15 @@ export interface WorkspaceHandlerDeps {
   log: (message: string) => void
   files: StartFiles
   later: (ms: number, run: () => void) => void
-  fs: ActionFs & DraftFs
+  fs: ActionFs & DraftFs & HandbackFs
+  handbacks: Handbacks
   me: (org: string) => Promise<string | null>
   objects: ObjectSources
 }
 
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
-  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, me, objects }: WorkspaceHandlerDeps
+  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects }: WorkspaceHandlerDeps
 ): Promise<void> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
@@ -106,6 +108,8 @@ export async function registerWorkspaceHandlers(
     disarm: () => arm.disarm(),
     remoteSets,
     fs,
+    handbacks,
+    now: Date.now,
     home,
     platform: shell.platform,
     trust: await createActionTrust(store),

@@ -4,6 +4,8 @@ import { targetKey, type ActionButton, type ActionList, type ActionPreview, type
 import { START_LABELS, type StartNotice as Notice } from '../../shared/start-flow'
 import type { WorkspaceRef } from '../../shared/work'
 import { LONG_WAIT, messageOf } from '../state'
+import { reloadHandbacks } from './handback-section'
+import { slotKeyOf } from './slot-key'
 
 type Listing = { status: 'loading' } | { status: 'ready'; listed: ActionList } | { status: 'failed'; message: string }
 
@@ -25,10 +27,6 @@ const slots = atom<Record<string, Slot>>({})
 const asked = new Map<string, { target: string; ticket: number }>()
 // Tickets only grow, so a reply to an earlier target or an earlier panel run never matches a later ask.
 let tickets = 0
-
-function slotKeyOf(target: ActionTarget): string {
-  return target.kind === 'workItem' ? targetKey({ ...target, repo: undefined }) : targetKey(target)
-}
 
 function slotOf(key: string): Slot {
   return read(slots)[key] ?? EMPTY
@@ -105,6 +103,7 @@ function run(target: ActionTarget, action: { key: string; hash: string; title: s
     patch(key, { preview: null, notice: actionNotice(action.title, result) })
     if ('workspace' in result && result.status !== 'sent') onCreated?.(result.workspace)
     if (trust || result.status !== 'sent') void reload(target)
+    if (result.status !== 'refused') reloadHandbacks(target)
   })
 }
 

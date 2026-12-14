@@ -1,3 +1,4 @@
+import type { ActionOutput } from '../../src/shared/handback'
 import { validAgent } from '../workspace/command'
 import { splitFrontMatter, type Yaml, type YamlMap } from './front-matter'
 
@@ -27,6 +28,7 @@ interface CommonDef {
   title: string
   agent: { cli: AgentCli | null; name: string | null }
   confirm: boolean | null
+  output: ActionOutput | null
   body: string
 }
 
@@ -60,7 +62,8 @@ const KINDS: Record<ActionOn, Kind> = {
 
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const KEYS = new Set(['title', 'on', 'when', 'workspace', 'agent', 'context', 'output', 'confirm'])
-const LATER_OUTPUT = new Set(['pullRequestDraft', 'reviewComments'])
+// Each output is shown and published from one view: a pull request draft from the work item, a review from the pull request.
+const OUTPUT_ON: Record<ActionOutput, ActionOn> = { pullRequestDraft: 'workItem', reviewComments: 'pullRequest' }
 const CLIS: ReadonlySet<string> = new Set<AgentCli>(['copilot', 'claude'])
 const VARIABLE = /\{\{\s*([^{}]*?)\s*\}\}/g
 
@@ -111,16 +114,14 @@ function actionOf(id: string, data: YamlMap, body: string): ActionDef {
   const workspace = text(data.workspace, 'workspace')
   if (!kind.workspaces.includes(workspace)) throw new Invalid(`workspace must be ${kind.workspaces.join(' or ')} for ${kind.noun}, not ${quoted(workspace)}.`)
 
-  const output = data.output === undefined || data.output === null ? 'none' : text(data.output, 'output')
-  if (LATER_OUTPUT.has(output)) throw new Invalid(`output: ${output} is supported in a later version.`)
-  if (output !== 'none') throw new Invalid(`output must be none, pullRequestDraft or reviewComments, not ${quoted(output)}.`)
+  const output = outputOf(data.output, on as ActionOn)
 
   const confirm = data.confirm === undefined || data.confirm === null ? null : flag(data.confirm, 'confirm')
   if (body === '') throw new Invalid('The prompt after the front matter is empty.')
   const unknownVariable = variablesIn(body).find(name => !kind.variables.includes(name))
   if (unknownVariable !== undefined) throw new Invalid(`Unknown variable {{${unknownVariable}}}. Variables: ${kind.variables.join(', ')}.`)
 
-  const common = { id, title, agent: agentOf(data.agent), confirm, body }
+  const common = { id, title, agent: agentOf(data.agent), confirm, output, body }
   const when = filtersOf(data.when, kind)
   const context = contextOf(data.context, kind)
   switch (on as ActionOn) {
@@ -131,6 +132,15 @@ function actionOf(id: string, data: YamlMap, body: string): ActionDef {
     case 'run':
       return { ...common, on: 'run', when: runWhen(when), workspace: workspace as RunActionDef['workspace'], context: context as RunSource[] }
   }
+}
+
+function outputOf(value: Yaml | undefined, on: ActionOn): ActionOutput | null {
+  const output = value === undefined || value === null ? 'none' : text(value, 'output')
+  if (output === 'none') return null
+  if (!(output in OUTPUT_ON)) throw new Invalid(`output must be none, pullRequestDraft or reviewComments, not ${quoted(output)}.`)
+  const wanted = OUTPUT_ON[output as ActionOutput]
+  if (wanted !== on) throw new Invalid(`output: ${output} is for actions on ${KINDS[wanted].noun}.`)
+  return output as ActionOutput
 }
 
 function filtersOf(value: Yaml | undefined, kind: Kind): YamlMap {

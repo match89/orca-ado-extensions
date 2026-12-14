@@ -2,7 +2,7 @@
 
 An action is a Markdown file that adds a button to a work item, a pull request or a pipeline run. Pressing it creates or uses a workspace, writes the object's details into files there, and starts Copilot or Claude with your prompt, optionally as one of your custom agents.
 
-Actions that hand a draft back for you to publish are planned.
+An action can also have its agent hand back a draft, review comments or a pull request, for you to check, edit and publish. See Drafts.
 
 ## Where the buttons show
 
@@ -60,7 +60,7 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 | `agent.name` | no | A custom agent to run, see Custom agents. |
 | `context` | no | What to write into the context folder, see Context files. Default: `[item]`, `[pr]` or `[run]`. |
 | `confirm` | no | `true` shows the prompt every time before it runs. |
-| `output` | no | `none`, the default. |
+| `output` | no | `none`, the default; `reviewComments` on a pull request; `pullRequestDraft` on a work item. See Drafts. |
 
 ## Workspaces
 
@@ -99,7 +99,7 @@ Everything after the front matter is the prompt. `{{name}}` is replaced with the
 | Variable | Value |
 | --- | --- |
 | `{{contextDir}}` | The context folder, relative to the workspace: `.orca-ado/context/<action>-<item id>`, `<action>-pr-<id>` or `<action>-run-<id>` |
-| `{{outputFile}}` | `{{contextDir}}/output.json`, for actions that hand something back later |
+| `{{outputFile}}` | `{{contextDir}}/output.json`, where an action with `output` hands its draft back |
 | `{{branch}}` | The workspace's branch |
 | `{{org}}`, `{{project}}` | The object's organisation and project |
 | `{{item.id}}`, `{{item.type}}`, `{{item.title}}`, `{{item.url}}` | The work item |
@@ -144,6 +144,68 @@ For a run (default `[run]`):
 | `failedLogs` | `failed-logs.md` | The last 200 lines of up to 10 failed steps' logs, at most 150 KB; logs past that are listed |
 | `timeline` | `timeline.md` | Stages, jobs and steps with their state and times |
 
+## Drafts
+
+With `output`, the agent doesn't write to Azure DevOps itself. It writes a draft to `output.json` in the context folder, and you publish it from Orca.
+
+- The plugin adds the instructions and the JSON shape to the end of your prompt, so the prompt needs no changes. A run removes a stale `output.json` first.
+- When the agent finishes, Orca notifies you if its draft is ready. The draft also shows whenever you open the object; **Check again** reads the file while the agent is still working.
+- A file that isn't valid shows the first problem found. Ask the agent to fix it, or **Dismiss** it.
+- **Dismiss** renames the file to `output.dismissed.json` and hides the draft. Publishing renames it to `output.published.json`.
+
+### Review comments
+
+For `output: reviewComments` on a pull request, the agent writes:
+
+```json
+{
+  "summary": "Optional overall assessment, in Markdown",
+  "vote": "Optional: approve, approveWithSuggestions, waitForAuthor or reject",
+  "comments": [
+    { "file": "/src/search.ts", "line": 42, "side": "new", "text": "The comment, in Markdown" }
+  ]
+}
+```
+
+- The draft shows as **Agent review** at the top of the pull request's review. Each comment has a checkbox and its text, which you can edit.
+- The summary is offered as a comment on the whole pull request, unticked. The suggested vote has an **Apply vote** button and is never cast by itself.
+- **Publish N comments** posts the ticked ones. A comment on a file or line that isn't in the pull request's diff is posted on the whole pull request, starting with `` `file:line` ``.
+- If posting stops partway, the posted comments are marked **Posted**, and publishing again posts only the rest.
+- At most 50 comments; the file may be at most 512 KB.
+
+### Pull request draft
+
+For `output: pullRequestDraft` on a work item, the agent writes:
+
+```json
+{
+  "title": "Up to 400 characters",
+  "description": "Markdown, up to 4,000 characters",
+  "targetBranch": "Optional: the branch to merge into",
+  "draft": false,
+  "workItems": [1234]
+}
+```
+
+- The draft shows in the item's details, below its actions. You can edit the title, description, target branch and draft setting.
+- **Create pull request** opens it from the workspace's branch into the target branch, which defaults to the repository's default branch. The work item the action started from is always linked, along with those the agent listed.
+- The branch must already be pushed; otherwise the plugin says to push it first. A target branch that doesn't exist, or one that is the source branch, is refused.
+- The repository is the workspace's Azure DevOps remote, `origin` first.
+
+Example:
+
+```markdown
+---
+title: Implement and draft a pull request
+on: workItem
+workspace: newBranch
+output: pullRequestDraft
+context: [item, comments]
+---
+Implement work item #{{item.id}} on {{branch}}, using the details in {{contextDir}}.
+Commit and push your work.
+```
+
 ## Custom agents
 
 - **Copilot:** the plugin adds `--agent <name>` to the command Orca starts Copilot with. Copilot looks for the agent in the repository's `.github/agents` and in `~/.copilot/agents`.
@@ -181,9 +243,10 @@ agent:
   cli: claude
   name: reviewer
 context: [pr, changes, diff, threads, linkedItems]
+output: reviewComments
 ---
 Review pull request !{{pr.id}}, "{{pr.title}}", from {{pr.source}} into {{pr.target}}.
-Its details are in {{contextDir}}. Write your findings in the terminal; don't push.
+Its details are in {{contextDir}}. Don't push.
 ```
 
 Investigate a failed run:

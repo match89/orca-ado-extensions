@@ -1,0 +1,56 @@
+import { assert, test } from 'orca/testing'
+import { MAX_DRAFT_COMMENTS, hashOf, outputContract, parseOutput } from './output'
+
+test('a review hands back its summary, vote and comments, with the vote named as in the contract', () => {
+  const text = JSON.stringify({
+    summary: ' Looks fine. ',
+    vote: 'approveWithSuggestions',
+    comments: [{ file: 'src/a.ts', line: 3, text: 'Rename this.' }, { text: 'General note.', side: 'old' }]
+  })
+  assert.deepEqual(parseOutput('reviewComments', text), {
+    draft: {
+      kind: 'reviewComments',
+      summary: 'Looks fine.',
+      vote: 'suggestions',
+      comments: [
+        { file: '/src/a.ts', line: 3, side: null, text: 'Rename this.' },
+        { file: null, line: null, side: 'old', text: 'General note.' }
+      ]
+    }
+  })
+})
+
+test('a review that breaks the contract is reported, not half read', () => {
+  const problem = (data: unknown) => {
+    const parsed = parseOutput('reviewComments', typeof data === 'string' ? data : JSON.stringify(data))
+    return 'problem' in parsed ? parsed.problem : null
+  }
+  assert.equal(problem('{ nope'), "output.json isn't valid JSON.")
+  assert.equal(problem([]), 'output.json must hold a JSON object.')
+  assert.match(problem({ vote: 'lgtm' }) ?? '', /^vote must be approve/)
+  assert.equal(problem({ comments: [{ line: 2, text: 'x' }] }), 'Comment 1: a line needs a file.')
+  assert.equal(problem({ comments: [{ file: 'a', line: 0, text: 'x' }] }), 'Comment 1: line must be a whole number from 1 up.')
+  assert.equal(problem({ comments: [{ file: 'a' }] }), 'Comment 1: text is required.')
+  assert.match(problem({ comments: Array.from({ length: MAX_DRAFT_COMMENTS + 1 }, () => ({ text: 'x' })) }) ?? '', /at most 50 can be handed back/)
+  assert.equal(problem({}), 'The review has no summary, vote or comments.')
+})
+
+test('a pull request draft needs a title and keeps the listed work items once', () => {
+  const parsed = parseOutput('pullRequestDraft', JSON.stringify({ title: 'Fix search', targetBranch: 'refs/heads/main', workItems: [5, 5, 9] }))
+  assert.deepEqual(parsed, {
+    draft: { kind: 'pullRequestDraft', title: 'Fix search', description: '', targetBranch: 'main', draft: false, workItems: [5, 9] }
+  })
+  const untitled = parseOutput('pullRequestDraft', JSON.stringify({ description: 'x' }))
+  assert.ok('problem' in untitled && untitled.problem === 'title is required.')
+  const items = parseOutput('pullRequestDraft', JSON.stringify({ title: 't', workItems: ['5'] }))
+  assert.ok('problem' in items && items.problem === 'workItems must be a list of work item ids.')
+})
+
+test('the contract names the output file and tells the agent not to write to Azure DevOps', () => {
+  for (const output of ['reviewComments', 'pullRequestDraft'] as const) {
+    assert.match(outputContract(output), /\{\{outputFile\}\}/)
+    assert.match(outputContract(output), /^Don't (post|create)/m)
+  }
+  assert.equal(hashOf('a'), hashOf('a'))
+  assert.notEqual(hashOf('a'), hashOf('b'))
+})

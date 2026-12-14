@@ -334,6 +334,19 @@ test('a binary file and an empty file take whole-file comments only', async () =
   assert.equal(ado.count(isThreadPost), 2)
 })
 
+test("an agent's comment off the diff goes on the whole pull request, naming its spot; its side is kept when the file has it", async () => {
+  const { ado, actions } = harness()
+  const sent = () => ado.calls.filter(isThreadPost).at(-1)?.body as { comments: { content: string }[]; threadContext?: object }
+  const general = { ...posted(`Posted on the whole pull request instead: ${NOT_IN_PR}`), warn: true }
+  assert.deepEqual(await actions.comment({ ...KEY, text: 'Nowhere', path: '/src/missing.ts', line: 4 }, { orGeneral: true }), general)
+  assert.deepEqual([sent().comments[0].content, sent().threadContext], ['`/src/missing.ts:4`\n\nNowhere', undefined])
+  const outOfRange = await actions.comment({ ...KEY, text: 'Gone', path: LEGACY, line: 11 }, { orGeneral: true })
+  assert.deepEqual([outOfRange.ok, outOfRange.warn, sent().comments[0].content], [true, true, `\`${LEGACY}:11\`\n\nGone`])
+
+  assert.deepEqual(await actions.comment({ ...KEY, text: 'Was this right?', path: REDIRECT, line: 3, side: 'old' }), posted(`Comment posted on ${REDIRECT}, line 3.`))
+  assert.deepEqual((sent().threadContext as { leftFileStart?: object }).leftFileStart, { line: 3, offset: 1 })
+})
+
 test('empty, overlong and badly numbered comments are refused before any call', async () => {
   const { ado, actions } = harness()
   assert.deepEqual(await actions.comment({ ...KEY, text: '   \n ' }), refused(EMPTY))

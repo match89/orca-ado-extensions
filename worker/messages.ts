@@ -291,6 +291,55 @@ export function lineOutOfRange(lines: number): string {
   return `Pick a line from 1 to ${lines}.`
 }
 
+export const HANDBACK_BUSY = 'This draft is being published already.'
+export const HANDBACK_GONE = "That draft is gone. Close and reopen this view to see what's left."
+export const HANDBACK_CHANGED = 'The agent changed its draft since this view loaded. Check the new draft, then try again.'
+export const NOTHING_CHOSEN = 'Choose at least one comment to publish.'
+export const HANDBACK_NO_BRANCH = "The workspace isn't on a branch, so there's nothing to open a pull request from."
+export const HANDBACK_NO_REMOTE = "The workspace's repository isn't in Azure DevOps, so the pull request can't be created here."
+export const NO_TARGET_BRANCH = 'Enter the branch to merge into.'
+export const SAME_BRANCH = "A branch can't be merged into itself. Choose another target branch."
+export const HANDBACK_WORKSPACE_GONE = 'The workspace this draft was written in is gone.'
+
+export function outputTooLarge(kb: number): string {
+  return `output.json is larger than ${kb} KB.`
+}
+
+export function pushFirst(branch: string): string {
+  return `Push the branch first: ${branch} isn't in Azure DevOps yet.`
+}
+
+export function targetMissing(branch: string): string {
+  return `The target branch ${branch} isn't in Azure DevOps.`
+}
+
+export function prCreated(id: number): string {
+  return `Pull request !${id} created.`
+}
+
+export function reviewPublished(count: number, general: number): string {
+  const comments = `${count} comment${count === 1 ? '' : 's'}`
+  return general === 0 ? `Published ${comments}.` : `Published ${comments}; ${general} went on the whole pull request because their file or line isn't in it.`
+}
+
+export function reviewPartly(done: number, total: number, problem: string): string {
+  return `Published ${done} of ${total} comments, then: ${problem} Publish again to post the rest.`
+}
+
+export function handbackReadyTitle(actionTitle: string): string {
+  return `${actionTitle}: draft ready`
+}
+
+export function handbackReadyBody(output: 'reviewComments' | 'pullRequestDraft', place: string): string {
+  return output === 'reviewComments'
+    ? `The agent's review of ${place} is ready. Open the pull request in Azure DevOps to check it and publish.`
+    : `The agent's pull request draft for ${place} is ready. Open the work item in Azure DevOps to check it and create the pull request.`
+}
+
+export function postedGeneral(problem: string): string {
+  return `Posted on the whole pull request instead: ${problem}`
+}
+
 export function commentedOn(path: string, line: number | null): string {
   return `Comment posted on ${path}${line === null ? '' : `, line ${line}`}.`
 }

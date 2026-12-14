@@ -22,6 +22,7 @@ import {
   type Variant
 } from 'orca'
 import { ActionsSection } from '../../actions/actions-section'
+import { HandbackSection } from '../../actions/handback-section'
 import { MAX_REVIEW_COMMENT, VOTE_BUTTON, VOTE_VALUE, votePhrase, type PrReview, type VoteChoice } from '../../../shared/reviews'
 import type { OrgStatus } from '../../../shared/types'
 import { cutLabel } from '../../label'
@@ -239,6 +240,7 @@ export function ReviewView({ org }: { org: OrgStatus }): OrcaNode {
   return (
     <Stack gap="md">
       <Header review={loaded} />
+      <HandbackSection target={{ kind: 'pullRequest', ...loaded.key }} onVote={vote} onPublished={() => void reloadReview()} />
       <Votes review={loaded} />
       <Checkout />
       <ActionsSection target={{ kind: 'pullRequest', ...loaded.key }} />

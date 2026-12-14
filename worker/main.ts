@@ -5,6 +5,8 @@ import * as os from 'node:os'
 import * as tls from 'node:tls'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import manifest from '../orca-plugin.json' with { type: 'json' }
+import { createHandbacks } from './actions/handback'
+import { registerHandbackHandlers } from './actions/handback-handlers'
 import { cachedCodeRepos, type CodeRepos } from './ado/code-projects'
 import { repositoryDefaultBranch } from './ado/pullrequests'
 import { createAzCliProvider, createAzProfiles } from './auth/azcli'
@@ -310,6 +312,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const host = withUserContext(orca)
   const uid = process.getuid?.() ?? -1
   const repoLists = new WeakMap<Table<RepoRecord[]>, CodeRepos>()
+  const handbacks = await createHandbacks(store, Date.now)
   await registerWorkspaceHandlers(host, {
     boards,
     store,
@@ -339,6 +342,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     files: createStartFiles({ home, fs, now: Date.now, uid }),
     later: (ms, run) => void setTimeout(run, ms).unref(),
     fs,
+    handbacks,
     me: async org => (await connections.list()).find(status => status.org === org)?.account?.uniqueName ?? null,
     objects: {
       myId: async org => (await connections.list()).find(status => status.org === org)?.account?.adoId ?? null,
@@ -359,6 +363,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     reviews,
     actions: reviewActions,
     checkout: key => checkoutPr({ call, remotes, arm, pullRequest: input => reviews.pullRequest(input), log }, key)
+  })
+  registerHandbackHandlers(host, {
+    handbacks,
+    fs,
+    call,
+    http,
+    comment: (input, options) => reviewActions.comment(input, options),
+    remoteSets,
+    notify: showNotification,
+    log
   })
   const drafts = createDrafts({ store, fs, call, wiki, now: Date.now, log })
   registerWikiHandlers(host, {

@@ -56,7 +56,7 @@ const NO_REPO_LIST = () => {
 const NO_ACTIONS = { actions: [], problems: [] }
 
 async function open(snapshot: MockRequests['work.snapshot'], more: MockRequests = {}, options: OpenOptions = {}) {
-  const mounted = await mountPanel(options.orgs ?? [org('contoso')], { 'work.snapshot': snapshot, 'work.startRepos': NO_REPO_LIST, 'actions.list': NO_ACTIONS, ...more }, options)
+  const mounted = await mountPanel(options.orgs ?? [org('contoso')], { 'work.snapshot': snapshot, 'work.startRepos': NO_REPO_LIST, 'actions.list': NO_ACTIONS, 'actions.handbacks': [], ...more }, options)
   panel = mounted.panel
   return mounted.host
 }

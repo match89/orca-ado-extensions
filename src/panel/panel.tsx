@@ -1,4 +1,5 @@
 import { forgetAsked } from './actions/actions-section'
+import { forgetHandbacks, reloadHandbacks } from './actions/handback-section'
 import {
   Badge,
   Box,
@@ -97,7 +98,8 @@ export function setup(ctx: PanelContext): () => void {
     plugin.on('runs.changed', acceptRuns),
     plugin.on('workspace.armChanged', acceptArm),
     plugin.on('work.workspaceReady', acceptWorkspaceReady),
-    plugin.on('work.agentWorking', acceptAgentWorking)
+    plugin.on('work.agentWorking', acceptAgentWorking),
+    plugin.on('actions.handbackChanged', reloadHandbacks)
   )
   void loadOrgs()
   return () => {
@@ -105,6 +107,7 @@ export function setup(ctx: PanelContext): () => void {
     hidePrs()
     hidePipelines()
     forgetAsked()
+    forgetHandbacks()
   }
 }
 

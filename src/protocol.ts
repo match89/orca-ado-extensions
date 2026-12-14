@@ -1,4 +1,5 @@
 import type { ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from './shared/actions'
+import type { CreatePrInput, Handback, HandbackResult, PublishReviewInput } from './shared/handback'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
@@ -67,6 +68,10 @@ declare module 'orca' {
     'actions.list': { input: { target: ActionTarget }; output: ActionList }
     'actions.preview': { input: { target: ActionTarget; key: string }; output: ActionPreview | StartRefused }
     'actions.run': { input: ActionRunInput; output: ActionResult }
+    'actions.handbacks': { input: { target: ActionTarget }; output: Handback[] }
+    'actions.publishReview': { input: PublishReviewInput; output: HandbackResult }
+    'actions.createPr': { input: CreatePrInput; output: HandbackResult }
+    'actions.dismissHandback': { input: { target: ActionTarget; id: string }; output: { ok: true } }
     'work.cancelWorkspace': { input: ArmIdentity | { org?: undefined }; output: { ok: true } }
     'ui.visibility': {
       input: {
@@ -135,5 +140,6 @@ declare module 'orca' {
     'workspace.armChanged': ArmIdentity | null
     'work.workspaceReady': { org: string; itemId: number; workspaceId: string; branch: string }
     'work.agentWorking': { org: string; itemId: number }
+    'actions.handbackChanged': ActionTarget
   }
 }

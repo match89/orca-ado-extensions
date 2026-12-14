@@ -20,7 +20,7 @@ interface OpenOptions {
 async function open(snapshot: MockRequests['prs.snapshot'], more: MockRequests = {}, options: OpenOptions = {}) {
   const mounted = await mountPanel(
     options.orgs ?? [org('contoso')],
-    { 'prs.snapshot': snapshot, 'actions.list': { actions: [], problems: [] }, ...more },
+    { 'prs.snapshot': snapshot, 'actions.list': { actions: [], problems: [] }, 'actions.handbacks': [], ...more },
     { visible: options.visible, persisted: { plugin: options.prefs ? { prsPrefs: options.prefs } : {}, workspace: { tab: options.tab ?? 'prs' } } }
   )
   panel = mounted.panel
