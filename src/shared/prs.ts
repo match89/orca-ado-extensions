@@ -37,6 +37,8 @@ export interface PrSummary extends PrKey {
   autoComplete: boolean
   workItemIds: number[]
   checks: PrChecks | null
+  /** Someone else's pull request that has commits you authored. */
+  contributed?: boolean
 }
 
 /** The team a pull request asks for your review through, when it doesn't name you yourself. */

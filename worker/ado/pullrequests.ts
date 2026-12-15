@@ -171,6 +171,20 @@ export async function pullRequestWorkItems(http: AdoHttp, org: string, key: PrKe
   return shape(() => expectList<{ id: unknown }>(data.value).flatMap(item => workItemId(item.id)))
 }
 
+const COMMITS_TOP = 250
+
+/** The lower-cased emails and names of the authors of a pull request's commits (its newest 250). */
+export async function pullRequestCommitAuthors(http: AdoHttp, org: string, key: PrKey): Promise<string[]> {
+  const { data } = await http.json<{ value: { author?: { name?: unknown; email?: unknown } }[] }>({
+    org,
+    project: key.projectId,
+    path: `/_apis/git/repositories/${encodeURIComponent(key.repoId)}/pullRequests/${key.prId}/commits`,
+    query: { $top: COMMITS_TOP }
+  })
+  const authors = shape(() => expectList<{ author?: { name?: unknown; email?: unknown } }>(data.value)).flatMap(commit => [commit.author?.email, commit.author?.name])
+  return [...new Set(authors.flatMap(text => (typeof text === 'string' && text.trim() !== '' ? [text.trim().toLowerCase()] : [])))]
+}
+
 export async function listRepositories(http: AdoHttp, org: string): Promise<RepoRecord[]> {
   const { data } = await http.json<{ value: RawRepository[] }>({ org, path: '/_apis/git/repositories' })
   return shape(() => expectList<RawRepository>(data.value).map(toRepoRecord))

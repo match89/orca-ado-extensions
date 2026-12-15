@@ -54,7 +54,7 @@ function setsToShow(sets: readonly ReleaseSet[]): Shown[] {
 function Mine({ org, current, choices }: View): OrcaNode {
   const sets = inScope(current.sets, setPlaces, choices.scope)
   if (sets.length === 0) {
-    return <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create in this organization's code projects show up here." />
+    return <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create, and open ones you pushed commits to, show up here." />
   }
   const shown = setsToShow(sets)
   const layout: Layout<Shown> = {

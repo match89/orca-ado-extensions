@@ -692,7 +692,7 @@ test('no sets shows the empty state', async () => {
   await open(snapshotOf())
   const empty = panel.find({ type: 'EmptyState' })
   assert.equal(empty?.label, 'No open pull requests of yours')
-  assert.equal(empty?.props.description, "Pull requests you create in this organization's code projects show up here.")
+  assert.equal(empty?.props.description, 'Pull requests you create, and open ones you pushed commits to, show up here.')
   assert.deepEqual(cards(), [])
   assert.equal(panel.find({ type: 'Text', text: /^Auto-complete uses/ }), null)
 })

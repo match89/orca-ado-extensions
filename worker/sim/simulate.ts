@@ -7,7 +7,7 @@ import { basicAuth } from '../auth/pat'
 import { BOARDS, fixture, json, type AdoCall, type FakeAdo } from '../boards/fake-ado'
 import * as worker from '../main'
 import { fakePipelines, type FakePipelines } from '../pipelines/fake-pipelines'
-import { fakePrs, isOnePr, isPrList, isPrWorkItems, isReviewList, isThreads, ME, PLATFORM, projectOf } from '../prs/fake-prs'
+import { fakePrs, isOnePr, isPrCommits, isPrList, isPrWorkItems, isReviewList, isScanned, isThreads, ME, PLATFORM, projectOf } from '../prs/fake-prs'
 import { drain, storedLinks } from '../test-support'
 
 export const T0 = Date.parse('2026-11-05T10:00:00Z')
@@ -113,7 +113,7 @@ export function prInPlatform(base: RawPullRequest, prId: number): RawPullRequest
 
 function isPrsCall(call: AdoCall): boolean {
   const listsMineOrReviews = isPrList(call) && (call.query.has('searchCriteria.creatorId') || call.query.has('searchCriteria.reviewerId'))
-  return listsMineOrReviews || isThreads(call) || isPrWorkItems(call) || isOnePr(call)
+  return listsMineOrReviews || isScanned(call) || isPrCommits(call) || isThreads(call) || isPrWorkItems(call) || isOnePr(call)
 }
 
 function toCall(input: RequestInfo | URL, init?: RequestInit): AdoCall {

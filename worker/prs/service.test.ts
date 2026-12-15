@@ -18,10 +18,12 @@ import {
   isMineActive,
   isMineCompleted,
   isMyTeams,
+  isPrCommits,
   isPrList,
   isPrWorkItems,
   isRepositories,
   isReviewList,
+  isScanned,
   isThreads,
   ME,
   NO_PR_NOTIFICATIONS,
@@ -119,6 +121,8 @@ function tally(ado: ReturnType<typeof fakePrs>) {
     active: ado.count(isMineActive),
     completed: ado.count(isMineCompleted),
     review: ado.count(isReviewList),
+    scanned: ado.count(isScanned),
+    commits: ado.count(isPrCommits),
     workItems: ado.count(isPrWorkItems),
     evaluations: ado.count(isEvaluations),
     all: ado.calls.filter(call => !isMyTeams(call)).length
@@ -164,7 +168,7 @@ test('a visible load fans out once per code project and caches the rest', async 
   h.show()
   await h.clock.tick(0)
 
-  assert.deepEqual(tally(h.ado), { repositories: 1, active: 2, completed: 2, review: 2, workItems: 7, evaluations: 5, all: 19 })
+  assert.deepEqual(tally(h.ado), { repositories: 1, active: 2, completed: 2, review: 2, scanned: 2, commits: 2, workItems: 7, evaluations: 5, all: 23 })
   assert.deepEqual(h.ado.calls.filter(isMineActive).map(projectOf), [PLATFORM, PROJECT])
   assert.deepEqual(h.ado.calls.filter(isMineCompleted).map(projectOf), [PLATFORM, PROJECT])
   assert.deepEqual(h.ado.calls.filter(isReviewList).map(projectOf), [PLATFORM, PROJECT])
@@ -186,7 +190,7 @@ test('a visible load fans out once per code project and caches the rest', async 
   assert.deepEqual(Object.fromEntries(review.query), { 'searchCriteria.reviewerId': ME, 'searchCriteria.status': 'active', $top: '100', 'api-version': '7.1' })
 
   await h.clock.tick(MINUTE)
-  assert.deepEqual(tally(h.ado), { repositories: 1, active: 3, completed: 2, review: 3, workItems: 7, evaluations: 5, all: 21 })
+  assert.deepEqual(tally(h.ado), { repositories: 1, active: 3, completed: 2, review: 3, scanned: 3, commits: 2, workItems: 7, evaluations: 5, all: 26 })
   assert.equal(h.posts.length, 2)
 })
 
@@ -195,14 +199,14 @@ test('a background run asks only for reviews and updates the count', async () =>
   h.setOrgs([status()])
   await h.clock.tick(0)
 
-  assert.deepEqual(tally(h.ado), { repositories: 1, active: 0, completed: 0, review: 2, workItems: 0, evaluations: 0, all: 3 })
+  assert.deepEqual(tally(h.ado), { repositories: 1, active: 0, completed: 0, review: 2, scanned: 0, commits: 0, workItems: 0, evaluations: 0, all: 3 })
   assert.deepEqual(h.counts, [[ORG, 1]])
   assert.deepEqual(h.posts, [], 'no snapshot is posted before its sets were loaded')
 
   await h.clock.tick(5 * MINUTE - 1)
   assert.equal(tally(h.ado).all, 3)
   await h.clock.tick(1)
-  assert.deepEqual(tally(h.ado), { repositories: 1, active: 0, completed: 0, review: 4, workItems: 0, evaluations: 0, all: 5 })
+  assert.deepEqual(tally(h.ado), { repositories: 1, active: 0, completed: 0, review: 4, scanned: 0, commits: 0, workItems: 0, evaluations: 0, all: 5 })
   assert.deepEqual(h.posts, [])
 
   const snapshot = await h.service.snapshot(ORG)
@@ -237,7 +241,7 @@ test('a code-project list limits the fan-out', async () => {
   h.show()
   await h.clock.tick(0)
 
-  assert.deepEqual(tally(h.ado), { repositories: 0, active: 1, completed: 1, review: 1, workItems: 7, evaluations: 5, all: 15 })
+  assert.deepEqual(tally(h.ado), { repositories: 0, active: 1, completed: 1, review: 1, scanned: 1, commits: 2, workItems: 7, evaluations: 5, all: 18 })
   assert.ok(h.ado.calls.filter(isPrList).every(call => projectOf(call) === PROJECT))
 })
 

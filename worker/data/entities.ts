@@ -7,7 +7,7 @@ import type { NamedItem } from '../ado/core'
 import type { RawTimeline } from '../ado/timeline'
 import { fly, join, type Flight } from './context'
 import { MAX_ENTRIES } from './freshness'
-import type { CheckRecord, DetailsRecord, ItemRecord, PrRecord, RepoRecord } from './records'
+import type { AuthorsRecord, CheckRecord, DetailsRecord, ItemRecord, PrRecord, RepoRecord } from './records'
 
 export interface Stamped<T> { value: T; at: number }
 interface TableSpec<T> { maxEntries: number; replaces?: (incoming: T, stored: T) => boolean }
@@ -26,6 +26,7 @@ export interface OrgEntities {
   prs: Table<PrRecord>
   prChecks: Table<CheckRecord>
   prWorkItems: Table<number[]>
+  prAuthors: Table<AuthorsRecord>
   builds: Table<RawBuild>
   timelines: Table<RawTimeline>
   runChips: Table<StageChip[] | null>
@@ -92,6 +93,7 @@ export function createEntities(now: () => number): Entities {
       prs: table('prs'),
       prChecks: table('prChecks'),
       prWorkItems: table('prWorkItems'),
+      prAuthors: table('prAuthors'),
       builds: table('builds'),
       timelines: table<RawTimeline>('timelines', (incoming, stored) => incoming.changeId >= stored.changeId),
       runChips: table('runChips'),

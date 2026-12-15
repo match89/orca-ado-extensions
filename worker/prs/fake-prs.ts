@@ -1,8 +1,10 @@
 import type { RawPullRequest } from '../ado/pullrequests'
 import { fakeAdo, fixture, json, ORG, ORG_URL, type AdoCall, type FakeAdo } from '../boards/fake-ado'
+import type { PrAuthor } from './load'
 import type { PrsServiceDeps } from './service'
 
 export const ME = '9d1c2b3a-4444-4e5f-8a6b-7c8d9e0f1a2b'
+export const YOU: PrAuthor = { id: ME, email: 'alex@contoso.com', name: 'Alex Contoso' }
 export const PLATFORM = '2b3c4d5e-7777-4f8a-9b0c-1d2e3f4a5b6c'
 
 export const NO_PR_NOTIFICATIONS: Pick<PrsServiceDeps, 'notifier' | 'log'> = {
@@ -17,6 +19,7 @@ const PR_LIST = /^\/[^/]+\/([^/]+)\/_apis\/git\/pullrequests$/
 const ONE_PR = /^\/[^/]+\/[^/]+\/_apis\/git\/repositories\/[^/]+\/pullrequests\/(\d+)$/i
 const PR_WORK_ITEMS = /\/_apis\/git\/repositories\/[^/]+\/pullRequests\/(\d+)\/workitems$/
 const PR_REVIEWERS = /\/_apis\/git\/repositories\/[^/]+\/pullRequests\/\d+\/reviewers$/
+const PR_COMMITS = /\/_apis\/git\/repositories\/[^/]+\/pullRequests\/(\d+)\/commits$/
 const PR_THREADS = /\/_apis\/git\/repositories\/[^/]+\/pullRequests\/(\d+)\/threads$/
 
 export const isRepositories = (call: AdoCall) => call.method === 'GET' && call.path === `/${ORG}/_apis/git/repositories`
@@ -24,6 +27,9 @@ export const isPrList = (call: AdoCall) => call.method === 'GET' && PR_LIST.test
 export const isMineActive = (call: AdoCall) => isMine(call) && call.query.get('searchCriteria.status') === 'active'
 export const isMineCompleted = (call: AdoCall) => isMine(call) && call.query.get('searchCriteria.status') === 'completed'
 export const isReviewList = (call: AdoCall) => isPrList(call) && call.query.has('searchCriteria.reviewerId')
+/** The project's active pull requests, read to find the ones you committed to. */
+export const isScanned = (call: AdoCall) => isPrList(call) && !isMine(call) && !isReviewList(call) && !call.query.has('searchCriteria.sourceRefName')
+export const isPrCommits = (call: AdoCall) => call.method === 'GET' && PR_COMMITS.test(call.path)
 export const isOnePr = (call: AdoCall) => call.method === 'GET' && ONE_PR.test(call.path) && known(Number(ONE_PR.exec(call.path)?.[1])) !== undefined
 export const isPrWorkItems = (call: AdoCall) => call.method === 'GET' && PR_WORK_ITEMS.test(call.path)
 export const isEvaluations = (call: AdoCall) => call.method === 'GET' && call.path.endsWith('/_apis/policy/evaluations')
@@ -32,6 +38,14 @@ export const isThreads = (call: AdoCall) => call.method === 'GET' && PR_THREADS.
 
 export function projectOf(call: AdoCall): string | undefined {
   return PR_LIST.exec(call.path)?.[1]
+}
+
+export function commitsPrIdOf(call: AdoCall): number {
+  return Number(PR_COMMITS.exec(call.path)?.[1])
+}
+
+export function commitsBy(...authors: { name: string; email: string }[]): unknown {
+  return { count: authors.length, value: authors.map((author, index) => ({ commitId: `c${index}`, author: { ...author, date: '2026-11-04T09:00:00Z' } })) }
 }
 
 export function threadsPrIdOf(call: AdoCall): number {
@@ -45,6 +59,7 @@ export function fakePrs(): FakeAdo {
   ado.on(isOnePr, call => json(200, known(Number(ONE_PR.exec(call.path)?.[1]))))
   ado.on(isPrWorkItems, call => json(200, workItemsOf(Number(PR_WORK_ITEMS.exec(call.path)?.[1]))))
   ado.on(call => call.method === 'GET' && PR_REVIEWERS.test(call.path), () => json(200, fixture('pull-request-reviewers')))
+  ado.on(isPrCommits, () => json(200, commitsBy({ name: 'Sam Fabrikam', email: 'sam@fabrikam.com' })))
   ado.on(isThreads, () => json(200, { value: [], count: 0 }))
   ado.on(isMyTeams, () => json(200, { value: [], count: 0 }))
   return ado
@@ -56,6 +71,7 @@ function isMine(call: AdoCall): boolean {
 
 function listed(call: AdoCall): RawPullRequest[] {
   if (isReviewList(call)) return pullRequests('pull-requests-review')
+  if (isScanned(call)) return ['pull-requests-mine', 'pull-requests-review'].flatMap(pullRequests).filter(pr => pr.status === 'active')
   return pullRequests(isMineCompleted(call) ? 'pull-requests-completed' : 'pull-requests-mine')
 }
 

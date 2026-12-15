@@ -16,6 +16,12 @@ export interface PrRecord {
   title?: string
 }
 
+/** Who wrote the commits of a pull request, as of its source commit; lower-cased emails and names. */
+export interface AuthorsRecord {
+  commit: string | null
+  authors: string[]
+}
+
 export interface RepoRecord {
   id: string
   name: string

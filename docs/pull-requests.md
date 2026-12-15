@@ -29,7 +29,9 @@ The repository is remembered for each organisation. When the remembered reposito
 
 ### Release sets
 
-A release set is a group of your pull requests that ship together. Pull requests share a set when they:
+A release set is a group of your pull requests that ship together. Your pull requests are the ones you created, active or completed in the last 14 days, and the active ones someone else created that have a commit you authored. A commit is yours when its author email matches your Azure DevOps sign-in or its author name matches your display name, ignoring case. Only the newest 250 commits of a pull request are checked, and only the 200 newest active pull requests of each project.
+
+Pull requests share a set when they:
 
 - have the same source branch in the same repository, or
 - are linked to the same work item.
@@ -39,7 +41,7 @@ The links chain: if one pull request shares a branch with a second, and the seco
 A set is one card:
 
 - Its title is the title of its lowest-numbered pull request. A muted line under it gives the source branch. When the set's pull requests have different source branches that share a prefix of at least 4 characters, the line shows the prefix and `*`, such as `feature/login-*`. Otherwise it reads `3 branches`.
-- Each pull request is a row: `!N` as a link, `→ target`, the place chip when the group needs one (see Projects and repositories) and one status chip.
+- Each pull request is a row: `!N` as a link, `→ target`, the place chip when the group needs one (see Projects and repositories), `contributed · by <name>` when someone else created it, and one status chip.
 - A set shows every row that isn't merged and the first 2 merged pull requests. The others fold into `+ N merged · show`. Press it to see them, and **Hide merged** to fold them again.
 - The buttons are **Share…** first, then **Approve** and **Auto-complete**. These two show only when a pull request in the set still needs them.
 

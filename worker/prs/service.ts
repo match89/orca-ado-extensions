@@ -1,5 +1,5 @@
 import type { AutoCompleteOptions, PrKey, PrSnapshot, PrSummary, ReleaseSet } from '../../src/shared/prs'
-import type { OrgStatus } from '../../src/shared/types'
+import type { OrgStatus, PinnedAccount } from '../../src/shared/types'
 import { linkedAbort, untilAborted } from '../abort'
 import { cachedCodeProjects, type CodeProjects } from '../ado/code-projects'
 import { AdoError, type AdoHttp } from '../ado/http'
@@ -22,7 +22,7 @@ import {
 } from '../messages'
 import { isSignedIn, loadFailure, notConnected, signedInStatus, type SignedInStatus } from '../org-status'
 import { longestVisibleMs, NOTIFY_CAP_MS, type Scheduler } from '../poll/scheduler'
-import { createPrSource, type FullLoad, type PrSource, type ThreadRead } from './load'
+import { createPrSource, type FullLoad, type PrAuthor, type PrSource, type ThreadRead } from './load'
 import { watchedPrs, type PrNotifier, type PrThreads } from './notify'
 import { newestCreatedAt, releaseSets, reviewedOf, toReviewOf } from './release-sets'
 import { createThreadCadence, threadSignature, type ThreadCadence } from './thread-cadence'
@@ -236,7 +236,7 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       const me = status.account.adoId
       const projects = await entry.projects(status.codeProjects, signal)
       if (kind === 'full') {
-        const loaded = await entry.source.full(me, projects, all, signal)
+        const loaded = await entry.source.full(authorOf(status.account), projects, all, signal)
         signal.throwIfAborted()
         const base = compose(org, me, releaseSets(loaded.mine, now()), loaded.review, teamIds(entry, me), offMessage(loaded))
         Object.assign(entry, { mine: loaded.mine, review: loaded.review, fullAt: now(), restored: false, failure: null })
@@ -319,7 +319,7 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
 
   async function mineOf(entry: OrgPrs, status: SignedInStatus, signal: AbortSignal): Promise<PrSummary[]> {
     if (entry.fullAt !== null && now() - entry.fullAt < MINE_REUSED_MS) return entry.mine
-    return entry.source.active(status.account.adoId, await entry.projects(status.codeProjects, signal), false, signal)
+    return entry.source.active(authorOf(status.account), await entry.projects(status.codeProjects, signal), false, signal)
   }
 
   function settleThreads(entry: OrgPrs, watched: PrSummary[], due: PrSummary[], reads: ThreadRead[]): PrThreads[] | null {
@@ -446,6 +446,10 @@ function capPrSnapshot(snapshot: PrSnapshot, budget = POST_BUDGET_BYTES): PrSnap
 
 function offMessage({ off }: FullLoad): string | undefined {
   return joinMessages(off.workItems ? PRS_WORK_ITEMS_NEED_ACCESS : undefined, off.checks ? PRS_CHECKS_NEED_ACCESS : undefined)
+}
+
+function authorOf(account: PinnedAccount): PrAuthor {
+  return { id: account.adoId, email: account.uniqueName, name: account.displayName }
 }
 
 function isSavedPrs(value: unknown, org: string): value is PrSnapshot {

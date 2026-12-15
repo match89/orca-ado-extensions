@@ -4,7 +4,7 @@ import { AdoError, withSignal, type AdoHttp } from '../ado/http'
 import { mapLimit } from '../ado/limit'
 import { checksDue, readChecks } from '../ado/policy'
 import { listThreads, type RawThread } from '../ado/pr-review'
-import { listPullRequests, pullRequestWorkItems, toPrRecord, toPrSummary, type PrCriteria } from '../ado/pullrequests'
+import { listPullRequests, pullRequestCommitAuthors, pullRequestWorkItems, toPrRecord, toPrSummary, type PrCriteria } from '../ado/pullrequests'
 import type { OrgEntities } from '../data/entities'
 import { FRESHNESS } from '../data/freshness'
 import { createHeat } from '../data/heat'
@@ -16,6 +16,7 @@ const IN_FLIGHT = 4
 const MINE_TOP = 100
 const COMPLETED_TOP = 50
 const REVIEW_TOP = 100
+const SCANNED_TOP = 200
 const COMPLETED_EVERY_MS = 5 * MINUTE
 const ENRICHMENT_OFF_MS = 10 * MINUTE
 const TEAMS_EVERY_MS = 30 * MINUTE
@@ -30,18 +31,25 @@ export interface FullLoad {
   off: Record<Enrichment, boolean>
 }
 
+/** You, as ADO knows you and as your commits name you. */
+export interface PrAuthor {
+  id: string
+  email: string
+  name: string
+}
+
 export interface PrSource {
-  full(me: string, projects: NamedItem[], all: boolean, signal?: AbortSignal): Promise<FullLoad>
+  full(me: PrAuthor, projects: NamedItem[], all: boolean, signal?: AbortSignal): Promise<FullLoad>
   reviews(me: string, projects: NamedItem[], all: boolean, signal?: AbortSignal): Promise<PrSummary[]>
-  active(me: string, projects: NamedItem[], all: boolean, signal?: AbortSignal): Promise<PrSummary[]>
+  active(me: PrAuthor, projects: NamedItem[], all: boolean, signal?: AbortSignal): Promise<PrSummary[]>
   threads(prs: PrKey[], signal?: AbortSignal): Promise<ThreadRead[]>
   /** The teams of `me` read by the last review load; their reviews count as yours. */
   myTeams(me: string): MyTeam[]
 }
 
-type PrTables = Pick<OrgEntities, 'prs' | 'prChecks' | 'prWorkItems'>
+type PrTables = Pick<OrgEntities, 'prs' | 'prChecks' | 'prWorkItems' | 'prAuthors'>
 type Listed = PrSummary & { record: PrRecord }
-type List = 'mine' | 'completed' | 'review'
+type List = 'mine' | 'contributed' | 'completed' | 'review'
 type Kept = Partial<Record<List, Listed[]>> & { completedAt?: number }
 
 export function createPrSource(http: AdoHttp, org: string, now: () => number, tables: PrTables, longestTickMs: number): PrSource {
@@ -70,7 +78,7 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
     return entry
   }
 
-  async function listsOf(scoped: AdoHttp, me: string, projects: NamedItem[], all: boolean, lists: readonly List[]): Promise<Kept[]> {
+  async function listsOf(scoped: AdoHttp, me: string, projects: NamedItem[], all: boolean, lists: readonly List[], author?: PrAuthor): Promise<Kept[]> {
     const current = new Set(projects.map(project => `${me}/${project.id}`))
     for (const key of kept.keys()) if (!current.has(key)) kept.delete(key)
     const mine = lists.includes('review') ? await teamsOf(scoped, me, all) : []
@@ -86,6 +94,7 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
       entry[list] = merged(await Promise.all(criteria.map(each => listed(scoped, projectId, each))))
       if (list === 'completed') entry.completedAt = now()
     })
+    for (const { entry, list } of reads) if (list === 'contributed' && author) entry.contributed = await authoredBy(scoped, author, entry.contributed ?? [])
     for (const { entry, projectId, list } of reads) heat.saw(list, projectId, found(entry))
     return projects.map(project => keptOf(me, project.id))
   }
@@ -93,6 +102,7 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
   function criteriaOf(me: string, entry: Kept, list: List, reviewers: string[]): PrCriteria[] | null {
     if (list === 'mine') return [activeOf(me)]
     if (list === 'review') return reviewers.map(reviewerOf)
+    if (list === 'contributed') return [{ status: 'active', top: SCANNED_TOP }]
     if (entry.completedAt !== undefined && now() - entry.completedAt < COMPLETED_EVERY_MS) return null
     return [{ creatorId: me, status: 'completed', closedSince: now() - COMPLETED_WINDOW_MS, top: COMPLETED_TOP }]
   }
@@ -103,6 +113,27 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
       tables.prs.put(prKey(record), record)
       return { ...toPrSummary(raw, org), record }
     })
+  }
+
+  /** Others' pull requests with a commit you authored, matched by email or name. */
+  async function authoredBy(scoped: AdoHttp, me: PrAuthor, prs: Listed[]): Promise<Listed[]> {
+    const you = new Set([me.email, me.name].map(text => text.trim().toLowerCase()).filter(text => text !== ''))
+    const others = prs.filter(pr => pr.createdBy.id.toLowerCase() !== me.id.toLowerCase())
+    const authored = await mapLimit(others, IN_FLIGHT, async pr => (await authorsOf(scoped, pr.record)).some(author => you.has(author)))
+    return others.filter((_, index) => authored[index]).map(pr => ({ ...pr, contributed: true }))
+  }
+
+  async function authorsOf(scoped: AdoHttp, pr: PrRecord): Promise<string[]> {
+    const key = prKey(pr)
+    const held = tables.prAuthors.get(key)
+    if (held && (pr.sourceCommit === null ? now() - held.at < FRESHNESS.prAuthors : held.value.commit === pr.sourceCommit)) return held.value.authors
+    try {
+      return tables.prAuthors.put(key, { commit: pr.sourceCommit, authors: await pullRequestCommitAuthors(scoped, org, pr) }).authors
+    } catch (error) {
+      if (!(error instanceof AdoError) || error.code === 'rate_limited' || error.code === 'unauthorized') throw error
+      // A pull request whose commits can't be read is left out; it's read again next time.
+      return []
+    }
   }
 
   async function unlessRefused<T>(enrichment: Enrichment, read: () => Promise<T>): Promise<T | null> {
@@ -139,8 +170,8 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
   return {
     async full(me, projects, all, signal) {
       const scoped = withSignal(http, signal)
-      const held = await listsOf(scoped, me, projects, all, ['mine', 'completed', 'review'])
-      const mine = await mapLimit(held.flatMap(entry => [...(entry.mine ?? []), ...(entry.completed ?? [])]), IN_FLIGHT, pr => enrich(scoped, pr))
+      const held = await listsOf(scoped, me.id, projects, all, ['mine', 'contributed', 'completed', 'review'], me)
+      const mine = await mapLimit(merged(held.map(ownOf)), IN_FLIGHT, pr => enrich(scoped, pr))
       const review = held.flatMap(entry => entry.review ?? []).map(summaryOf)
       return { mine, review, off: { workItems: now() < offUntil.workItems, checks: now() < offUntil.checks } }
     },
@@ -151,8 +182,8 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
     },
 
     async active(me, projects, all, signal) {
-      const held = await listsOf(withSignal(http, signal), me, projects, all, ['mine'])
-      return held.flatMap(entry => entry.mine ?? []).map(summaryOf)
+      const held = await listsOf(withSignal(http, signal), me.id, projects, all, ['mine', 'contributed'], me)
+      return merged(held.map(entry => [...(entry.mine ?? []), ...(entry.contributed ?? [])])).map(summaryOf)
     },
 
     myTeams: me => (teams?.me === me ? teams.list : []),
@@ -195,8 +226,13 @@ function merged(lists: Listed[][]): Listed[] {
   })
 }
 
+/** Yours: the ones you created, active or lately completed, and the active ones you committed to. */
+function ownOf(entry: Kept): Listed[] {
+  return [...(entry.mine ?? []), ...(entry.contributed ?? []), ...(entry.completed ?? [])]
+}
+
 function found(entry: Kept): boolean {
-  return [entry.mine, entry.completed, entry.review].some(list => (list?.length ?? 0) > 0)
+  return [entry.mine, entry.contributed, entry.completed, entry.review].some(list => (list?.length ?? 0) > 0)
 }
 
 function summaryOf({ record: _, ...pr }: Listed): PrSummary {

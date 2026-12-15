@@ -24,6 +24,7 @@ function PrRow({ org, pr, place }: { org: string; pr: PrSummary; place: PlaceChi
           <Link href={pr.url}>{`!${pr.prId}`}</Link>
           <Text size="sm">{`→ ${pr.target}`}</Text>
           {where ? <Badge tone={where.tone}>{where.text}</Badge> : null}
+          {pr.contributed ? <Badge tone="neutral">{`contributed · by ${pr.createdBy.name}`}</Badge> : null}
         </Box>
         <Box direction="row" gap="xs" align="center" shrink={false}>
           {status ? <Badge tone={status.tone}>{status.text}</Badge> : null}
