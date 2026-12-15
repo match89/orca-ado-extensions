@@ -9,6 +9,8 @@ import { focusedWorkspace, isLocalWorkspace, type HostCall } from '../workspace/
 import type { RemoteSets } from '../workspace/remotes'
 
 const LINKS_KEY = 'links'
+// Long enough for a fresh clone before `orca repo add` runs.
+export const ADOPT_MS = 600_000
 
 interface Stored {
   version: 1
@@ -19,7 +21,11 @@ interface HostProject {
   id: string
   name: string
   path: string
+  kind?: 'git' | 'folder'
+  hostId?: string | null
 }
+
+interface Expected { folder: string; link: Link; at: number }
 
 export interface LinksDeps {
   store: StorePort
@@ -29,6 +35,7 @@ export interface LinksDeps {
   connections: Pick<Connections, 'list' | 'update'>
   post: (state: LinkState) => void
   log: (message: string) => void
+  now?: () => number
 }
 
 export interface Links {
@@ -39,9 +46,19 @@ export interface Links {
   all(): Promise<Link[]>
   isLinked(org: string, projectId: string): Promise<boolean>
   reconcile(orgs: readonly OrgStatus[]): Promise<void>
+  // The link for an ADO project named by id or name.
+  linkOf(org: string, project: string): Promise<Link | null>
+  // This computer's folder projects linked to the link's ADO project.
+  foldersOf(link: Link): Promise<string[]>
+  // A start is about to add `folder` to Orca; link the project Orca makes there to `link`.
+  expectProject(folder: string, link: Link): void
 }
 
 const sameOrg = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+const sameFolder = (a: string, b: string) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase()
+
+const isLocalHost = (hostId: string | null | undefined) => hostId == null || hostId === 'local'
 
 const targetOf = (link: Link): BoardsTarget => ({ projectId: link.projectId, projectName: link.projectName, teamId: link.teamId, teamName: link.teamName })
 
@@ -50,6 +67,8 @@ export function createLinks(deps: LinksDeps): Links {
   let focused: string | null = null
   let lastPosted = ''
   let chain: Promise<unknown> = Promise.resolve()
+  let expected: Expected[] = []
+  const now = deps.now ?? Date.now
 
   function load(): Promise<Stored> {
     stored ??= deps.store.get<Stored>(LINKS_KEY).then(value => (value?.version === 1 ? value : { version: 1, byProject: {} }))
@@ -92,7 +111,25 @@ export function createLinks(deps: LinksDeps): Links {
     }
   }
 
+  function adoptExpected(): Promise<void> {
+    return serial(async () => {
+      expected = expected.filter(entry => now() - entry.at <= ADOPT_MS)
+      if (expected.length === 0) return
+      const projects = await hostProjects()
+      const { byProject } = await load()
+      const added: Record<string, Link> = {}
+      expected = expected.filter(entry => {
+        const project = projects.find(each => each.kind === 'git' && isLocalHost(each.hostId) && sameFolder(each.path, entry.folder))
+        if (!project) return true
+        if (!byProject[project.id]) added[project.id] = entry.link
+        return false
+      })
+      if (Object.keys(added).length > 0) await save({ version: 1, byProject: { ...byProject, ...added } })
+    })
+  }
+
   async function compute(): Promise<LinkState> {
+    await adoptExpected().catch(error => deps.log(`Couldn't link a new Orca project: ${messageOf(error)}`))
     const current = await focusedProject()
     focused = current?.project.id ?? null
     if (!current) return { status: 'noWorkspace' }
@@ -199,6 +236,21 @@ export function createLinks(deps: LinksDeps): Links {
       return Object.values((await load()).byProject).some(link => sameOrg(link.org, org) && link.projectId === projectId)
     },
 
-    reconcile: orgs => reconcileWith(orgs)
+    reconcile: orgs => reconcileWith(orgs),
+
+    async linkOf(org, project) {
+      const wanted = project.toLowerCase()
+      return Object.values((await load()).byProject).find(link => sameOrg(link.org, org) && (link.projectId.toLowerCase() === wanted || link.projectName.toLowerCase() === wanted)) ?? null
+    },
+
+    async foldersOf(link) {
+      const { byProject } = await load()
+      const ids = new Set(Object.entries(byProject).filter(([, each]) => sameOrg(each.org, link.org) && each.projectId === link.projectId).map(([id]) => id))
+      return (await hostProjects()).filter(project => ids.has(project.id) && project.kind === 'folder' && isLocalHost(project.hostId)).map(project => project.path)
+    },
+
+    expectProject(folder, link) {
+      expected = [...expected.filter(entry => !sameFolder(entry.folder, folder)), { folder, link, at: now() }]
+    }
   }
 }

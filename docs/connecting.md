@@ -42,6 +42,7 @@ The panel works with the Orca project of the focused workspace. Each Orca projec
 - **A repository with an Azure DevOps remote:** the link screen suggests the remote's organisation and project. Press **Link to <org> / <project>**, or **Sign in to <org>** first when that organisation isn't connected.
 - **Any other project:** pick the **Organization**, **Project** and **Team** from the lists. The team is the project's default team unless you choose another. **Sign in to another organization** adds one.
 - **What a link scopes:** the board and the sprint follow the link's team. Pull requests, pipelines, the wiki and actions cover the whole linked project, with a **Repository** picker when it has more than one repository. Other projects are hidden, and board, sprint, run and wiki tabs of a project no Orca project is linked to refuse to load.
+- **Repositories a start adds:** a repository that **Start a workspace and agent** adds to Orca, by cloning it or from a linked folder project, is linked to the same Azure DevOps project and team (see [Repositories in the project folder](work.md#repositories-in-the-project-folder)).
 - **Changing it:** the settings button in the panel header shows `<project> is linked to <org> / <project>.`, a **Team** picker and **Unlink**. Unlinking returns the Orca project to the link screen.
 - **Several projects:** the status bar and notifications cover every linked project, whichever workspace is focused.
 

@@ -8,34 +8,42 @@ import { GIT_REMOTES_FAILED } from '../messages'
 import { isLocalWorkspace, type WorkspaceEntry } from './focused'
 import { repoOfPullRequestUrl, sameRepo, type AdoRemote, type AdoRepo, type RemoteSet, type RemoteSets } from './remotes'
 
-export interface LocalRepo { key: string; name: string; detail: string; ado: AdoRemote[]; workspaces: WorkspaceEntry[] }
+// A git checkout found on disk in a linked folder project, not (yet) a workspace in Orca.
+export interface DiskCheckout { path: string; main: boolean }
+
+export interface LocalRepo { key: string; name: string; detail: string; ado: AdoRemote[]; workspaces: WorkspaceEntry[]; checkouts: DiskCheckout[] }
 
 type Group = Omit<LocalRepo, 'name'> & { name: string | null }
+
+type Found = { workspace: WorkspaceEntry; checkout?: undefined } | { workspace?: undefined; checkout: DiskCheckout }
 
 const REMOTE_LOOKUPS = 4
 const ORIGIN = 'origin'
 const LOCAL_DETAIL = 'local'
 const SEPARATOR = /[\\/]/
 
-export async function localRepos(deps: { remoteSets: RemoteSets; log: (message: string) => void }, listed: WorkspaceEntry[]): Promise<LocalRepo[]> {
+export async function localRepos(deps: { remoteSets: RemoteSets; log: (message: string) => void }, listed: WorkspaceEntry[], disk: DiskCheckout[] = []): Promise<LocalRepo[]> {
   const worktrees = listed.filter(entry => isLocalWorkspace(entry) && entry.kind === 'worktree')
-  const sets = await mapLimit(worktrees, REMOTE_LOOKUPS, workspace =>
-    deps.remoteSets(workspace.path).catch(() => {
+  const inOrca = new Set(worktrees.map(entry => entry.path))
+  const found: Found[] = [...worktrees.map(workspace => ({ workspace })), ...disk.filter(checkout => !inOrca.has(checkout.path)).map(checkout => ({ checkout }))]
+  const sets = await mapLimit(found, REMOTE_LOOKUPS, entry =>
+    deps.remoteSets(pathOf(entry)).catch(() => {
       deps.log(GIT_REMOTES_FAILED)
       return null
     })
   )
   const groups = new Map<string, Group>()
-  worktrees.forEach((workspace, index) => {
+  found.forEach((entry, index) => {
     const set = sets[index]
     if (!set) return
-    const identity = identityOf(workspace, set)
-    const group = groups.get(identity.key) ?? { ...identity, ado: [], workspaces: [] }
+    const identity = identityOf(entry, set)
+    const group = groups.get(identity.key) ?? { ...identity, ado: [], workspaces: [], checkouts: [] }
     group.ado = withRemotes(group.ado, set.ado)
-    group.workspaces.push(workspace)
+    if (entry.workspace) group.workspaces.push(entry.workspace)
+    else group.checkouts.push(entry.checkout)
     groups.set(identity.key, group)
   })
-  return [...groups.values()].map(({ name, ...group }) => ({ ...group, name: name ?? folderName(shortestPath(group.workspaces)) }))
+  return [...groups.values()].map(({ name, ...group }) => ({ ...group, name: name ?? folderName(shortestPath(group)) }))
 }
 
 export function prRepos(org: string, refs: readonly PrRef[], tables: Pick<OrgEntities, 'codeRepos' | 'prs'>): AdoRepo[] {
@@ -44,20 +52,21 @@ export function prRepos(org: string, refs: readonly PrRef[], tables: Pick<OrgEnt
   return named.filter((repo, index) => named.findIndex(other => adoKey(other) === adoKey(repo)) === index)
 }
 
-export function rankRepos({ org, local, prs, remembered }: { org: string; local: LocalRepo[]; prs: AdoRepo[]; remembered: string[] }): StartRepo[] {
+export function rankRepos({ org, project = null, local, prs, remembered }: { org: string; project?: string | null; local: LocalRepo[]; prs: AdoRepo[]; remembered: string[] }): StartRepo[] {
   const placed = new Set<LocalRepo>()
   const rows: StartRepo[] = []
   const place = (repos: LocalRepo[], source: RepoSource) => {
     for (const repo of repos) {
       if (placed.has(repo)) continue
       placed.add(repo)
-      rows.push({ key: repo.key, name: repo.name, detail: shownDetail(repo, org), source })
+      rows.push({ key: repo.key, name: repo.name, detail: shownDetail(repo, org), source, ...(repo.workspaces.length === 0 ? { notInOrca: true as const } : {}) })
     }
   }
   const byName = (repos: LocalRepo[]) => [...repos].sort((a, b) => a.name.localeCompare(b.name) || shownDetail(a, org).localeCompare(shownDetail(b, org)))
   const last = remembered.map(key => local.find(repo => repo.key === key)).find(repo => repo !== undefined)
   place(prs.flatMap(pr => byName(local.filter(repo => repo.ado.some(remote => sameRepo(remote, pr))))), 'pr')
   place(last ? [last] : [], 'last')
+  place(byName(local.filter(repo => project !== null && repo.ado.some(remote => sameName(remote.org, org) && sameName(remote.project, project)))), 'project')
   place(byName(local.filter(repo => repo.ado.some(remote => sameName(remote.org, org)))), 'org')
   place(byName(local), 'other')
   return rows
@@ -68,11 +77,16 @@ export function defaultRepo(ranked: StartRepo[]): string | null {
   return first && (first.source === 'pr' || first.source === 'last') ? first.key : null
 }
 
-function identityOf(workspace: WorkspaceEntry, set: RemoteSet): Omit<Group, 'ado' | 'workspaces'> {
+function identityOf(entry: Found, set: RemoteSet): Omit<Group, 'ado' | 'workspaces' | 'checkouts'> {
   const ado = mainRemote(set.ado)
   if (ado) return { key: adoKey(ado), name: ado.repo, detail: ado.project || ado.repo }
   if (set.other) return { key: set.other.key, name: set.other.name, detail: set.other.host }
-  return { key: workspace.project ? `project:${workspace.project}` : `path:${workspace.path}`, name: null, detail: LOCAL_DETAIL }
+  if (entry.workspace?.project) return { key: `project:${entry.workspace.project}`, name: null, detail: LOCAL_DETAIL }
+  return { key: `path:${pathOf(entry)}`, name: null, detail: LOCAL_DETAIL }
+}
+
+function pathOf(entry: Found): string {
+  return entry.workspace ? entry.workspace.path : entry.checkout.path
 }
 
 function mainRemote(remotes: AdoRemote[]): AdoRemote | undefined {
@@ -106,8 +120,8 @@ function sameName(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
 }
 
-function shortestPath(workspaces: WorkspaceEntry[]): string {
-  return workspaces.map(entry => entry.path).reduce((shortest, path) => (path.length < shortest.length ? path : shortest))
+function shortestPath({ workspaces, checkouts }: Pick<LocalRepo, 'workspaces' | 'checkouts'>): string {
+  return [...workspaces, ...checkouts].map(entry => entry.path).reduce((shortest, path) => (path.length < shortest.length ? path : shortest))
 }
 
 function folderName(path: string): string {

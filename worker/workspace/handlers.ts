@@ -11,6 +11,7 @@ import { registerActionHandlers } from '../actions/runner'
 import type { ObjectSources } from '../actions/subjects'
 import { createBaselines } from '../setup/baseline'
 import { registerSetupHandlers } from '../setup/handlers'
+import type { Links } from '../links/links'
 import type { DraftFs } from '../wiki/draft-files'
 import { createContextCache } from './agents'
 import type { Arm } from './arm'
@@ -49,11 +50,12 @@ export interface WorkspaceHandlerDeps {
   me: (org: string) => Promise<string | null>
   objects: ObjectSources
   http: AdoHttp
+  projects: Pick<Links, 'linkOf' | 'foldersOf' | 'expectProject' | 'focusChanged'>
 }
 
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
-  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http }: WorkspaceHandlerDeps
+  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http, projects }: WorkspaceHandlerDeps
 ): Promise<void> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
@@ -72,7 +74,8 @@ export async function registerWorkspaceHandlers(
     timeout: ms => AbortSignal.timeout(ms),
     agentContext: settings.agentContext,
     agentNames,
-    creating
+    creating,
+    projectAdded: () => projects.focusChanged()
   })
 
   orca.panels.handle('work.cancelWorkspace', input => {
@@ -103,7 +106,8 @@ export async function registerWorkspaceHandlers(
     branchTemplate: settings.branchTemplate,
     disarm: () => arm.disarm(),
     files,
-    later
+    later,
+    projects
   }, starting)
   registerActionHandlers(orca, {
     call,

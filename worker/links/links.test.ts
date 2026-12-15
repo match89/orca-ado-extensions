@@ -6,12 +6,14 @@ import type { JsonValue } from 'orca/worker'
 import { assert, mockHost, test, type TestWorker } from 'orca/testing'
 import type { LinkState } from '../../src/shared/links'
 import type { OrgConfig, OrgStatus } from '../../src/shared/types'
-import { AdoError } from '../ado/http'
+import { AdoError, type AdoHttp } from '../ado/http'
 import { basicAuth } from '../auth/pat'
 import { BOARDS, json, ORG_URL, PROJECT, TEAM } from '../boards/fake-ado'
 import * as worker from '../main'
 import { NOT_LINKED } from '../messages'
-import { drain, storedLinks, withWorker } from '../test-support'
+import { drain, memoryStore, storedLinks, withWorker } from '../test-support'
+import type { HostCall } from '../workspace/focused'
+import { ADOPT_MS, createLinks } from './links'
 import { fakeWiki } from '../wiki/fake-wiki'
 
 const PAT = 'pat-links-test-3c9d'
@@ -148,3 +150,64 @@ test('a focus change posts the new link state and moves the org boards to the fo
     assert.deepEqual((await orgOf(w)).boards, OPS, 'without a focused link the current target stays while it is linked')
     assert.equal(w.refusals.length, 0)
   }))
+
+const WEB_LINK = { org: 'contoso', projectId: PROJECT, projectName: 'Fabrikam Web', teamId: TEAM, teamName: 'Web' }
+
+function bareLinks(projects: { id: string; kind: 'git' | 'folder'; path: string; hostId: string | null }[], byProject: Record<string, typeof WEB_LINK>) {
+  const clock = { now: 0 }
+  const { data, store } = memoryStore({ links: { version: 1, byProject } })
+  const links = createLinks({
+    store,
+    call: (async (method: string) => {
+      if (method === 'project.list') return { projects: projects.map(project => ({ name: project.id, ...project })), truncated: false }
+      if (method === 'workspace.readContext') return null
+      throw new Error(`unexpected ${method}`)
+    }) as HostCall,
+    remoteSets: async () => ({ ado: [], other: null }),
+    http: {} as AdoHttp,
+    connections: { list: async () => [], update: async () => assert.fail('no org is connected') },
+    post: () => {},
+    log: message => assert.fail(message),
+    now: () => clock.now
+  })
+  return { links, data, clock }
+}
+
+test("linkOf finds a link by ADO project id or name; foldersOf lists this computer's linked folder projects", async () => {
+  const { links } = bareLinks(
+    [
+      { id: 'work', kind: 'folder', path: '/home/ada/work', hostId: 'local' },
+      { id: 'web', kind: 'git', path: '/home/ada/web', hostId: null },
+      { id: 'remote', kind: 'folder', path: '/srv/work', hostId: 'ssh:box' },
+      { id: 'other', kind: 'folder', path: '/home/ada/other', hostId: null }
+    ],
+    { work: WEB_LINK, web: WEB_LINK, remote: WEB_LINK, other: { ...WEB_LINK, projectId: OTHER, projectName: 'Other' } }
+  )
+  assert.deepEqual(await links.linkOf('Contoso', 'fabrikam web'), WEB_LINK)
+  assert.deepEqual(await links.linkOf('contoso', PROJECT.toUpperCase()), WEB_LINK)
+  assert.equal(await links.linkOf('fabrikam', 'Fabrikam Web'), null)
+  assert.deepEqual(await links.foldersOf(WEB_LINK), ['/home/ada/work'])
+})
+
+test('an expected folder that becomes an Orca repo is linked once, never over a link it has, and not after 10 minutes', async () => {
+  const mine = { ...WEB_LINK, teamId: 'team-ops', teamName: 'Ops' }
+  const projects: { id: string; kind: 'git' | 'folder'; path: string; hostId: string | null }[] = [
+    { id: 'work', kind: 'folder', path: '/home/ada/work', hostId: null },
+    { id: 'tools', kind: 'git', path: '/home/ada/work/tools', hostId: null }
+  ]
+  const { links, data, clock } = bareLinks(projects, { work: WEB_LINK, tools: mine })
+  const stored = () => (data.links as { byProject: object }).byProject
+  for (const folder of ['/home/ada/work/api', '/home/ada/work/tools', '/home/ada/work/old']) links.expectProject(folder, WEB_LINK)
+  await links.state()
+  assert.deepEqual(stored(), { work: WEB_LINK, tools: mine })
+
+  projects.push({ id: 'api', kind: 'git', path: '/home/ada/work/API', hostId: null })
+  clock.now = ADOPT_MS
+  await links.state()
+  assert.deepEqual(stored(), { work: WEB_LINK, tools: mine, api: WEB_LINK })
+
+  projects.push({ id: 'old', kind: 'git', path: '/home/ada/work/old', hostId: null })
+  clock.now = ADOPT_MS + 1
+  await links.state()
+  assert.equal('old' in stored(), false, 'expired')
+})

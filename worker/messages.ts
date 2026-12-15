@@ -501,6 +501,16 @@ export function cloneFolderTaken(folder: string, repo: string): string {
   return `${folder} already exists and isn't a clone of ${repo}. Move it, or change "Folder for new clones", then try again.`
 }
 
+export const CHECKOUT_GONE = "That repository's folder isn't a git checkout any more. Choose another."
+
+export function checkoutFolderNotYours(folder: string): string {
+  return `${folder} belongs to another user, so the plugin won't add it to Orca.`
+}
+
+export function checkoutUnsafe(folder: string): string {
+  return `${folder} has a control character in its path, so the plugin won't add it to Orca. Rename the folder, then try again.`
+}
+
 export function cloneFolderNotYours(folder: string): string {
   return `${folder} belongs to another user, so the plugin won't add it to Orca. Move it, or change "Folder for new clones", then try again.`
 }

@@ -16,6 +16,8 @@ export interface WorkspaceHookDeps {
   agentContext: () => boolean
   agentNames: AgentNames
   creating: Pick<CreateGuard, 'holds'>
+  // A start's worktree is ready; its repo may be a new Orca project to link.
+  projectAdded?: () => void
 }
 
 const ITEM_INFO_TIMEOUT_MS = 1_000
@@ -35,6 +37,7 @@ export function registerWorkspaceHooks(orca: OrcaWorkerApi, deps: WorkspaceHookD
     if (!ref) return
     deps.links.link(event.workspaceId, ref).catch(() => orca.log(`could not save the link for workspace ${event.workspaceId}`))
     orca.panels.post('work.workspaceReady', { ...ref, workspaceId: event.workspaceId, branch: event.branch })
+    deps.projectAdded?.()
   })
 
   orca.hooks.on('agent.launch.before', (event, next) => {

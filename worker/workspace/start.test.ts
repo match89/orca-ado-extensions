@@ -1,4 +1,5 @@
 import { assert, hostError, mountWorker, test } from 'orca/testing'
+import type { Link } from '../../src/shared/links'
 import type { StartRepo, WorkItemDetails, WorkItemSummary } from '../../src/shared/work'
 import { fakeAdo, json, type AdoCall } from '../boards/fake-ado'
 import { cachedCodeRepos, CODE_REPOS_KEY, type CodeRepos } from '../ado/code-projects'
@@ -6,7 +7,7 @@ import { createAdoHttp } from '../ado/http'
 import type { PrRef } from '../ado/workitems'
 import { createEntities } from '../data/entities'
 import type { RepoRecord } from '../data/records'
-import { CLONE_GONE, CREATE_REFUSED, NO_PROJECT, NOT_ON_WINDOWS, CLONE_NAME_UNSAFE, CLONE_RELOAD, CLONE_URL_UNSAFE, cloneFolderNotYours, cloneFolderTaken, cloneRootFailed, cloneRootUnsafe, REPOS_UNLISTED, stillCloning } from '../messages'
+import { CHECKOUT_GONE, checkoutFolderNotYours, CLONE_GONE, CREATE_REFUSED, NO_PROJECT, NOT_ON_WINDOWS, CLONE_NAME_UNSAFE, CLONE_RELOAD, CLONE_URL_UNSAFE, cloneFolderNotYours, cloneFolderTaken, cloneRootFailed, cloneRootUnsafe, REPOS_UNLISTED, stillCloning } from '../messages'
 import { drain, memoryStore } from '../test-support'
 import { itemPrompt, shortPrompt } from './agents'
 import type { FolderDeps, RootDeps } from './clone'
@@ -114,6 +115,8 @@ interface Desk {
   failWrite: boolean
   kept: number[]
   gate: Promise<unknown>
+  link: Link | null
+  projectFolders: string[]
 }
 
 async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> = {}) {
@@ -146,6 +149,8 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
     failWrite: false,
     kept: [0],
     gate: Promise.resolve(),
+    link: null,
+    projectFolders: [],
     ...over
   }
   const calls: { method: string; params: unknown }[] = []
@@ -154,6 +159,7 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
   const requests: string[] = []
   const made: string[] = []
   const logs: string[] = []
+  const expected: { folder: string; link: Link }[] = []
   const { data, store } = memoryStore(stored)
   const links = await createLinkStore(store, () => T0)
   const clock = { now: T0 }
@@ -185,9 +191,12 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
     realpath: async (path: string) => (folderAt(resolved(path)), resolved(path)),
     lstat: async (path: string) => {
       const { uid, mode, directory } = folderAt(path)
-      return { uid, mode, isDirectory: () => directory }
+      return { uid, mode, isDirectory: () => directory, isFile: () => !directory }
     },
-    readdir: async (path: string) => folderAt(path).entries ?? []
+    readdir: async (path: string, options?: { withFileTypes?: boolean }) => {
+      const entries = folderAt(path).entries ?? []
+      return options?.withFileTypes ? entries.map(name => ({ name, isDirectory: () => desk.folders[`${path}/${name}`]?.directory ?? false })) : entries
+    }
   }
   const deps: StartDeps = {
     call: async (method, params) => {
@@ -258,11 +267,16 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
         return desk.kept.length > 1 ? (desk.kept.shift() ?? 0) : desk.kept[0]
       }
     },
-    later: (ms, run) => void timers.push({ ms, run })
+    later: (ms, run) => void timers.push({ ms, run }),
+    projects: {
+      linkOf: async (org, project) => (desk.link && org === desk.link.org && project === desk.link.projectName ? desk.link : null),
+      foldersOf: async () => desk.projectFolders,
+      expectProject: (folder, link) => void expected.push({ folder, link })
+    }
   }
   const w = await mountWorker({ default: orca => registerStartHandlers(orca, deps) }, { events: ['agent.status.changed'], hooks: ['agent.prompt.before'] })
   const terminals = () => calls.filter(call => call.method === 'terminal.create').map(call => call.params)
-  return { w, desk, calls, disarms, loads, requests, made, logs, data, links, pending, terminals, files, timers, ado, advance: (ms: number) => void (clock.now += ms) }
+  return { w, desk, calls, disarms, loads, requests, made, logs, data, links, pending, terminals, files, timers, ado, expected, advance: (ms: number) => void (clock.now += ms) }
 }
 
 const isRepositories = (call: AdoCall) => call.path.endsWith('/_apis/git/repositories')
@@ -1151,4 +1165,80 @@ test('hostile project and repository names never reach the command', async () =>
     'https://dev.azure.com/contoso/%24%28touch%20PWNED%29/_git/web-app',
     'https://dev.azure.com/contoso/a%60b%22c/_git/web-app'
   ])
+})
+
+const WORK_DIR = '/home/ada/work'
+const WEB_LINK: Link = { org: 'contoso', projectId: WEB_RECORD.projectId, projectName: 'Fabrikam Web', teamId: 't1', teamName: 'Web' }
+const GIT_FILE = { ...MINE, directory: false }
+
+function onDisk(over: Partial<Desk> = {}): Partial<Desk> {
+  const checkout = (name: string, git: Folder = MINE) => ({ [`${WORK_DIR}/${name}`]: MINE, [`${WORK_DIR}/${name}/.git`]: git })
+  return {
+    listed: [MAIN],
+    focused: MAIN,
+    link: WEB_LINK,
+    projectFolders: [WORK_DIR],
+    folders: {
+      [WORK_DIR]: { ...MINE, entries: ['api', 'api-review', 'web-app', 'tools', 'scratch', 'api.git', '.hidden', 'notes.md'] },
+      ...checkout('api'),
+      ...checkout('api-review', GIT_FILE),
+      ...checkout('web-app'),
+      ...checkout('tools'),
+      ...checkout('.hidden'),
+      [`${WORK_DIR}/scratch`]: MINE,
+      [`${WORK_DIR}/api.git`]: MINE,
+      [`${WORK_DIR}/notes.md`]: GIT_FILE
+    },
+    git: { [`${WORK_DIR}/api`]: { topLevel: `${WORK_DIR}/api`, head: true } },
+    remotes: { [MAIN.path]: [WEB], [`${WORK_DIR}/api`]: [API], [`${WORK_DIR}/api-review`]: [API], [`${WORK_DIR}/web-app`]: [WEB], [`${WORK_DIR}/tools`]: [TOOLS], [`${WORK_DIR}/.hidden`]: [PORTAL] },
+    ...over
+  }
+}
+
+test("the linked folder project's checkouts are offered, one row per repo, the linked ADO project's first", async () => {
+  const { w } = await setup(onDisk())
+  const { repos } = await w.request('work.startRepos', { org: 'contoso', id: 1204 })
+  assert.deepEqual(repos, [
+    { key: API_KEY, name: 'api', detail: 'Fabrikam Web', source: 'project', notInOrca: true },
+    { key: WEB_KEY, name: 'web-app', detail: 'Fabrikam Web', source: 'project' },
+    { key: TOOLS_KEY, name: 'tools', detail: 'Tools', source: 'org', notInOrca: true }
+  ])
+
+  const unlinked = await setup(onDisk({ link: null }))
+  const listed = await unlinked.w.request('work.startRepos', { org: 'contoso', id: 1204 })
+  assert.deepEqual(listed.repos.map(repo => repo.key), [WEB_KEY], 'without a link no folder is read')
+})
+
+test('a repo only on disk is added to Orca from its main checkout, and its new project is expected for the link', async () => {
+  const { w, terminals, expected } = await setup(onDisk())
+  const sent = await w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: API_KEY } })
+  assert.equal(sent.status, 'sent')
+  assert.deepEqual(sent.status === 'sent' && { repo: sent.repo, clone: sent.clone }, { repo: 'api', clone: { folder: '~/work/api', fresh: false, setupSkipped: true } })
+  assert.deepEqual(terminals().map(commandOf), [cloned(null, `${WORK_DIR}/api`)?.command])
+  assert.deepEqual(expected, [{ folder: `${WORK_DIR}/api`, link: WEB_LINK }])
+})
+
+test("a symlinked checkout is added by its real path, as Orca saves it", async () => {
+  const desk = onDisk()
+  const { w, terminals, expected } = await setup({
+    ...desk,
+    links: { [`${WORK_DIR}/api`]: '/data/api' },
+    folders: { ...desk.folders, '/data': MINE, '/data/api': MINE },
+    git: { '/data/api': { topLevel: '/data/api', head: true } }
+  })
+  await w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: API_KEY } })
+  assert.deepEqual(terminals().map(commandOf), [cloned(null, '/data/api')?.command])
+  assert.deepEqual(expected.map(entry => entry.folder), ['/data/api'])
+})
+
+test("a disk checkout that isn't yours is refused, and one that's no longer a checkout answers choose-repo", async () => {
+  const desk = onDisk()
+  const theirs = await setup({ ...desk, folders: { ...desk.folders, [`${WORK_DIR}/api`]: { ...MINE, uid: 0 } } })
+  assert.deepEqual(await theirs.w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: API_KEY } }), refused(checkoutFolderNotYours('~/work/api'), 'warning'))
+  assert.deepEqual(theirs.terminals(), [])
+
+  const gone = await setup(onDisk({ git: {} }))
+  const answer = await gone.w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: API_KEY } })
+  assert.deepEqual(answer.status === 'choose-repo' && answer.message, CHECKOUT_GONE)
+  assert.deepEqual(gone.terminals(), [])
 })

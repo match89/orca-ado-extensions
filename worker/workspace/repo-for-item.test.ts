@@ -49,8 +49,8 @@ test("today's saved per-project choice is still offered as last used", async () 
   const { store } = memoryStore({ workspaceRepos: { 'contoso/fabrikam web': 'contoso/fabrikam web/api' } })
   const remembered = (await createRepoChoices(store)).chosen(TEAM_SCOPE)
   assert.deepEqual(remembered, ['contoso/fabrikam web/api'])
-  const api = { key: 'contoso/fabrikam web/api', name: 'api', detail: 'Fabrikam Web', ado: [API], workspaces: [workspace('api')] }
-  const web = { key: 'contoso/fabrikam web/web-app', name: 'web-app', detail: 'Fabrikam Web', ado: [WEB], workspaces: [workspace('web-app')] }
+  const api = { key: 'contoso/fabrikam web/api', name: 'api', detail: 'Fabrikam Web', ado: [API], workspaces: [workspace('api')], checkouts: [] }
+  const web = { key: 'contoso/fabrikam web/web-app', name: 'web-app', detail: 'Fabrikam Web', ado: [WEB], workspaces: [workspace('web-app')], checkouts: [] }
   const ranked = rankRepos({ org: 'contoso', local: [web, api], prs: [], remembered })
   assert.deepEqual(ranked.map(repo => [repo.key, repo.source]), [
     ['contoso/fabrikam web/api', 'last'],

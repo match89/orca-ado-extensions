@@ -186,6 +186,14 @@ test('repoOptions labels each row with its detail and hint, and ends with Clone'
     options.map(option => option.value),
     [WEB_APP, 'contoso/fabrikam api/api', TOOLS, 'git:github.com/fabrikam/notes', CLONE_VALUE]
   )
+  const onDisk: StartRepo[] = [
+    { key: WEB_APP, name: 'web-app', detail: 'Fabrikam Web', source: 'last', notInOrca: true },
+    { key: TOOLS, name: 'tools', detail: 'Tools', source: 'project', notInOrca: true }
+  ]
+  assert.deepEqual(
+    repoOptions(reposOf({ repos: onDisk })).map(option => option.label).slice(0, 2),
+    ['web-app · Fabrikam Web (last used, in the project folder, added to Orca on start)', 'tools · Tools (in the project folder, added to Orca on start)']
+  )
 })
 
 test('labels drop format and control characters', () => {
@@ -312,6 +320,7 @@ test('the sidebar and the board label the repo picker alike', () => {
     reading: 'Reading the repository list…',
     noRepos: 'No repositories are in Orca on this computer yet. Clone one from Azure DevOps.',
     emptyProject: 'This project has no repositories to clone.',
-    hints: { pr: 'linked pull request', last: 'last used' }
+    hints: { pr: 'linked pull request', last: 'last used' },
+    notInOrca: 'in the project folder, added to Orca on start'
   })
 })

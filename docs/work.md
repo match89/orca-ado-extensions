@@ -75,21 +75,32 @@ Below them, the details show your [actions](actions.md): buttons from `.github/a
 
 ### Choosing the repository
 
-While the item has no workspace, the details show the repository the workspace is made in, above **Start a workspace and agent**. Any repository already in Orca on this computer can be chosen, not only one of the item's own project, so an item planned in a project without code can start in a repository of another project. **Clone from Azure DevOps…** clones one first.
+While the item has no workspace, the details show the repository the workspace is made in, above **Start a workspace and agent**. Any repository already in Orca on this computer can be chosen, not only one of the item's own project, so an item planned in a project without code can start in a repository of another project. So can a repository cloned into the folder of a linked Orca folder project (see [Repositories in the project folder](#repositories-in-the-project-folder)). **Clone from Azure DevOps…** clones one first.
 
 - When the plugin knows which repository to use, the details show it on one line, such as `web-app · Fabrikam Web (linked pull request)`, with **Change repo**, and Start uses it.
 - Otherwise, and after **Change repo**, **Repository** lists every choice and starts on `Choose a repository`. Start stays off until you choose one.
 - The list comes in this order, with each repository once, in its first place:
   1. the repositories of the item's linked pull requests, newest pull request first, marked `(linked pull request)`;
   2. the repository you last chose for the board's team, marked `(last used)`;
-  3. the other repositories of this organisation, by name;
-  4. every other repository in Orca, from another organisation, another host such as GitHub, or with no remote, by name;
-  5. **Clone from Azure DevOps…**
+  3. the repositories of the item's own Azure DevOps project, by name;
+  4. the other repositories of this organisation, by name;
+  5. every other repository, from another organisation, another host such as GitHub, or with no remote, by name;
+  6. **Clone from Azure DevOps…**
 - When the list starts with a linked pull request's repository or the last-used one, that one is chosen for you. Otherwise nothing is.
 - A row reads `<repo> · <project>`, or `<repo> · <org>/<project>` for another organisation, `<repo> · <host>` for another host and `<folder> · local` for a repository with no remote. Worktrees of one repository make one row, found by their git remotes. Hidden formatting characters, such as right-to-left marks and zero-width spaces, are left out of a row, so a name can't reorder or hide part of it. A lookalike name, such as `web-app` spelt with a Cyrillic `е`, is a different repository with its own row.
 - The team is the board panel's own team. The sprint's popup has none, so the choice is kept for the item's project, and choices saved per project by earlier versions still count. Starting saves the choice, a cloned repository included, so next time it is `(last used)`. A remembered repository that is no longer in Orca is left out.
 - The list makes no request to Azure DevOps of its own. It comes from the item's details, which Start reads anyway, from the pull requests and repositories the plugin already holds, and from git on this computer. A linked pull request whose repository the plugin can't name that way is left out.
 - When the chosen repository has left Orca by the time you press Start, the list shows again with `That repository isn't in Orca any more. Choose another.`
+
+### Repositories in the project folder
+
+An Orca **folder** project, such as `~/work` holding several clones side by side, can be linked to the Azure DevOps project too. Its repositories aren't in Orca one by one, but the picker lists them anyway.
+
+- The plugin looks one level inside the folder of every folder project on this computer linked to the item's Azure DevOps project. A subfolder with a `.git` folder is a clone; one with a `.git` file is a worktree, such as the worktrees of a bare repository. Hidden folders, bare repositories and other folders are skipped, and at most 500 subfolders per folder are read.
+- They join the list as above, one row per repository found by their git remotes, merged with the same repository's worktrees in Orca. A repository with no worktree in Orca yet is marked `(in the project folder, added to Orca on start)`.
+- Start on such a repository adds it to Orca and makes the item's worktree from it, in one terminal line as **Clone from Azure DevOps…** does for a folder that is already a clone (below): `orca repo add`, then `orca worktree create`. It uses the repository's clone over one of its worktrees, by its real path, as Orca saves it. The checkout itself is left as it is, and the new worktree goes where Orca puts worktrees.
+- A checkout that belongs to another user is refused with `<folder> belongs to another user, so the plugin won't add it to Orca.` One that is no longer a git checkout shows the list again with `That repository's folder isn't a git checkout any more. Choose another.`
+- The Orca project the start adds, or a clone adds, is linked to the item's Azure DevOps project and team for you, so the panel works in its worktrees straight away. A project already linked keeps its link, and the plugin stops waiting for the project after 10 minutes.
 
 ### Clone from Azure DevOps
 

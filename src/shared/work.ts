@@ -137,9 +137,10 @@ export interface WorkspaceRef { id: string; name: string }
 
 export interface ItemWorkspace { workspace: WorkspaceRef | null }
 
-export type RepoSource = 'pr' | 'last' | 'org' | 'other'
+export type RepoSource = 'pr' | 'last' | 'project' | 'org' | 'other'
 
-export interface StartRepo { key: string; name: string; detail: string; source: RepoSource }
+// `notInOrca`: only found on disk in a linked folder project; starting adds it to Orca first.
+export interface StartRepo { key: string; name: string; detail: string; source: RepoSource; notInOrca?: true }
 
 export interface CloneTarget { projectId: string; repoId: string }
 

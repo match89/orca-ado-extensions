@@ -1,5 +1,7 @@
 import * as path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import type { Link } from '../../src/shared/links'
+import type { Links } from '../links/links'
 import type {
   CloneProject,
   CloneTarget,
@@ -27,6 +29,9 @@ import {
   CLONE_NAME_UNSAFE,
   CLONE_RELOAD,
   CLONE_URL_UNSAFE,
+  checkoutFolderNotYours,
+  CHECKOUT_GONE,
+  checkoutUnsafe,
   cloneFolderNotYours,
   cloneFolderTaken,
   cloneRootUnsafe,
@@ -49,6 +54,7 @@ import { branchFor } from './arm'
 import { cloneRoot, cloneUrlOf, folderKey, folderNameOf, folderState, prefersSsh, readyRoot, rootProblem, shownPath, type FolderDeps, type RootDeps } from './clone'
 import { cloneCommand, NEW_REPO_SETUP, PATH_CONTROL, promptFor, validAgent, type StartCommand } from './command'
 import { focusedWorkspace, isLocalWorkspace, listWorkspaces, type HostCall, type WorkspaceEntry } from './focused'
+import { checkoutsIn } from './folder-checkouts'
 import { createItemWorkspace, launchItemAgent, projectIdOf, refusedCode, refuse } from './launch'
 import type { LinkStore } from './links'
 import { CLONE_CLAIM_MS, onItemBranch, PENDING_MS, type PendingLinks } from './pending'
@@ -83,6 +89,7 @@ export interface StartDeps {
   disarm: () => void
   files: StartFiles
   later: (ms: number, run: () => void) => void
+  projects: Pick<Links, 'linkOf' | 'foldersOf' | 'expectProject'>
 }
 
 type ItemInput = { org: string; id: number }
@@ -90,9 +97,11 @@ type StartInput = ItemInput & { board?: BoardRef }
 type WorkInput = StartInput & { repo?: RepoPick }
 export type Starting = Map<string, 'work' | 'agent'>
 
-interface Candidates { local: LocalRepo[]; repos: StartRepos; scope: ChoiceScope }
+interface Candidates { local: LocalRepo[]; repos: StartRepos; scope: ChoiceScope; link: Link | null }
 
-interface Start { org: string; id: number; details: WorkItemDetails; listed: WorkspaceEntry[]; scope: ChoiceScope }
+interface Start { org: string; id: number; details: WorkItemDetails; listed: WorkspaceEntry[]; scope: ChoiceScope; link: Link | null; repos: StartRepos }
+
+interface Adding { folder: string; key: string; repo: string; url: string | null }
 
 interface Hold { repo: string; itemId: number; at: number; sent: boolean; done: boolean }
 
@@ -164,9 +173,11 @@ async function startRepos(deps: StartDeps, input: StartInput): Promise<StartRepo
 
 async function candidatesOf(deps: StartDeps, { org, id, board }: StartInput, details: WorkItemDetails, listed: WorkspaceEntry[]): Promise<Candidates> {
   const scope = { org, teamId: board?.teamId ?? (await deps.team(org)), project: projectOf(details.item.url) }
-  const local = await localRepos(deps, listed)
-  const ranked = rankRepos({ org, local, prs: prRepos(org, deps.prRefs(org, id), deps.tables(org)), remembered: deps.choices.chosen(scope) })
-  return { local, scope, repos: { repos: ranked, selected: defaultRepo(ranked), clone: await cloneState(deps, listed) } }
+  const link = scope.project === null ? null : await deps.projects.linkOf(org, scope.project)
+  const disk = link ? await checkoutsIn(deps.folders, await deps.projects.foldersOf(link)) : []
+  const local = await localRepos(deps, listed, disk)
+  const ranked = rankRepos({ org, project: link?.projectName ?? null, local, prs: prRepos(org, deps.prRefs(org, id), deps.tables(org)), remembered: deps.choices.chosen(scope) })
+  return { local, scope, link, repos: { repos: ranked, selected: defaultRepo(ranked), clone: await cloneState(deps, listed) } }
 }
 
 async function cloneState(deps: StartDeps, listed: WorkspaceEntry[]): Promise<StartRepos['clone']> {
@@ -216,9 +227,9 @@ async function startPicked(deps: StartDeps, input: WorkInput, clone: Reserved | 
   const existing = await workspaceOfItem(deps, listed, { org, id }, async () => details.item)
   if (existing) return { status: 'linked', branch: branchName(existing.branch ?? ''), workspace: refOf(existing) }
 
-  const { local, repos, scope } = await candidatesOf(deps, input, details, listed)
+  const { local, repos, scope, link } = await candidatesOf(deps, input, details, listed)
   if (clone && 'gone' in clone) return { status: 'choose-repo', repos, message: clone.gone }
-  const start = { org, id, details, listed, scope }
+  const start = { org, id, details, listed, scope, link, repos }
   if (clone) return startClone(deps, start, local, clone)
   const key = repo?.kind === 'orca' ? repo.key : repos.selected
   const picked = local.find(each => each.key === key)
@@ -226,7 +237,26 @@ async function startPicked(deps: StartDeps, input: WorkInput, clone: Reserved | 
   return startInRepo(deps, start, picked)
 }
 
+// A repo found only on disk: `orca repo add` it, then create the item's worktree, as a clone into an existing folder does.
+async function startFromDisk(deps: StartDeps, start: Start, picked: LocalRepo): Promise<StartWorkResult> {
+  const unsupported = unsupportedShell(deps.shell)
+  if (unsupported) return refuse(unsupported, 'warning')
+  if (!deps.hasGit) return refuse(NO_GIT, 'danger')
+  const checkout = [...picked.checkouts].sort((a, b) => Number(b.main) - Number(a.main) || a.path.length - b.path.length)[0]
+  // `orca worktree create --repo path:` only finds the repo by the real path Orca saved.
+  const folder = checkout ? await realOf(deps.folders, checkout.path) : null
+  const stat = folder === null ? null : await deps.folders.fs.lstat(folder).catch(() => null)
+  if (folder === null || !stat?.isDirectory() || (await deps.folders.topLevel(folder).catch(() => null)) !== folder) {
+    return { status: 'choose-repo', repos: start.repos, message: CHECKOUT_GONE }
+  }
+  const shown = shownPath(folder, deps.home)
+  if (stat.uid !== deps.folders.uid) return refuse(checkoutFolderNotYours(shown), 'warning')
+  if (PATH_CONTROL.test(folder)) return refuse(checkoutUnsafe(shown), 'danger')
+  return addAndStart(deps, start, { folder, key: picked.key, repo: picked.name, url: null })
+}
+
 async function startInRepo(deps: StartDeps, start: Start, picked: LocalRepo): Promise<StartWorkResult> {
+  if (picked.workspaces.length === 0) return startFromDisk(deps, start, picked)
   const projectId = projectIdOf(picked, (await focusedWorkspace(deps.call, start.listed))?.id ?? null)
   if (!projectId) return refuse(NO_PROJECT, 'danger')
   await deps.choices.choose(start.scope, picked.key)
@@ -303,8 +333,13 @@ async function startClone(deps: StartDeps, start: Start, local: LocalRepo[], clo
   const fresh = state === 'absent'
   const url = fresh ? cloneUrlOf(start.org, record, prefersSsh(start.org, local)) : null
   if (fresh && url === null) return refuse(CLONE_URL_UNSAFE, 'danger')
+  return addAndStart(deps, start, { folder, key: adoKey(target), repo: record.name, url }, clone)
+}
 
-  await deps.choices.choose(start.scope, adoKey(target))
+async function addAndStart(deps: StartDeps, start: Start, { folder, key, repo, url }: Adding, clone?: Reserved): Promise<StartWorkResult> {
+  const homes = start.listed.filter(isLocalWorkspace)
+  if (homes.length === 0) return refuse(NO_TERMINAL_HOME, 'warning')
+  await deps.choices.choose(start.scope, key)
   const branch = branchFor(deps.branchTemplate(), start.details.item)
   const agent = deps.defaultAgent()
   const built = cloneCommand({ fileId: deps.files.id(), url, folder, branch, agent, prompts: promptsOf(start.details) })
@@ -312,15 +347,16 @@ async function startClone(deps: StartDeps, start: Start, local: LocalRepo[], clo
   const home = runIn({ workspaces: homes }, (await focusedWorkspace(deps.call, start.listed))?.id ?? null)
   const blocked = await send(deps, start, built, home, branch, clone)
   if (blocked) return blocked
-  clone.keep()
+  clone?.keep()
+  if (start.link) deps.projects.expectProject(folder, start.link)
   return {
     status: 'sent',
     branch,
-    repo: record.name,
+    repo,
     agent,
     workspace: refOf(home),
     shortened: built.shortened,
-    clone: { folder: shown, fresh, setupSkipped: NEW_REPO_SETUP === 'skip' }
+    clone: { folder: shownPath(folder, deps.home), fresh: url !== null, setupSkipped: NEW_REPO_SETUP === 'skip' }
   }
 }
 

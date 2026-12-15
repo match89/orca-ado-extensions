@@ -37,7 +37,7 @@ function remoteSetsFrom(table: Record<string, Partial<RemoteSet>>) {
 }
 
 function local(key: string, name: string, detail: string, ado: AdoRemote[]): LocalRepo {
-  return { key, name, detail, ado, workspaces: [workspace(name)] }
+  return { key, name, detail, ado, workspaces: [workspace(name)], checkouts: [] }
 }
 
 const WEB_LOCAL = local('contoso/fabrikam web/web-app', 'web-app', 'Fabrikam Web', [WEB])
@@ -83,12 +83,12 @@ test("localRepos groups worktrees by Azure DevOps remote, then other remote, the
   })
   const repos = await localRepos(deps, [web, scratch, folder, notes, web2, remoteHost, tools, loose, scratchMain, looseToo])
   assert.deepEqual(repos, [
-    { key: 'contoso/fabrikam web/web-app', name: 'web-app', detail: 'Fabrikam Web', ado: [WEB, upstream, TOOLS], workspaces: [web, web2] },
-    { key: 'project:p-scratch', name: 'scratch', detail: 'local', ado: [], workspaces: [scratch, scratchMain] },
-    { key: NOTES.key, name: 'notes', detail: 'github.com', ado: [], workspaces: [notes] },
-    { key: 'contoso/tools/tools', name: 'tools', detail: 'tools', ado: [{ ...WEB, project: '', repo: 'tools' }], workspaces: [tools] },
-    { key: 'path:/repos/loose', name: 'loose', detail: 'local', ado: [], workspaces: [loose] },
-    { key: 'path:/repos/loose-too', name: 'loose-too', detail: 'local', ado: [], workspaces: [looseToo] }
+    { key: 'contoso/fabrikam web/web-app', name: 'web-app', detail: 'Fabrikam Web', ado: [WEB, upstream, TOOLS], workspaces: [web, web2], checkouts: [] },
+    { key: 'project:p-scratch', name: 'scratch', detail: 'local', ado: [], workspaces: [scratch, scratchMain], checkouts: [] },
+    { key: NOTES.key, name: 'notes', detail: 'github.com', ado: [], workspaces: [notes], checkouts: [] },
+    { key: 'contoso/tools/tools', name: 'tools', detail: 'tools', ado: [{ ...WEB, project: '', repo: 'tools' }], workspaces: [tools], checkouts: [] },
+    { key: 'path:/repos/loose', name: 'loose', detail: 'local', ado: [], workspaces: [loose], checkouts: [] },
+    { key: 'path:/repos/loose-too', name: 'loose-too', detail: 'local', ado: [], workspaces: [looseToo], checkouts: [] }
   ])
 })
 

@@ -121,7 +121,8 @@ export const REPO_LABELS = {
   reading: 'Reading the repository list…',
   noRepos: 'No repositories are in Orca on this computer yet. Clone one from Azure DevOps.',
   emptyProject: 'This project has no repositories to clone.',
-  hints: { pr: 'linked pull request', last: 'last used' }
+  hints: { pr: 'linked pull request', last: 'last used' },
+  notInOrca: 'in the project folder, added to Orca on start'
 } as const
 
 export const CLONE_VALUE = 'clone'
@@ -144,8 +145,8 @@ export function shownText(text: string): string {
 }
 
 function rowLabel(repo: StartRepo): string {
-  const hint = HINTS[repo.source]
-  return `${shownText(repo.name)} · ${shownText(repo.detail)}${hint ? ` (${hint})` : ''}`
+  const hints = [HINTS[repo.source], repo.notInOrca ? REPO_LABELS.notInOrca : undefined].filter(Boolean)
+  return `${shownText(repo.name)} · ${shownText(repo.detail)}${hints.length > 0 ? ` (${hints.join(', ')})` : ''}`
 }
 
 function cloning(repos: StartRepos): ClonePicker {
