@@ -53,7 +53,7 @@ contoso — connected as dev@contoso.com
 
 ## Polling
 
-- My work: every 60 seconds while the Work tab is visible, slowing to every 2 minutes while nothing changes, and not at all while it is hidden. Each poll asks Azure DevOps only for what changed since the last one, and rechecks everything every 15 minutes and when you press Refresh. It also reads, when they changed, the parents of your tasks and the child tasks of your items and of those parents. Coming back to the tab shows the last data at once and refreshes it if it is over a minute old.
+- My work: read for the sprint's suggested moves when the sprint loads or you come back to its tab, when the copy is over a minute old. Nothing polls it in the background. Each read rechecks all of your items. It also reads, when they changed, the parents of your tasks and the child tasks of your items and of those parents.
 - An open board: every 30 seconds while visible, slowing to every minute while nothing changes, and asking only for what changed. A hidden board stops polling and keeps its cards. Coming back shows them at once and refreshes them if they are over 30 seconds old. Up to 4 boards per organisation are kept this way.
 - Item details: never polled. They are read when you open an item on the board or in the sidebar, and on Refresh. The details are reused for 5 minutes while the item is unchanged, and its comments for 2 minutes. The board, the sidebar and Start a workspace and agent share one copy, kept in memory only. An open board's panel reads its item again only when the board's own poll shows the item changed. Your team's people are read when you open **Assigned to**, and reused for an hour.
 - PR chip status: a merged or abandoned pull request is final and isn't read again. Open pull requests are checked with one list per project every 2 minutes. Build and policy status is re-read after a push to the pull request or a change of reviewer or vote, every 2 minutes while a build runs, and otherwise every 30 minutes, for at most 8 pull requests per load, oldest first.
@@ -74,10 +74,10 @@ contoso — connected as dev@contoso.com
 
 The plugin saves the last view of each tab, so that when Orca starts they show at once instead of empty.
 
-- What is kept, for each organisation: the Work tab, up to 4 boards (the ones used most recently, each with its **Me** or **Everyone** choice), the PRs tab, the Pipelines tab, board settings and the status of up to 600 pull requests, so merged and abandoned chips aren't read again.
+- What is kept, for each organisation: your work (for suggested moves), up to 4 boards (the ones used most recently, each with its **Me** or **Everyone** choice), the PRs tab, the Pipelines tab, board settings and the status of up to 600 pull requests, so merged and abandoned chips aren't read again.
 - Where: Orca's plugin storage, at most 160 KiB per view and 1.5 MiB in all. Past that, the views used least recently are deleted first. Each view is written at most once a minute and only when it changed; one that only grew older is rewritten every 15 minutes. When the plugin stops, it spends up to 1.5 seconds writing the views still waiting.
 - Who sees it: only the account that saved it, while its organisation is connected. Saved data from another account is never shown, and an organisation whose sign-in expired shows none until you reconnect.
-- How it shows: the Work, PRs and Pipelines tabs say `Showing what was saved last time. Refreshing…`, and a board says `Updated ‹time› · refreshing…`, until the first refresh replaces it. Approving, sharing and watching never act on saved data: they read Azure DevOps first. Saved data never sends a notification or changes the status bar counts.
+- How it shows: the PRs and Pipelines tabs say `Showing what was saved last time. Refreshing…`, and a board says `Updated ‹time› · refreshing…`, until the first refresh replaces it. Approving, sharing and watching never act on saved data: they read Azure DevOps first. Saved data never sends a notification or changes the status bar counts.
 - When it is deleted: when you sign out of the organisation or remove it. A plugin update that changes what is saved discards the old copies.
 
 ## Settings

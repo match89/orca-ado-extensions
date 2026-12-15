@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { item, task } from '../panel/work/fixtures'
+import { item, task } from './work-fixtures'
 import { moveTargets, moveTo, movesByColumn } from './work-moves'
 
 test('moveTargets lists the other columns of a board item', () => {

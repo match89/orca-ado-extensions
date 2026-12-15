@@ -9,6 +9,7 @@ import { isFiltering, matchesFilter, NO_FILTER, type SprintFilter, type Who } fr
 import { typeIcon } from './type-icon'
 import { initials, layoutSprint, treeRows, type SprintLanes } from './layout'
 import { sprintFileText, type SprintRef } from './ref'
+import { MAX_NUDGES, moreNudges, NUDGES_FRESH_MS, sameNudge, suggestionsOf, type Suggestion } from './nudges'
 
 type Named = { id: string; name: string }
 
@@ -37,6 +38,8 @@ let filter: SprintFilter = NO_FILTER
 let me: string | null = null
 let members: Assignee[] = []
 let banner: string | null = null
+let suggestions: Suggestion[] = []
+const nudging = new Set<string>()
 let deferred = false
 const pending = new Set<number>()
 const laneOf = new Map<number, string>()
@@ -368,6 +371,72 @@ function paintBoard(): void {
   }
 }
 
+const nudgeKey = (suggestion: Suggestion): string => `${suggestion.nudge.itemId}:${suggestion.nudge.prId}`
+
+function nudgeButton(label: string, className: string, suggestion: Suggestion, act: () => Promise<unknown>): HTMLButtonElement {
+  const button = el('button', className, label)
+  button.type = 'button'
+  button.disabled = nudging.has(nudgeKey(suggestion))
+  button.addEventListener('click', () => void settleNudge(suggestion, act))
+  return button
+}
+
+// Moves suggested for my items whose PR merged, as the board's Suggest moves rules set them up.
+function nudgeSection(): HTMLElement | null {
+  const here = ref
+  if (!here || suggestions.length === 0) return null
+  const section = el('section', 'nudges')
+  section.setAttribute('aria-label', 'Suggested moves')
+  for (const suggestion of suggestions.slice(0, MAX_NUDGES)) {
+    const { nudge } = suggestion
+    const row = el('div', 'nudge')
+    const text = el('div', 'nudge-text')
+    text.append(el('strong', '', `#${nudge.itemId} — PR ${nudge.prId} merged into ${nudge.branch}`), el('span', 'muted', suggestion.title))
+    row.append(
+      text,
+      nudgeButton(`Move to ${nudge.toColumn}`, 'button', suggestion, () =>
+        orca.plugin.request('work.move', { org: here.org, id: suggestion.id, rev: suggestion.rev, to: { column: nudge.toColumn } })
+      ),
+      nudgeButton('Dismiss', 'icon', suggestion, () => orca.plugin.request('work.dismissNudge', { org: here.org, itemId: nudge.itemId, prId: nudge.prId }))
+    )
+    section.append(row)
+  }
+  if (suggestions.length > MAX_NUDGES) section.append(el('p', 'muted', moreNudges(suggestions.length - MAX_NUDGES)))
+  return section
+}
+
+async function settleNudge(suggestion: Suggestion, act: () => Promise<unknown>): Promise<void> {
+  const key = nudgeKey(suggestion)
+  banner = null
+  nudging.add(key)
+  paint()
+  try {
+    await act()
+    suggestions = suggestions.filter(entry => !sameNudge(entry.nudge, suggestion.nudge))
+    nudging.delete(key)
+    await loadItems()
+    return
+  } catch (error) {
+    banner = messageOf(error)
+  }
+  nudging.delete(key)
+  paint()
+}
+
+async function loadNudges(here: SprintRef): Promise<void> {
+  try {
+    const cached = await orca.plugin.request('work.snapshot', { org: here.org })
+    const snapshot = Date.now() - cached.updatedAt > NUDGES_FRESH_MS ? await orca.plugin.request('work.refresh', { org: here.org }) : cached
+    if (ref !== here) return
+    suggestions = suggestionsOf(snapshot, here.projectId)
+  } catch {
+    // Suggestions are extras; the sprint works without them.
+    if (ref !== here) return
+    suggestions = []
+  }
+  paint()
+}
+
 function paint(): void {
   if (drag.dragging()) {
     deferred = true
@@ -381,6 +450,8 @@ function paint(): void {
     alert.setAttribute('role', 'alert')
     parts.push(alert)
   }
+  const nudges = nudgeSection()
+  if (nudges) parts.push(nudges)
   if (notes) parts.push(el('p', 'note muted', notes))
   parts.push(board)
   root.replaceChildren(...parts)
@@ -441,6 +512,7 @@ async function loadItems(): Promise<void> {
   loading = true
   failure = null
   paint()
+  void loadNudges(here)
   try {
     const next = await orca.plugin.request('sprint.items', { org: here.org, projectId: here.projectId, teamId: here.teamId, sprintId: sprint.id })
     if (mine !== seq) return
@@ -505,6 +577,7 @@ async function loadTeams(projectId: string): Promise<Named[]> {
 
 async function retarget(next: SprintRef): Promise<void> {
   ref = next
+  suggestions = []
   const saved = doc ? await remember(doc, sprintFileText(next)) : null
   note = saved
   void loadSprints(false)
@@ -527,6 +600,7 @@ function show(next: SprintRef): void {
   if (same) return
   note = null
   banner = null
+  suggestions = []
   teams = []
   void loadSprints(false)
   void loadTeams(next.projectId)
@@ -626,7 +700,7 @@ function sprintNote(text: string): void {
 
 function showInvalid(): void {
   ref = null
-  root.replaceChildren(el('p', 'muted', 'Open this board from the Sprint tab of the Azure DevOps panel.'))
+  root.replaceChildren(el('p', 'muted', 'Open this board with Open sprint in the Azure DevOps panel.'))
 }
 
 function applyTheme(colorScheme: 'light' | 'dark'): void {

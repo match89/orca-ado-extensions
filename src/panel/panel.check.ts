@@ -1,14 +1,10 @@
 import { defineCheck } from 'orca/testing'
 import type { LinkState } from '../shared/links'
 import type { OrgStatus } from '../shared/types'
-import type { StartRepos, WorkItemDetails, WorkSnapshot } from '../shared/work'
 import { approvalOf, MINUTE, NOW as RUN_NOW, runOf, runsSnapshotOf, stageOf, waitingRun } from './pipelines/fixtures'
-import { workViewKey } from './prefs'
 import { prOf as summaryOf, reviewerOf, setOf, snapshotOf } from './prs/fixtures'
 import { OPEN_REVIEW, reviewOf } from './prs/review/fixtures'
 import { CARDS_CONTENT, draftOf, LEVELS, OPEN_PAGE, pageOf, PROJECT_WIKI } from './wiki/fixtures'
-import { openDetails } from './work/item-details'
-import { board, BOARDS, item, LANES, listOf, parentOf, pr, snapshotOf as snapshotOfWork, task, workTask } from './work/fixtures'
 
 function org(name: string, over: Partial<OrgStatus> = {}): OrgStatus {
   return {
@@ -24,77 +20,12 @@ function org(name: string, over: Partial<OrgStatus> = {}): OrgStatus {
   }
 }
 
+const BOARDS = { projectId: 'proj-web', projectName: 'Fabrikam Web', teamId: 'team-web', teamName: 'Web Team' }
 const ORCA_PROJECT = { id: 'orca-web', name: 'web', path: '/repos/web' }
 const LINKED: LinkState = { status: 'linked', project: ORCA_PROJECT, link: { org: 'contoso', ...BOARDS } }
 const UNLINKED: LinkState = { status: 'unlinked', project: ORCA_PROJECT, suggestion: null }
 
 const NOW = 1_700_000_000_000
-const states = { columns: [], states: ['New', 'Active', 'Resolved', 'Closed'] }
-
-const workSnapshot: WorkSnapshot = snapshotOfWork({
-  mine: [
-    item(101, { title: 'Fix the sign-in redirect that sends people to the wrong page', column: 'Active', prs: [pr(55, { state: 'merged' })] }),
-    item(102, { title: 'Add CSV export', column: 'New', prs: [pr(56, { build: 'running' }), pr(57, { target: 'release', build: 'failed' })] }),
-    item(103, { title: 'Cache invalidation', column: 'Active' })
-  ],
-  other: [
-    item(210, { type: 'Feature', title: 'Checkout revamp', column: null, targets: states }),
-    task(201, { title: 'Update the runbook', state: 'New', targets: { columns: [], states: ['Active', 'Closed'] } }),
-    task(301, { title: 'Write the redirect tests', parentId: 101, parentTitle: 'Fix the sign-in redirect that sends people to the wrong page' }),
-    task(304, { title: 'Draft the delivery copy', parentId: 150, parentTitle: 'Show the delivery estimate' }),
-    task(305, { title: 'Check the payment flags', parentId: 210, parentTitle: 'Checkout revamp' })
-  ],
-  nudges: [{ itemId: 101, prId: 55, branch: 'main', toColumn: 'Done' }],
-  families: {
-    parents: [parentOf(150, { title: 'Show the delivery estimate', column: 'Active' })],
-    lists: [
-      listOf(
-        101,
-        [
-          workTask(301, { title: 'Write the redirect tests', mine: true, assignee: 'Ada Lovelace' }),
-          workTask(302, { title: 'Update the sign-in copy', assignee: null }),
-          workTask(303, { title: 'Reproduce on staging', state: 'Closed', done: true, assignee: 'Grace Hopper' })
-        ],
-        { total: 4, done: 2 }
-      ),
-      listOf(150, [workTask(304, { title: 'Draft the delivery copy', mine: true, assignee: 'Ada Lovelace' }), workTask(306, { title: 'Pick the estimate rules' })])
-    ]
-  }
-})
-
-const workLanesSnapshot: WorkSnapshot = {
-  ...workSnapshot,
-  board: board('contoso', { lanes: LANES }),
-  mine: workSnapshot.mine.map(each => (each.id === 102 ? { ...each, lane: 'Expedite' } : each)),
-  families: { ...workSnapshot.families, parents: workSnapshot.families.parents.map(parent => ({ ...parent, lane: 'Expedite' })) }
-}
-
-const startDetails: WorkItemDetails = {
-  item: workSnapshot.mine[0],
-  descriptionMd: 'People land on the **wrong page** after signing in.',
-  acceptanceMd: '',
-  assignee: null,
-  comments: [{ id: 1, author: 'Grace Hopper', createdAt: NOW - 3_600_000, textMd: 'Reproduced on staging.' }],
-  links: [],
-  tasks: [],
-  moreTasks: 0,
-  tasksRead: true,
-  prs: [],
-  taskTypes: [],
-  taskType: null,
-  readAt: NOW
-}
-
-const startRepos: StartRepos = {
-  repos: [
-    { key: 'contoso/fabrikam web/web-app', name: 'web-app', detail: 'Fabrikam Web', source: 'pr' },
-    { key: 'contoso/fabrikam web/fabrikam-api', name: 'fabrikam-api', detail: 'Fabrikam Web', source: 'last' },
-    { key: 'contoso/contoso tools/web-app', name: 'web-app', detail: 'Contoso Tools', source: 'org' }
-  ],
-  selected: 'contoso/fabrikam web/web-app',
-  clone: { folder: '~/orca/repos' }
-}
-
 const WEB_API = { repoId: 'repo-api', repoName: 'fabrikam-api' }
 const TOOLS_APP = { projectId: 'proj-tools', projectName: 'Contoso Tools', repoId: 'repo-tools-app', repoName: 'web-app' }
 const GRACE = { id: 'u-grace', name: 'Grace Hopper' }
@@ -197,37 +128,6 @@ export default defineCheck({
     }
   },
   connected: { requests: { 'orgs.list': [org('contoso'), org('fabrikam')], 'links.state': LINKED } },
-  work: {
-    requests: {
-      'links.state': LINKED,
-      'orgs.list': [org('contoso', { boards: BOARDS })],
-      'ui.visibility': { ok: true },
-      'work.snapshot': workSnapshot
-    }
-  },
-  workLanes: {
-    persisted: { plugin: { workViews: { [workViewKey('contoso', BOARDS)]: 'lanes' } } },
-    requests: {
-      'links.state': LINKED,
-      'orgs.list': [org('contoso', { boards: BOARDS })],
-      'ui.visibility': { ok: true },
-      'work.snapshot': workLanesSnapshot
-    }
-  },
-  workStart: {
-    requests: {
-      'links.state': LINKED,
-      'orgs.list': [org('contoso', { boards: BOARDS })],
-      'ui.visibility': { ok: true },
-      'work.snapshot': () => {
-        openDetails('contoso', 101)
-        return workSnapshot
-      },
-      'work.details': startDetails,
-      'work.itemWorkspace': { workspace: null },
-      'work.startRepos': startRepos
-    }
-  },
   prs: {
     persisted: { workspace: { tab: 'prs' } },
     requests: {

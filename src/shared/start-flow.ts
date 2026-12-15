@@ -3,6 +3,9 @@ import type { CloneProject, CloneTargets, RepoPick, RepoSource, StartAgentResult
 export const LATE_MS = 60_000
 export const CLONE_LATE_MS = 600_000
 
+/** The request timeout for starts and actions, which can wait on git and Orca for a while. */
+export const LONG_WAIT = { timeoutMs: 90_000 }
+
 export const START_LABELS = {
   work: 'Start a workspace and agent',
   agent: 'Start an agent',

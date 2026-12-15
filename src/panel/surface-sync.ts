@@ -1,6 +1,6 @@
 import { read, set, type Atom } from 'orca'
 import type { OrgStatus } from '../shared/types'
-import { tab, type TabId } from './state'
+import { shownTab, type TabId } from './state'
 import { hostIsVisible } from './visibility'
 
 export interface SyncedSurface {
@@ -24,6 +24,6 @@ function align(surface: SyncedSurface, org: string | null, visibleOrg: string | 
 // Orca offers no atom subscription, so Panel calls this while rendering and the effects run after the render.
 export function syncSurface(surface: SyncedSurface, org: OrgStatus | null, onScreen: boolean): void {
   const connected = org?.state === 'connected' ? org.org : null
-  const visibleOrg = connected && onScreen && hostIsVisible() && read(tab) === surface.tab ? connected : null
+  const visibleOrg = connected && onScreen && hostIsVisible() && shownTab() === surface.tab ? connected : null
   void Promise.resolve().then(() => align(surface, connected, visibleOrg))
 }

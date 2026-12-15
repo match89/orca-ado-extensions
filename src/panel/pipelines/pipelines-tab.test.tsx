@@ -952,7 +952,7 @@ test('only the selected tab is drawn, so the tabs never add up past the node lim
   await open(runsSnapshotOf({ runs: [runOf(1, { pipeline: { id: 8, name: 'Hidden pipeline' } })] }))
   const drawn = (text: string) => JSON.stringify(panel.tree()).includes(text)
   assert.equal(drawn('Hidden pipeline'), true)
-  await panel.select({ type: 'Tabs' }, 'work')
+  await panel.select({ type: 'Tabs' }, 'wiki')
   assert.equal(drawn('Hidden pipeline'), false)
   await panel.select({ type: 'Tabs' }, 'pipelines')
   assert.equal(drawn('Hidden pipeline'), true)
@@ -971,7 +971,7 @@ test('visibility changes call ui.visibility with surface pipelines', async () =>
   assert.deepEqual(calls().slice(1), [{ surface: 'pipelines', org: 'contoso', visible: false }])
 
   await panel.setVisible(true)
-  await panel.select({ type: 'Tabs' }, 'work')
+  await panel.select({ type: 'Tabs' }, 'wiki')
   await panel.select({ type: 'Tabs' }, 'pipelines')
   assert.deepEqual(calls().slice(2), [
     { surface: 'pipelines', org: 'contoso', visible: true },
@@ -996,11 +996,11 @@ test('a panel that starts hidden loads and reports nothing until it is shown', a
 })
 
 test('the snapshot waits for the Pipelines tab and is asked for once', async () => {
-  const host = await open(runsSnapshotOf({ runs: [runOf(1)] }), {}, { tab: 'work' })
+  const host = await open(runsSnapshotOf({ runs: [runOf(1)] }), {}, { tab: 'wiki' })
   assert.deepEqual(requestsTo(host, 'runs.snapshot'), [])
   await panel.select({ type: 'Tabs' }, 'pipelines')
   assert.deepEqual(inputsTo(host, 'runs.snapshot'), [{ org: 'contoso' }])
-  await panel.select({ type: 'Tabs' }, 'work')
+  await panel.select({ type: 'Tabs' }, 'wiki')
   await panel.select({ type: 'Tabs' }, 'pipelines')
   assert.equal(requestsTo(host, 'runs.snapshot').length, 1)
   assert.deepEqual(ids(), [1])

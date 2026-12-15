@@ -1,5 +1,6 @@
 import { messageOf } from '../shared/messages'
 import { recordOwn, withOwn, type OwnComments } from '../shared/own-comments'
+import type { HandbackTarget } from '../shared/handback'
 import type { Assignee, DetailTask, MoveTarget, WorkComment, WorkItemDetails, WorkItemSummary } from '../shared/work'
 import { moveTo } from '../shared/work-moves'
 import { SEND_HINT, SEND_HINT_MAC } from './copy'
@@ -24,8 +25,11 @@ import {
   type PanelState,
   type Section,
 } from './details-state'
+import type { ActionRequests } from './item-actions'
+import type { HandbackRequests } from './item-handback'
+import { createItemWork, type ItemWork } from './item-work'
 import { paintPanel, panelSkeleton, placeOf, type PanelHandlers } from './panel-view'
-import { createStart, type ItemEvent, type Start, type StartRequests } from './start'
+import type { ItemEvent, StartRequests } from './start'
 import { taskBox, toggleTarget } from './task-list'
 
 export interface PanelHost {
@@ -42,7 +46,7 @@ export interface PanelHost {
   narrow(): boolean
 }
 
-export interface PanelApi extends StartRequests {
+export interface PanelApi extends StartRequests, ActionRequests, HandbackRequests {
   details(input: { org: string; id: number; board?: { teamId: string; boardId: string }; fresh?: boolean }): Promise<WorkItemDetails>
   comment(input: { org: string; id: number; text: string }): Promise<WorkComment>
   assign(input: { org: string; id: number; rev: number; to: Assignee | null; board?: { teamId: string; boardId: string } }): Promise<WorkItemSummary>
@@ -61,6 +65,7 @@ export interface Panel {
   boardChanged(): void
   workspaceReady(event: ItemEvent & { workspaceId: string; branch: string }): void
   agentWorking(event: ItemEvent): void
+  handbackChanged(target: HandbackTarget): void
   dispose(): void
 }
 
@@ -88,7 +93,7 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
   let seq = 0
   let chased = 0
   let aging: ReturnType<typeof setInterval> | null = null
-  let start: Start | null = null
+  let work: ItemWork | null = null
   let ownComments: OwnComments = {}
   const closed = new Set<string>()
   const writing = new Map<number, Set<string>>()
@@ -118,13 +123,28 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
     send: () => send(),
     toggleTask: task => toggleTask(task),
     addTask: () => addTask(),
-    startWork: () => void start?.startWork(),
-    startAgent: () => void start?.startAgent(),
-    showWorkspace: workspace => void start?.show(workspace),
-    changeRepo: () => start?.changeRepo(),
-    chooseRepo: value => start?.chooseRepo(value),
-    chooseProject: projectId => start?.chooseProject(projectId),
-    chooseCloneRepo: repoId => start?.chooseCloneRepo(repoId),
+    startWork: () => void work?.start.startWork(),
+    startAgent: () => void work?.start.startAgent(),
+    showWorkspace: workspace => void work?.start.show(workspace),
+    changeRepo: () => work?.start.changeRepo(),
+    chooseRepo: value => work?.start.chooseRepo(value),
+    chooseProject: projectId => work?.start.chooseProject(projectId),
+    chooseCloneRepo: repoId => work?.start.chooseCloneRepo(repoId),
+    actions: {
+      reload: () => void work?.actions.reload(),
+      press: action => void work?.actions.press(action),
+      run: shown => void work?.actions.run(shown, !shown.trusted),
+      cancel: () => work?.actions.cancel(),
+      show: workspace => void work?.actions.show(workspace),
+      toggleProblems: () => work?.actions.toggleProblems(),
+    },
+    handback: {
+      reload: () => void work?.handback.reload(),
+      edit: (id, change) => work?.handback.edit(id, change),
+      create: id => void work?.handback.create(id),
+      dismiss: id => void work?.handback.dismiss(id),
+      open: url => openLink(url),
+    },
   }
   const skeleton = panelSkeleton(handlers)
   const mac = deps.platform().includes('Mac')
@@ -141,12 +161,15 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
   })
 
   function paint(): void {
-    if (state && start) paintPanel(skeleton, state, { card: host.item(state.id), now: deps.now(), locale: deps.locale(), closed, drafts: deps.drafts, start: start.state() }, handlers)
+    if (state && work) {
+      const context = { card: host.item(state.id), now: deps.now(), locale: deps.locale(), closed, drafts: deps.drafts, start: work.start.state(), actions: work.actions.state(), handback: work.handback.state() }
+      paintPanel(skeleton, state, context, handlers)
+    }
   }
 
   function stopStart(): void {
-    start?.dispose()
-    start = null
+    work?.dispose()
+    work = null
   }
 
   function shown(): WorkItemSummary | null {
@@ -346,7 +369,7 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
     skeleton.controls.picker.close()
     stopStart()
     state = resumed(id)
-    start = createStart({ org: host.org, itemId: id, board: host.boardRef(), requests: api, timers: deps.timers, changed: paint })
+    work = createItemWork({ org: host.org, itemId: id, board: host.boardRef(), requests: api, timers: deps.timers, changed: paint })
     chased = 0
     skeleton.node.hidden = false
     skeleton.scroller.scrollTop = 0
@@ -381,8 +404,9 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
       paint()
       chase()
     },
-    workspaceReady: event => start?.workspaceReady(event),
-    agentWorking: event => start?.agentWorking(event),
+    workspaceReady: event => work?.start.workspaceReady(event),
+    agentWorking: event => work?.start.agentWorking(event),
+    handbackChanged: target => work?.handback.changed(target),
     dispose() {
       stopAging()
       skeleton.controls.picker.close()

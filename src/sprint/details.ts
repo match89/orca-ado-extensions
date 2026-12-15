@@ -1,9 +1,11 @@
 import { messageOf } from '../shared/messages'
 import type { SprintItemChanges, SprintItemDetail } from '../shared/sprints'
 import type { Assignee } from '../shared/work'
+import { itemRequests } from '../board/item-requests'
 import { renderRich } from '../board/rich-text'
 import type { SprintRef } from './ref'
 import { typeIcon } from './type-icon'
+import { workSection, type WorkSection } from './work-section'
 
 export interface DetailsHost {
   ref(): SprintRef | null
@@ -164,9 +166,18 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
   overlay.append(dialog)
   document.body.append(overlay)
 
+  let work: WorkSection | null = null
+  const listening = [
+    orca.plugin.on('work.workspaceReady', event => work?.work.start.workspaceReady(event)),
+    orca.plugin.on('work.agentWorking', event => work?.work.start.agentWorking(event)),
+    orca.plugin.on('actions.handbackChanged', target => work?.work.handback.changed(target)),
+  ]
   const close = () => {
     overlay.remove()
     document.removeEventListener('keydown', onKey)
+    work?.dispose()
+    work = null
+    for (const each of listening) each.dispose()
   }
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') close()
@@ -267,6 +278,9 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
     if (detail.texts.length > 0) main.append(el('p', 'muted small', 'Text fields use markdown. Saving one converts it back to HTML, so formatting beyond markdown in an edited field is lost.'))
     const side = el('div', 'dialog-side')
     side.append(field('State', state), field('Assigned to', who), ...detail.numbers.map(entry => field(entry.label, numbers[entry.ref])))
+    work?.dispose()
+    work = workSection({ org: ref.org, itemId: detail.id, url: detail.url || fallbackUrl, requests: itemRequests(), timers: globalThis, open: host.openExternal })
+    side.append(work.node)
     const body = el('div', 'dialog-body')
     body.append(main, side)
     dialog.replaceChildren(head, body, footer(openLink, button('Cancel', 'icon', close), save))

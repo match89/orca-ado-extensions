@@ -185,18 +185,18 @@ test('rules that fail to load show the message and can be retried', async () => 
   assert.equal(panel.valueOf(branches()[0]), 'uat')
 })
 
-test('the columns come from work.snapshot when the Work tab has none loaded', async () => {
+test('the columns come from work.snapshot, read when Suggest moves opens', async () => {
   const rules = ruleRequests([{ branch: 'uat', column: 'Resolved' }])
   let snapshots = 0
   rules.requests['work.snapshot'] = input => {
     snapshots += 1
-    if (snapshots === 1) throw hostError('action_failed', "Couldn't load work items.")
     return snapshotFor(input.org)
   }
   await open([org('contoso', { boards: OPS })], rules.requests)
   await panel.press(SETTINGS)
+  assert.equal(snapshots, 0)
   await panel.toggle(SUGGEST_MOVES)
-  assert.equal(snapshots, 2)
+  assert.equal(snapshots, 1)
   assert.deepEqual(optionValues('Column'), RULE_COLUMNS)
   assert.equal(panel.find({ type: 'Callout' }), null)
 })

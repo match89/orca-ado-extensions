@@ -3,17 +3,15 @@ import { assert, test } from 'orca/testing'
 import manifest from '../orca-plugin.json' with { type: 'json' }
 import { MAX_COMMENTS_SHOWN, MAX_FILE_ROWS, MAX_THREAD_CARDS } from '../src/panel/prs/review/fit'
 import { MERGED_SHOWN } from '../src/panel/prs/rows'
-import { GROUP_PAGE, MAX_TITLE_CHARS } from '../src/panel/work/plan'
 import { MAX_DIFF_BYTES } from '../src/shared/diff'
 import { MAX_STAGE_CHIPS } from '../src/shared/pipelines'
 import { MAX_REVIEW_COMMENT } from '../src/shared/reviews'
 import { APPROVAL_TEMPLATE, APPROVAL_VARS } from '../src/shared/share/approval-items'
 import { MAX_DRAFTS, MIN_SEARCH_CHARS } from '../src/shared/wiki'
 import { WIDE_TABLE_CHARS, WIDE_TABLE_COLUMNS } from '../src/shared/wiki-blocks'
-import { MAX_CHILD_TASKS } from '../src/shared/work'
 import { ADO_RESOURCE } from './ado/org'
 import { ENTRA_SIGN_IN_TIMEOUT_MS } from './auth/entra-provider'
-import { ENTRA, entraFailed, NETWORK, NO_LOCAL_WORKSPACE_WIKI, READER_CUT_NOTE, REDIRECT_PAGE, TASKS_NOT_LOADED } from './messages'
+import { ENTRA, entraFailed, NETWORK, NO_LOCAL_WORKSPACE_WIKI, READER_CUT_NOTE, REDIRECT_PAGE } from './messages'
 import { LOOPBACK_NO_PROXY, MAX_CA_FILE_BYTES } from './net/network'
 import { MAX_EDITS, MAX_SIDE_LINES } from './reviews/diff'
 import { MAX_COMMENT_BYTES, MAX_COMMENTS_PER_THREAD, MAX_THREADS } from './reviews/threads'
@@ -312,12 +310,13 @@ test('the pending Microsoft checks name the sign-in details, Reconnect and the c
   }
 })
 
-test('the README describes the grouped tabs, Columns and Lanes, tasks under their parent and Open in tab', async () => {
+test('the README describes the grouped tabs and Open in tab', async () => {
   const text = await readme()
   const expected: Record<string, string[]> = {
     'The PRs tab': ['Across repos', 'Across projects', '**Mine**', '**To review**', '`To review · 12`', '`+ N merged · show`', '\n### Approve\n', '\n### Auto-complete\n'],
     'The Pipelines tab': ['**All repos**'],
-    'The Work tab': ['**Columns**', '**Lanes**', '**Not on this board**', '**No parent**', 'Collapse all', 'Expand all', '`+ N more`'],
+    'Opening the sprint and the board': ['**Open sprint**', '**Open board**'],
+    'The sprint': ['### Suggest moves', '`Move to <column>`', '**Dismiss**'],
     'The Wiki tab': ['**Open in tab**']
   }
   const missing = Object.entries(expected).flatMap(([title, phrases]) => {
@@ -330,12 +329,8 @@ test('the README describes the grouped tabs, Columns and Lanes, tasks under thei
   }
 })
 
-test('the README states the task, group, merged row, wide table and reader limits the code enforces', async () => {
+test('the README states the merged row, wide table and reader limits the code enforces', async () => {
   const text = await readme()
-  const work = section(text, 'The Work tab')
-  assert.ok(work.includes(`up to ${MAX_CHILD_TASKS} tasks`), 'the child task cap is stated')
-  assert.ok(work.includes(`A group shows ${GROUP_PAGE} items`), 'the group page size is stated')
-  assert.ok(work.includes(`\`${TASKS_NOT_LOADED}\``), 'the failed child read message is quoted')
   assert.ok(section(text, 'The PRs tab').includes(`the first ${MERGED_SHOWN} merged pull requests`), 'the merged rows kept in view are stated')
   const wiki = section(text, 'The Wiki tab')
   assert.ok(wiki.includes(`${WIDE_TABLE_COLUMNS} or more columns`), 'the wide table column count is stated')
@@ -343,13 +338,8 @@ test('the README states the task, group, merged row, wide table and reader limit
   assert.ok(wiki.includes(`over ${MAX_READER_BYTES / 1024} KiB`), 'the size a copy is cut at is stated')
 })
 
-test('the README states which child tasks are listed and in what order, when a list starts open, and keeps panel choices out of storage:own', async () => {
+test('the README keeps panel choices out of storage:own', async () => {
   const text = await readme()
-  const tasks = subsection(section(text, 'The Work tab'), 'Tasks under their parent')
-  assert.match(tasks, /Removed[^\n]*left out/)
-  assert.match(tasks, /your open tasks[^\n]*other people's open tasks[^\n]*finished/i)
-  assert.ok(tasks.includes(`more than ${MAX_CHILD_TASKS} of the open tasks are yours, all of those show`), 'the yours-first overflow is stated')
-  assert.ok(tasks.includes("its parent is dimmed or can't be read"), 'the open-by-default rule covers an unreadable parent')
   const grant = text.split('\n').find(line => line.startsWith('- `storage:own`'))
   assert.ok(grant, 'the Permissions list has a storage:own entry')
   assert.ok(!/panel choices|Columns or Lanes/.test(grant), 'panel choices are plugin-persisted atoms, not storage:own')
@@ -371,7 +361,7 @@ test('the pending live checks name the panel overhaul checks', async () => {
   const start = text.indexOf('\nPanel overhaul:\n')
   assert.ok(start >= 0, 'the pending live checks have a Panel overhaul list')
   const pending = text.slice(start)
-  for (const topic of [/Open in tab/, /Mermaid[^\n]*both forms/, /child tasks[^\n]*real board/i, /swimlanes/, /360 px[^\n]*light and dark/]) {
+  for (const topic of [/Open in tab/, /Mermaid[^\n]*both forms/, /360 px[^\n]*light and dark/]) {
     assert.match(pending, topic)
   }
 })
@@ -384,9 +374,7 @@ test('the pending live checks list each done-means check of the overhaul', async
     /every card's project is visible without opening it/,
     /several repositories splits[^\n]*single repository stays flat/,
     /project and repository pickers survive a reload/,
-    /nothing that showed before is missing/,
-    /\*\*Columns\*\* and \*\*Lanes\*\* on a board with swimlanes/,
-    /Work view and open groups survive a reload/,
+    /PRs view and the open wiki folders survive a reload/,
     /folders look different from pages/,
     /both Mermaid forms drawn[^\n]*wide table readable/,
     /Stage chips on every run card/
@@ -395,7 +383,7 @@ test('the pending live checks list each done-means check of the overhaul', async
   }
 })
 
-test("the README says the Open in tab copy is the sidebar's cleaned Markdown that only Open in tab rewrites, and what child tasks a Work load reads", async () => {
+test("the README says the Open in tab copy is the sidebar's cleaned Markdown that only Open in tab rewrites, and what child tasks a load of my work reads", async () => {
   const text = await readme()
   const reading = subsection(section(text, 'The Wiki tab'), 'Open in tab')
   assert.match(reading, /same cleaned Markdown as the sidebar: images are links/)
@@ -411,7 +399,6 @@ test("the README says the Open in tab copy is the sidebar's cleaned Markdown tha
 test('each toolbar is two rows, the controls then Updated and the icon buttons, and its views are one switch', async () => {
   const text = await readme()
   const toolbars: [string, RegExp, string][] = [
-    ['The Work tab', /The first has the board's label and a \*\*Columns\*\* and \*\*Lanes\*\* switch\./, 'Open board'],
     ['The PRs tab', /The first has the pickers \(see Projects and repositories\) and the \*\*Mine\*\* and \*\*To review\*\* switch\./, 'Teams channels'],
     ['The Pipelines tab', /The first has the pickers and the filters \(see Filters\)\./, 'Teams channels']
   ]
@@ -448,25 +435,7 @@ test('a group header carries its count and only the hint sits under it', async (
   ]) {
     assert.ok(pipelines.includes(phrase), `The Pipelines tab: ${phrase}`)
   }
-  assert.ok(section(text, 'The Work tab').includes('with the number of items in its header, such as `Active · 3`'), 'a Work group counts in its header')
   assert.ok(!text.includes('a muted count such as'), 'the count is no longer a separate muted part')
-})
-
-test('a Work card is a title cut at the limit, a second line with Move at the right and tasks on a shaded panel', async () => {
-  const work = section(await readme(), 'The Work tab')
-  assert.ok(work.includes(`one pressable line cut with \`…\` after ${MAX_TITLE_CHARS} characters`), 'the title cut is stated')
-  assert.match(work, /The second has, on the left, the type's icon[^\n]*\*\*Tasks n\/m\*\* when the item has tasks\. On the right is a compact \*\*Move\*\* box\./)
-  assert.match(work, /shows its tasks inside it while they are open/)
-  const tasks = subsection(work, 'Tasks under their parent')
-  assert.match(tasks, /opens or closes the list, which shows inside the card on a shaded panel/)
-  assert.match(tasks, /A task is one line: its `#id`, its title and its state\. Press the `#id` to open the details; finished tasks open too\./)
-  assert.match(tasks, /When the task isn't yours, the assignee's name or `Unassigned` follows the title/)
-  assert.match(tasks, /A finished task has a muted title and its state in a success badge\./)
-  assert.match(tasks, /Your own open task shows its state as the placeholder of its \*\*Move\*\* box, which moves it\./)
-  assert.match(tasks, /with no state to move to shows its state as a badge/)
-  assert.match(tasks, /shows dimmed, in the column \(and lane\) it is in, with a small progress bar beside \*\*Tasks n\/m\*\*/)
-  assert.ok(!tasks.includes('Press a title to open the details'), 'the title of a task is not the press target')
-  assert.ok(!tasks.includes("Finished tasks are muted and don't open"), 'a finished task opens from its id')
 })
 
 test('the PRs tab puts waiting for under the row, and the review header has a heading, two icon buttons and a check mark on your vote', async () => {

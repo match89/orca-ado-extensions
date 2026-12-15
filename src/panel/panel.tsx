@@ -25,10 +25,11 @@ import { setupTabLabel } from '../shared/action-flow'
 import type { Link } from '../shared/links'
 import type { OrgState, OrgStatus } from '../shared/types'
 import { acceptArm } from './arm'
+import { editorNotice, openBoard, openSprint } from './editors'
 import { OrgSettings, cancelSignIn, openSettings, signOut, syncSettings } from './org-settings'
 import { acceptLinkState, LinkError, LinkScreen, loadLinkState, unlink } from './link'
 import { Setup, connecting, openSetup, openSignIn, reconnect, showConnectFailure, signInNotice, syncSignIn } from './setup'
-import { TABS, actionError, busy, currentOrg, isTab, linkOf, linkState, listing, messageOf, orgs, tab, view } from './state'
+import { TABS, actionError, busy, currentOrg, isTab, linkOf, linkState, listing, messageOf, orgs, shownTab, tab, view } from './state'
 import { PipelinesTab } from './pipelines/pipelines-tab'
 import { acceptRuns, hidePipelines, syncPipelines } from './pipelines/state'
 import { PrsTab } from './prs/prs-tab'
@@ -37,13 +38,7 @@ import { acceptPrs, hidePrs, syncPrs } from './prs/state'
 import { syncShare } from './share/state'
 import { watchVisibility } from './visibility'
 import { syncWiki } from './wiki/state'
-import { SprintTab } from './sprint/sprint-tab'
-import { syncSprint } from './sprint/state'
 import { WikiTab } from './wiki/wiki-tab'
-import { acceptAgentWorking, acceptWorkspaceReady } from './work/item-start'
-import { acceptChange, hideWork, syncWork } from './work/state'
-import { ItemDetails, showsItemDetails } from './work/item-details'
-import { WorkTab } from './work/work-tab'
 
 type ProblemState = Exclude<OrgState, 'connected' | 'signing-in'>
 
@@ -101,18 +96,14 @@ export function setup(ctx: PanelContext): () => void {
       acceptLinkState(state)
       syncSettings()
     }),
-    plugin.on('work.changed', acceptChange),
     plugin.on('prs.changed', acceptPrs),
     plugin.on('runs.changed', acceptRuns),
     plugin.on('workspace.armChanged', acceptArm),
-    plugin.on('work.workspaceReady', acceptWorkspaceReady),
-    plugin.on('work.agentWorking', acceptAgentWorking),
     plugin.on('actions.handbackChanged', reloadHandbacks)
   )
   void loadOrgs()
   void loadLinkState()
   return () => {
-    hideWork()
     hidePrs()
     hidePipelines()
     forgetAsked()
@@ -122,10 +113,8 @@ export function setup(ctx: PanelContext): () => void {
 }
 
 export function TabBody(props: { tab: string }): OrcaNode {
-  if (read(tab) !== props.tab) return null
+  if (shownTab() !== props.tab) return null
   const org = currentOrg(read(orgs), read(linkState))
-  if (org && props.tab === 'work') return <WorkTab org={org} />
-  if (org && props.tab === 'sprint') return <SprintTab org={org} />
   if (org && props.tab === 'pipelines') return <PipelinesTab org={org} />
   if (org && props.tab === 'prs') return <PrsTab org={org} />
   const state = read(linkState)
@@ -142,7 +131,7 @@ function Workspace(): OrcaNode {
   return (
     <Tabs
       label="Azure DevOps"
-      value={read(tab)}
+      value={shownTab()}
       onChange={value => {
         if (isTab(value)) set(tab, value)
       }}
@@ -215,6 +204,7 @@ function HubBody({ org }: { org: OrgStatus }): OrcaNode {
 }
 
 function Header({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
+  const notice = read(editorNotice)
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" gap="sm">
@@ -234,22 +224,31 @@ function Header({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
         ) : null}
         <Badge tone={STATE_TONE[org.state]}>{STATE_LABEL[org.state]}</Badge>
       </Row>
+      {org.state === 'connected' ? (
+        <Row gap="sm" wrap>
+          <Button size="sm" variant="outline" onPress={() => openSprint(org)}>
+            Open sprint
+          </Button>
+          <Button size="sm" variant="outline" onPress={() => openBoard(org)}>
+            Open board
+          </Button>
+        </Row>
+      ) : null}
+      {notice ? <Callout tone={notice.tone}>{notice.text}</Callout> : null}
     </Stack>
   )
 }
 
 function Hub({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
   const error = read(actionError)
-  const tabNow = read(tab)
-  const details = org.state === 'connected' && showsItemDetails(org, tabNow)
-  if (details || (org.state === 'connected' && tabNow === 'wiki')) {
-    // Outside Tabs and as tall as the panel, so only their body scrolls, under their header.
+  if (org.state === 'connected' && shownTab() === 'wiki') {
+    // Outside Tabs and as tall as the panel, so only its body scrolls, under its header.
     return (
       <Box height="100%" gap="md">
         <Header org={org} current={current} />
         {error ? <Callout tone="danger">{error}</Callout> : null}
         <Workspace />
-        {details ? <ItemDetails org={org.org} /> : <WikiTab org={org} />}
+        <WikiTab org={org} />
       </Box>
     )
   }
@@ -290,8 +289,6 @@ export default function Panel(): OrcaNode {
   const shown = read(view)
   const editing = shown === 'settings' && org !== null
   const onScreen = loaded.status === 'ready' && shown !== 'setup' && !editing
-  syncWork(org, onScreen)
-  syncSprint(org, onScreen)
   syncPrs(org, onScreen)
   syncPipelines(org, onScreen)
   syncShare(org?.org ?? null)

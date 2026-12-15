@@ -26,8 +26,8 @@ Each organisation is pinned to the account you sign in with. The panel shows `si
 What exists so far is expected to work with:
 
 - **Project and team: Read** (`vso.project`) for the project and team lists, and your team's people when you reassign an item.
-- **Work Items: Read & write** (`vso.work_write`) for the Work tab and board, moves, comments, links, reassigning, ticking off tasks and adding tasks.
-- **Code: Read** (`vso.code`) for pull request chips, the PRs tab, linking a pull request and the repository list of **Clone from Azure DevOps…**. Without it, chips are off for that organisation and the Work and PRs tabs say so.
+- **Work Items: Read & write** (`vso.work_write`) for the sprint and the board, moves, comments, links, reassigning, ticking off tasks and adding tasks.
+- **Code: Read** (`vso.code`) for pull request chips, the PRs tab, linking a pull request and the repository list of **Clone from Azure DevOps…**. Without it, chips are off for that organisation and the PRs tab says so.
 - **Code: Read & write** (`vso.code_write`) for Approve, Auto-complete and adding reviewers. It also covers the votes and comments in a pull request review.
 - **Graph: Read** (`vso.graph`) and **Identity: Read** (`vso.identity`) for finding people to message, email, add as reviewers or assign an item to.
 - **Build: Read & execute** (`vso.build_execute`) for the Pipelines tab and the run tab: runs, logs, rerun, cancel and approvals. Without Build access the tab says so and pauses for 10 minutes. Approvals may need a scope this list doesn't name yet. Without access to them the runs still load, and the tab says Needs me may be incomplete.
@@ -41,7 +41,7 @@ The panel works with the Orca project of the focused workspace. Each Orca projec
 
 - **A repository with an Azure DevOps remote:** the link screen suggests the remote's organisation and project. Press **Link to <org> / <project>**, or **Sign in to <org>** first when that organisation isn't connected.
 - **Any other project:** pick the **Organization**, **Project** and **Team** from the lists. The team is the project's default team unless you choose another. **Sign in to another organization** adds one.
-- **What a link scopes:** the Work tab, boards and sprints follow the link's team. Pull requests, pipelines, the wiki and actions cover the whole linked project, with a **Repository** picker when it has more than one repository. Other projects are hidden, and board, sprint, run and wiki tabs of a project no Orca project is linked to refuse to load.
+- **What a link scopes:** the board and the sprint follow the link's team. Pull requests, pipelines, the wiki and actions cover the whole linked project, with a **Repository** picker when it has more than one repository. Other projects are hidden, and board, sprint, run and wiki tabs of a project no Orca project is linked to refuse to load.
 - **Changing it:** the settings button in the panel header shows `<project> is linked to <org> / <project>.`, a **Team** picker and **Unlink**. Unlinking returns the Orca project to the link screen.
 - **Several projects:** the status bar and notifications cover every linked project, whichever workspace is focused.
 

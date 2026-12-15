@@ -16,11 +16,6 @@
       "caption": "A board you can work in: open a card to comment, reassign, tick off tasks or start an agent."
     },
     {
-      "path": "assets/screenshots/work.jpg",
-      "alt": "The Work tab by board column with tasks inside their story, and an item's details with Clone from Azure DevOps chosen and Start a workspace and agent.",
-      "caption": "Start a workspace and agent from any item, in a repository in Orca or one it clones."
-    },
-    {
       "path": "assets/screenshots/pull-requests.jpg",
       "alt": "The PRs tab: release sets grouped by project with their checks and actions, and the To review list grouped the same way.",
       "caption": "Pull requests grouped by project, ready to share, approve or review."

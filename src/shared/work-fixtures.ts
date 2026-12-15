@@ -1,4 +1,4 @@
-import { NO_FAMILIES, type BoardConfig, type PrChip, type TaskList, type WorkItemSummary, type WorkParent, type WorkSnapshot, type WorkTask } from '../../shared/work'
+import { NO_FAMILIES, type BoardConfig, type PrChip, type TaskList, type WorkItemSummary, type WorkParent, type WorkSnapshot, type WorkTask } from './work'
 
 export const NOW = 1_700_000_000_000
 export const BOARDS = { projectId: 'proj-web', projectName: 'Fabrikam Web', teamId: 'team-web', teamName: 'Web Team' }

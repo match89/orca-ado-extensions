@@ -331,6 +331,40 @@
       .choice { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
       .choice .repo { align-self: center; overflow-wrap: anywhere; }
       .choice .field, .choice .field select { max-width: 100%; }
+      .panel-foot { max-height: 55%; overflow: auto; }
+      .panel-foot .item-actions, .panel-foot .item-handbacks { flex-basis: 100%; min-width: 0; }
+
+      .notice.warning { border-color: var(--orca-destructive); }
+      .item-actions, .item-handbacks { display: flex; flex-direction: column; gap: 6px; }
+      .item-actions p, .item-handbacks p { margin: 0; }
+      .item-actions-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .item-actions-head .icon-button { width: 24px; height: 24px; }
+      .action-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+      .action-buttons .button { align-self: auto; }
+      .action-preview, .handback { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+      .panel-foot :is(.item-actions, .item-handbacks) :is(.muted, .notice) { flex-basis: auto; }
+      .action-prompt {
+        margin: 0;
+        max-height: 180px;
+        overflow: auto;
+        padding: 6px 8px;
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius);
+        background: var(--orca-background);
+        color: var(--orca-foreground);
+        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .warning-text { color: var(--orca-destructive); }
+      .problems-head { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--orca-muted-foreground); cursor: pointer; }
+      .problems-head svg { width: 12px; height: 12px; }
+      .problems-head[aria-expanded='false'] svg { transform: rotate(-90deg); }
+      .problems { display: flex; flex-direction: column; gap: 4px; }
+      .handback-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      .handback .field input, .handback .field textarea { max-width: none; width: 100%; box-sizing: border-box; background: var(--orca-background); color: var(--orca-foreground); border: 1px solid var(--orca-input); border-radius: var(--orca-radius); padding: 4px 6px; }
+      .handback textarea { resize: vertical; }
+      .check { display: inline-flex; align-items: center; gap: 6px; }
 
       .skeleton { display: flex; flex-direction: column; gap: 10px; padding: 14px 0; }
       .skeleton i { display: block; height: 10px; border-radius: 5px; background: var(--orca-muted); }

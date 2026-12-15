@@ -2,68 +2,19 @@
 
 [Back to the README](../README.md)
 
-## The Work tab
+## Opening the sprint and the board
 
-Open the Azure DevOps panel and choose **Work**. It shows the board of the team the Orca project is linked to (see [Linking an Orca project](connecting.md#linking-an-orca-project)).
+The Azure DevOps panel's header has **Open sprint** and **Open board** while the organisation is connected. Both open the team the Orca project is linked to (see [Linking an Orca project](connecting.md#linking-an-orca-project)) in a full tab. When a tab can't be opened, for example without a local workspace, the reason shows under the header.
 
-The toolbar has two rows. The first has the board's label and a **Columns** and **Lanes** switch. The second has `Updated …` in muted text on the left and four icon buttons on the right: **Collapse all**, **Expand all**, **Refresh** and **Open board**. The label is the team and the board, such as `Platform · Stories`. It is a label, not a picker: the board comes from the link's team, which you change in the panel's settings. **Open board** opens the full-tab board (see The board).
+## The sprint
 
-### My work
+**Open sprint** writes `<workspace>/.orca-ado/<org>.<teamId>.adosprint` in your focused workspace (the folder is git-ignored) and opens it on the team's current sprint (or the next one, or the latest, when none is current). A sprint shows up to 500 items.
 
-My work lists the items assigned to you. Finished items are left out.
-
-- **Columns** is the default view. It has one group for each board column, in board order, with the number of items in its header, such as `Active · 3`. A column with nothing in it isn't shown.
-- **Lanes** follows the board's own swimlanes. It has one group for each lane, in board order and empty lanes included, and inside it one group for each column that holds items. The board's unnamed lane is called **Default lane**. A board with no swimlanes shows the columns instead, under the note `This board has no swimlanes, so Lanes shows the columns.`
-- **Not on this board** holds your items that move by state, not by column: Features and Epics, bugs the board doesn't show, and board items that have no column. It has one group for each type, and **Move** changes an item's state.
-- **No parent** holds your tasks that have no parent, and nothing else.
-
-### An item card
-
-A card has two lines, and shows its tasks inside it while they are open (see Tasks under their parent). The first is the title, one pressable line cut with `…` after 90 characters: press it to open the item's details. The second has, on the left, the type's icon (it opens the details too), `#id`, the chips for linked pull requests and **Tasks n/m** when the item has tasks. On the right is a compact **Move** box.
-
-- Each card shows chips for its linked pull requests, one per target branch: the branch with `✓` when merged, `building` while a build runs, `✗ build` when it failed, and `abandoned`. When several pull requests target the same branch, the chip shows the merged one, else an open one (a failed build first, then a running one), else an abandoned one. A card shows up to four chips and counts the rest; the board and the details show them all.
-- **Move** moves the item to another column. Moving into a split column puts the item in Doing. A move is refused when someone else changed the item first: the item is refreshed and you try again.
-- The details show the description, acceptance criteria, comments, parent and links, with each linked pull request's state. You can add a comment, link a pull request by its URL, start a workspace and agent for the item, or open the item in Azure DevOps.
-- Under the title, `Read ‹time›`, such as `Read 3 minutes ago`, says when the details were read. **Refresh**, beside **Back**, reads them again and keeps them on screen meanwhile. The details are the same copy the board's panel shows, so opening an item in one soon after the other doesn't read it again (see [Polling](reference.md#polling)).
-- **Back**, **Refresh**, the title and `Read ‹time›` stay at the top while the rest scrolls, in Work and Sprint alike. The details then fill the sidebar down to its bottom.
-
-### Tasks under their parent
-
-A task sits under its parent, whatever type the parent is. **Tasks n/m** on a parent shows how many of its tasks are done, and opens or closes the list, which shows inside the card on a shaded panel.
-
-- The board's backlog settings say which types count as tasks: the task level's types, and bugs too when the team handles bugs as tasks.
-- The list holds the child tasks of the parent, whoever they are assigned to and finished ones included. Removed tasks are left out of the list and of **Tasks n/m**. Your open tasks come first, then other people's open tasks, then finished ones, up to 20 tasks. When more than 20 of the open tasks are yours, all of those show. A longer list ends with `+ N more`.
-- A task is one line: its `#id`, its title and its state. Press the `#id` to open the details; finished tasks open too. When the task isn't yours, the assignee's name or `Unassigned` follows the title. Titles are cut the same way as an item's.
-- A finished task has a muted title and its state in a success badge. Your own open task shows its state as the placeholder of its **Move** box, which moves it. A task of yours with no state to move to shows its state as a badge, as other people's open tasks do.
-- A list starts open when it holds a task of yours that isn't done or its parent is dimmed or can't be read, and closed otherwise.
-- A parent that isn't assigned to you but has a task of yours shows dimmed, in the column (and lane) it is in, with a small progress bar beside **Tasks n/m**. A parent that isn't on the board goes in **Not on this board**, under its type.
-- A task that has tasks of its own is listed in **Not on this board** under its type, with its tasks nested under it. It still shows as a row under its own parent.
-- A parent you can't read shows as `#id` under **Unknown type**, in **Not on this board**, with its tasks.
-
-The same load reads the parents of your tasks and the child tasks in batches, never one request per item. When the child tasks can't be read (a refusal on another project, throttling or a timeout), the tab still lists every item, without task lists, and says `Couldn't load the tasks under your items. They show after the next refresh.`
-
-### Collapse all and Expand all
-
-**Collapse all** closes every group, lane and task list in the tab. **Expand all** opens them all. You can still open or close any one afterwards.
-
-- Which groups and task lists are open is remembered for each organisation, and survives a reload and a switch of tab.
-- The view, **Columns** or **Lanes**, is remembered for each board.
-- A group shows 25 items and ends with **Show N more**. That isn't remembered.
-- On a very large board the tab stops drawing before it reaches Orca's panel limits, and says `Some items are hidden. Collapse a group to see others.`
+The sprint has its own Project, Team and Sprint pickers; changing the team is saved into the file, so the tab opens on it again. It shows tasks only. Columns are the task states of your process, left to right, the same for every lane. **By story** makes each story (PBI) a lane holding its tasks, even when it has none, with tasks that have no parent in the sprint in an **Unparented tasks** lane; **Flat** shows every task in one lane. Drag a card to another column to change its state (within the same lane); the card dims while saving and snaps back with an error if Azure DevOps refuses, for example when the type can't take that state. Press a card (or a story's lane header) to open a details popup: edit the title, state, assignee, priority, points or remaining work, tags and description, then **Save** (only changed fields are sent; a stale revision is refused). The header holds the type and `#id`, the tags as pills top right (× removes one, **+** adds one; type several separated by `;`) and the title; state, assignee and the numbers sit in a column on the right. Text fields are saved as plain paragraphs, so editing one replaces its rich formatting. The popup has an **Open in Azure DevOps** link, and hovering an assignee badge shows the full name. Under the fields on the right, the popup offers **Start a workspace and agent** (or **Start an agent** and **Open workspace** once the item has one), the item's actions and any pull request draft an action handed back, as the board's panel does (see Workspaces and agents and [Actions](actions.md)). The states are read from Azure DevOps (in process order, never **Removed**; removed items are hidden). Each story lane header shows the item's state, assignee and task count, and its arrow folds the lane. **Expand all** and **Collapse all** fold every lane on the board, or every parent in the list. **+ → Azure DevOps sprint** creates a new `.adosprint` tab and asks which organization, project and team to show. Items carry an icon for their type (epic, feature, story/PBI, bug, task, issue, test), and **Board / List** switches to a hierarchical list where parents hold their children (use the arrows to collapse them; the filter applies there too). The popup is large; its header and any save error stay at its top and its buttons at its bottom while the rest scrolls. It shows description and acceptance criteria as rendered markdown, and each of those fields has a **View / Edit** switch beside its label (saved as HTML). The sprint's tab is titled `Sprint - <team> (<org>)` after its file name; it keeps that title if you switch team inside it. **Refresh** reads the sprint again. The filter box matches title, assignee, type or `#id`, and **Only mine** / **Unassigned** narrow by assignee.
 
 ### Suggest moves
 
-Off until you add rules. In the organisation's settings, open **Suggest moves** and add rules that pair a branch with a column. When a pull request linked to an item merges into that branch, and the column is further along than the item's, the Work tab offers to move the item there (`Move to <column>`) or dismiss the suggestion. Rules are saved per team.
-
-## The Sprint tab
-
-The **Sprint** tab shows what is in a sprint of one team. It opens on the team's current sprint (or the next one, or the latest, when none is current).
-
-- **Project** and **Team** choose whose sprints to read, in any project of the organisation. The choice is remembered for each organisation and survives a restart. Until you pick one, the organisation's boards team is used. **Reset team** goes back to it.
-- **Sprint** lists the team's sprints, past and upcoming included, with the dates under it. Changing the team returns to its current sprint; the sprint you browse to isn't remembered.
-- Items are grouped by state, with tasks nested under their parent when the parent is in the sprint. Press an item to open its details, as in Work.
-- A sprint shows up to 500 items.
-- **Open board** opens the sprint as a kanban board in its own tab. This needs a local workspace: it writes `<workspace>/.orca-ado/<org>.<teamId>.adosprint` (the folder is git-ignored) and opens it. The board has its own Project, Team and Sprint pickers; changing the team is saved into the file, so the tab opens on it again. The board shows tasks only. Columns are the task states of your process, left to right, the same for every lane. **By story** makes each story (PBI) a lane holding its tasks, even when it has none, with tasks that have no parent in the sprint in an **Unparented tasks** lane; **Flat** shows every task in one lane. Drag a card to another column to change its state (within the same lane); the card dims while saving and snaps back with an error if Azure DevOps refuses, for example when the type can't take that state. Press a card (or a story's lane header) to open a details popup: edit the title, state, assignee, priority, points or remaining work, tags and description, then **Save** (only changed fields are sent; a stale revision is refused). The header holds the type and `#id`, the tags as pills top right (× removes one, **+** adds one; type several separated by `;`) and the title; state, assignee and the numbers sit in a column on the right. Text fields are saved as plain paragraphs, so editing one replaces its rich formatting. The popup has an **Open in Azure DevOps** link, and hovering an assignee badge shows the full name. The states are read from Azure DevOps (in process order, never **Removed**; removed items are hidden). Each story lane header shows the item's state, assignee and task count, and its arrow folds the lane. **Expand all** and **Collapse all** fold every lane on the board, or every parent in the list. **+ → Azure DevOps sprint** creates a new `.adosprint` tab and asks which organization, project and team to show. Items carry an icon for their type (epic, feature, story/PBI, bug, task, issue, test), and **Board / List** switches to a hierarchical list where parents hold their children (use the arrows to collapse them; the filter applies there too). The popup is large; its header and any save error stay at its top and its buttons at its bottom while the rest scrolls. It shows description and acceptance criteria as rendered markdown, and each of those fields has a **View / Edit** switch beside its label (saved as HTML). The board's tab is titled `Sprint - <team> (<org>)` after its file name; it keeps that title if you switch team inside the board. **Refresh** reads the sprint again. The filter box matches title, assignee, type or `#id`, and **Only mine** / **Unassigned** narrow by assignee.
+Off until you add rules. In the organisation's settings, open **Suggest moves** and add rules that pair a branch with a column of the linked team's board. When a pull request linked to one of your items merges into that branch, and the column is further along than the item's, the sprint shows a suggestion above the board: `#id — PR n merged into <branch>`, the item's title, `Move to <column>` and **Dismiss**. Up to 10 show, then `N more suggestions not shown.` Moving or dismissing one reads the sprint again. Suggestions show only on a sprint of the linked project, and are read when the sprint loads and when you come back to its tab (see [Polling](reference.md#polling)). Rules are saved per team.
 
 ## The board
 
@@ -76,14 +27,14 @@ The board opens in its own tab as a custom editor for `.adoboard` files.
 - After Orca restarts, a board shows the cards saved last time with `Updated ‹time› · refreshing…`, where ‹time› is when they were last loaded, such as `Updated 5 minutes ago · refreshing…`, until its first refresh replaces them. When a refresh fails, the board keeps the last loaded items and says how old they are and why, until a refresh succeeds.
 - A board with more items than one answer holds (500 items, or 900 KiB) shows the most recently changed ones and says how many.
 
-**Open board** in the Work tab writes `<workspace>/.orca-ado/<org>.<teamId>.adoboard` in your focused workspace and opens it. The `.orca-ado/` folder holds a `.gitignore` containing `*`, so git never sees it. This needs a local workspace. Without one, use **+ → Azure DevOps board**, which opens the editor and asks which board. The board you pick is written into the file, so the tab opens it again when you come back; Orca marks the file unsaved until you save it. A read-only file still shows the board, with a note that it won't be remembered.
+**Open board** in the panel header writes `<workspace>/.orca-ado/<org>.<teamId>.adoboard` in your focused workspace and opens it. The `.orca-ado/` folder holds a `.gitignore` containing `*`, so git never sees it. This needs a local workspace. Without one, use **+ → Azure DevOps board**, which opens the editor and asks which board. The board you pick is written into the file, so the tab opens it again when you come back; Orca marks the file unsaved until you save it. A read-only file still shows the board, with a note that it won't be remembered.
 
 ### A card's details
 
 Click a card to open its details in a panel beside the board, or press Enter or Space on a focused card. The board stays usable while the panel is open: click another card to swap it in, drag any card, the open one included, and switch **Me** and **Everyone** or the **Parent** list. Esc in the panel or **Close** closes it, and focus goes back to the card. In a tab narrower than 760 px the panel covers the board below the toolbar, which stays usable.
 
 - **Header.** The type and id, the title, and **Refresh**, **Open in Azure DevOps** and **Close**. Under the title, `Read just now` for the first minute, then `Read ‹time›`, such as `Read 3 minutes ago`, says when the details were read, and `Refreshing…` shows while they are read again. **Refresh** reads them at once.
-- **Column**, or **State** for an item that moves by state, moves the item as a drag does, to the same places as the sidebar's **Move**. Dragging the open card updates it too.
+- **Column**, or **State** for an item that moves by state, moves the item as a drag does, to the column or state you could drag it to. Dragging the open card updates it too.
 - **Assigned to** opens a list: **Assign to me**, **Unassigned**, and your team's people, filtered as you type. For anyone else, press Enter on `Search Azure DevOps for "…"`. Up, Down, Home, End, Enter and Esc work in the list.
 - **Parent** names the item's parent.
 - **Description** and **Acceptance criteria** show as formatted text: headings, bold and italic, code, lists, tables and links. Anything else shows as plain text, and list markers nested more than 16 deep show as text. A part that can't be drawn says `This text couldn't be shown.`
@@ -101,13 +52,13 @@ How the panel behaves:
 - **When the open item leaves the board,** for example assigned away on **Me** or closed by a teammate, the panel stays open and says `This item isn't on the board any more.` Closing it then focuses the board.
 - **Links** open in your browser when you click them or press Enter on them. They aren't web links, so a middle-click or a drag does nothing. When the tab can't open links, the panel says `This view can't open links. Use Open in Azure DevOps in the sidebar.`
 - **No polling.** The panel doesn't poll its item. When the board's own refresh shows the open item changed, the panel reads it again. Otherwise details are reused for 5 minutes, and comments for 2 minutes, and `Read ‹time›` says how old they are.
-- **A comment you just posted** stays visible while Azure DevOps catches up. For 2 minutes after you post it, a read or **Refresh** that doesn't have it yet keeps it, so one you delete in Azure DevOps within those 2 minutes shows until they're up. The sidebar's details do the same. Otherwise the comments show as Azure DevOps has them: a deleted comment goes the next time they're read, and at once on **Refresh**.
+- **A comment you just posted** stays visible while Azure DevOps catches up. For 2 minutes after you post it, a read or **Refresh** that doesn't have it yet keeps it, so one you delete in Azure DevOps within those 2 minutes shows until they're up. Otherwise the comments show as Azure DevOps has them: a deleted comment goes the next time they're read, and at once on **Refresh**.
 
 ## Workspaces and agents
 
 These use the workspace, terminal and agent permissions Orca asks you to approve. Starting in a repository already in Orca works on every system Orca runs on. **Clone from Azure DevOps…** needs macOS or Linux with bash or zsh as your shell (see Clone from Azure DevOps).
 
-The board's panel offers the same start in its footer, with the same buttons, messages and rules. Where this section says the details, the board's panel does the same. Both turn the start buttons off while another change to the item is on its way.
+The board's panel offers the same start in its footer, with the same buttons, messages and rules, followed by the item's actions and any pull request draft an action's agent handed back (see [Actions](actions.md)). The sprint's item popup offers all three in its right-hand column, under the item's fields; its start reads the repository without a board team. In this section, the details means the board's panel or the sprint's popup. The board's panel turns these buttons off while another change to the item is on its way.
 
 - **Start a workspace and agent** shows while the item has no workspace. It names the branch from your branch template and asks Orca to create the workspace, as Orca's own **New workspace** does: Orca creates a worktree on the branch, opens it and starts your default agent with the item's link, description and acceptance criteria. Nothing is typed into a terminal. When the branch already exists, Orca names it `<branch>-2`. Your repository's setup runs as you set it up, except in the first workspace of a repository the plugin has just cloned or added (see Clone from Azure DevOps).
 - The workspace is made in the Orca project of the repository the details show (see Choosing the repository). When that repository is in more than one project, the focused workspace's project wins, otherwise the project of its first workspace by name.
@@ -136,7 +87,7 @@ While the item has no workspace, the details show the repository the workspace i
   5. **Clone from Azure DevOps…**
 - When the list starts with a linked pull request's repository or the last-used one, that one is chosen for you. Otherwise nothing is.
 - A row reads `<repo> · <project>`, or `<repo> · <org>/<project>` for another organisation, `<repo> · <host>` for another host and `<folder> · local` for a repository with no remote. Worktrees of one repository make one row, found by their git remotes. Hidden formatting characters, such as right-to-left marks and zero-width spaces, are left out of a row, so a name can't reorder or hide part of it. A lookalike name, such as `web-app` spelt with a Cyrillic `е`, is a different repository with its own row.
-- The team is the board panel's own team, and in the sidebar the board team in the organisation's settings. Without a team, the choice is kept for the item's project, and choices saved per project by earlier versions still count. Starting saves the choice, a cloned repository included, so next time it is `(last used)`. A remembered repository that is no longer in Orca is left out.
+- The team is the board panel's own team. The sprint's popup has none, so the choice is kept for the item's project, and choices saved per project by earlier versions still count. Starting saves the choice, a cloned repository included, so next time it is `(last used)`. A remembered repository that is no longer in Orca is left out.
 - The list makes no request to Azure DevOps of its own. It comes from the item's details, which Start reads anyway, from the pull requests and repositories the plugin already holds, and from git on this computer. A linked pull request whose repository the plugin can't name that way is left out.
 - When the chosen repository has left Orca by the time you press Start, the list shows again with `That repository isn't in Orca any more. Choose another.`
 

@@ -769,7 +769,7 @@ test('only the selected tab is drawn, so the tabs never add up past the node lim
   const drawn = (text: string) => JSON.stringify(panel.tree()).includes(text)
   assert.equal(drawn('Hidden title'), true)
   assert.equal(drawn('Coming in a later update'), false)
-  await panel.select({ type: 'Tabs' }, 'work')
+  await panel.select({ type: 'Tabs' }, 'wiki')
   assert.equal(drawn('Hidden title'), false)
   await panel.select({ type: 'Tabs' }, 'prs')
   assert.equal(drawn('Hidden title'), true)
@@ -875,7 +875,7 @@ test('To review stays chosen when the tab is left and shown again', async () => 
   await open(snapshotOf({ toReview: [prOf(80, { title: 'Cache the lookups' })], toReviewCount: 1 }))
   await showToReview()
   assert.ok(panel.find({ type: 'ListItem' }))
-  await panel.select({ type: 'Tabs' }, 'work')
+  await panel.select({ type: 'Tabs' }, 'wiki')
   await panel.select({ type: 'Tabs' }, 'prs')
   assert.ok(panel.find({ type: 'ListItem' }))
   assert.deepEqual(views(), ['ghost', 'outline'])
@@ -910,7 +910,7 @@ test('visibility changes call ui.visibility with surface prs', async () => {
   assert.deepEqual(calls().slice(1), [{ surface: 'prs', org: 'contoso', visible: false }])
 
   await panel.setVisible(true)
-  await panel.select({ type: 'Tabs' }, 'work')
+  await panel.select({ type: 'Tabs' }, 'wiki')
   await panel.select({ type: 'Tabs' }, 'prs')
   assert.deepEqual(calls().slice(2), [
     { surface: 'prs', org: 'contoso', visible: true },
@@ -935,11 +935,11 @@ test('a panel that starts hidden loads and reports nothing until it is shown', a
 })
 
 test('the snapshot waits for the PRs tab and is asked for once', async () => {
-  const host = await open(snapshotOf({ sets: [setOf([prOf(55)])] }), {}, { tab: 'work' })
+  const host = await open(snapshotOf({ sets: [setOf([prOf(55)])] }), {}, { tab: 'wiki' })
   assert.deepEqual(requestsTo(host, 'prs.snapshot'), [])
   await panel.select({ type: 'Tabs' }, 'prs')
   assert.deepEqual(inputsTo(host, 'prs.snapshot'), [{ org: 'contoso' }])
-  await panel.select({ type: 'Tabs' }, 'work')
+  await panel.select({ type: 'Tabs' }, 'wiki')
   await panel.select({ type: 'Tabs' }, 'prs')
   assert.equal(requestsTo(host, 'prs.snapshot').length, 1)
   assert.deepEqual(titles(), ['Change 55'])

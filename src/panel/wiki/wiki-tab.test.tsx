@@ -211,10 +211,13 @@ const CONFLICT: WikiResult = {
 
 const OPENED = 'Opened Deploy in Orca. Save your changes there, then press Publish here.'
 
+// The panel header's editor openers aren't the page's.
+const pageButtons = () => panel.findAll({ type: 'Button' }).map(item => item.text).filter(text => text !== 'Open sprint' && text !== 'Open board')
+
 test('the Wiki tab no longer shows the placeholder', async () => {
   const mounted = await mountPanel([org('contoso')], { 'wiki.list': [PROJECT_WIKI], 'wiki.pages': LEVELS['/'] })
   panel = mounted.panel
-  assert.equal(panel.valueOf({ type: 'Tabs' }), 'work')
+  assert.equal(panel.valueOf({ type: 'Tabs' }), 'pipelines')
   await panel.select({ type: 'Tabs' }, 'wiki')
   const summary = panel.summary().join('\n')
   assert.equal(summary.includes('Coming in a later update'), false)
@@ -542,7 +545,7 @@ test('a code wiki page offers Open in tab but not Edit in Orca, and says why', a
   const host = await open({ 'wiki.list': [CODE_WIKI], 'wiki.page': input => pageOf(input.path, { editable: false, notice }) })
   await panel.selectItem(TREE, '/Home')
   assert.deepEqual(
-    panel.findAll({ type: 'Button' }).map(item => item.text),
+    pageButtons(),
     ['Open in tab']
   )
   assert.equal(button('Edit in Orca'), null)
@@ -764,7 +767,7 @@ test('Open in tab sends wiki.openInTab for the page and shows a refusal', async 
   await panel.expand(TREE, '/Runbooks')
   await panel.selectItem(TREE, '/Runbooks/Deploy')
   assert.deepEqual(
-    panel.findAll({ type: 'Button' }).map(item => item.text),
+    pageButtons(),
     ['Open in tab', 'Edit in Orca']
   )
   const openInTab = button('Open in tab')
@@ -799,7 +802,7 @@ test('a code wiki page offers Open in tab as its first action', async () => {
   const host = await open({ 'wiki.list': [CODE_WIKI], 'wiki.page': input => pageOf(input.path, { ...refOf(input.path, CODE_WIKI), editable: false, notice }) })
   await panel.selectItem(TREE, '/Home')
   assert.deepEqual(
-    panel.findAll({ type: 'Button' }).map(item => item.text),
+    pageButtons(),
     ['Open in tab']
   )
   await panel.press({ type: 'Button', text: 'Open in tab' })

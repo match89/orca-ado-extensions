@@ -639,7 +639,7 @@ test('the open review survives leaving the PRs tab and a panel reload', async ()
   assert.equal(panel.find({ type: 'Collapsible' }), null)
   assert.equal(panel.find({ type: 'Card' }), null)
 
-  await panel.select({ type: 'Tabs', label: 'Azure DevOps' }, 'work')
+  await panel.select({ type: 'Tabs', label: 'Azure DevOps' }, 'wiki')
   assert.equal(heading(), undefined)
   await panel.select({ type: 'Tabs', label: 'Azure DevOps' }, 'prs')
   assert.equal(heading(), REVIEW_TITLE)
@@ -655,7 +655,7 @@ test('the open review survives leaving the PRs tab and a panel reload', async ()
 })
 
 test('a panel that starts on another tab does not load the review until the PRs tab is shown', async () => {
-  const host = await open({}, { persisted: { tab: 'work' } })
+  const host = await open({}, { persisted: { tab: 'wiki' } })
   assert.deepEqual(requestsTo(host, 'reviews.open'), [])
   await panel.select({ type: 'Tabs', label: 'Azure DevOps' }, 'prs')
   assert.equal(heading(), REVIEW_TITLE)
@@ -663,7 +663,7 @@ test('a panel that starts on another tab does not load the review until the PRs 
 })
 
 test('a render for another organization does not load the open review', async () => {
-  const host = await open({}, { persisted: { tab: 'work' } })
+  const host = await open({}, { persisted: { tab: 'wiki' } })
   assert.equal(ReviewView({ org: org('fabrikam') }), null)
   await pause(10)
   assert.deepEqual(requestsTo(host, 'reviews.open'), [])

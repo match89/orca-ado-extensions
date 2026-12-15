@@ -139,15 +139,13 @@ Microsoft sign-in and network:
 - Sign out, then Reconnect, which needs the browser again.
 - A proxy, only on a network that has one.
 - On the client organisation, read-only: Sign in with Microsoft with the client tenant's app, when one exists.
-- The board and the Work, PRs and Pipelines views in both themes on a real organisation. The cover and screenshots show fixture data in the dark theme only.
+- The board, the sprint and the PRs and Pipelines views in both themes on a real organisation. The cover and screenshots show fixture data in the dark theme only.
 
 Panel overhaul:
 
-- Each of the five tabs at 360 px in light and dark, with real data.
+- Each of the four tabs at 360 px in light and dark, with real data.
 - PRs and Pipelines: every card's project is visible without opening it, a project with several repositories splits and one with a single repository stays flat, and the project and repository pickers survive a reload.
-- Child tasks on a real board: every task of yours sits under its parent or in **No parent** and nothing that showed before is missing, a parent that isn't yours is dimmed in its column, a task under a task, a parent you can't read, whether a bug counts as a task on a team that handles bugs as tasks, and the message when the child read fails.
-- Swimlanes: **Columns** and **Lanes** on a board with swimlanes and **Lanes** on one without, each card in the lane Azure DevOps puts it in, and the unnamed lane as **Default lane**.
-- A reload: the Work view and open groups survive a reload, and so do the PRs view and the open wiki folders.
+- A reload: the PRs view and the open wiki folders survive a reload.
 - Wiki: folders look different from pages and show their page counts.
 - Open in tab on a real page with a diagram in each form, a wide table and several headings: it opens with both Mermaid forms drawn and a wide table readable, with Orca's Markdown view at its default, the Table of Contents lists the headings, a save is refused and leaves the file as it was, and pressing **Open in tab** again while the tab is open rewrites the copy and the open tab shows the new text. A page over 600 KiB opens cut, with its note.
 - Mermaid in both forms: `::: mermaid` with and without a space, a fenced `mermaid` block, a front matter block, and the diagram kinds Azure DevOps lists.
@@ -156,4 +154,4 @@ Panel overhaul:
 General:
 
 - Orca 1.4.258 reports every local workspace with `hostId: "local"`, not `null`, and the plugin counts both as local. On a new Orca, check that a local workspace still opens a board, a run's file, a checkout and a wiki tab, and that an SSH workspace is still refused.
-- On the client organisation, read **Connection status** after 10 minutes with the Work tab and a board open, and record the request totals and the `Rate limit` line with its `X-RateLimit-*` figures. Also record the `ETag seen` line, which names the endpoints that answer with an `ETag`.
+- On the client organisation, read **Connection status** after 10 minutes with the sprint and a board open, and record the request totals and the `Rate limit` line with its `X-RateLimit-*` figures. Also record the `ETag seen` line, which names the endpoints that answer with an `ETag`.

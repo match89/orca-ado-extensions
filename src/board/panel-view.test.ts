@@ -26,7 +26,7 @@ function ready(value = details(), extra: Partial<PanelState> = {}): PanelState {
 }
 
 function context(overrides: Partial<ViewContext> = {}): ViewContext {
-  return { card: null, now: NOW, locale: 'en', closed: new Set(), drafts: createDrafts(), start: { lookup: { status: 'loading' }, busy: false, notice: null, shortened: false, setupSkipped: false, picker: null, waiting: null }, ...overrides }
+  return { card: null, now: NOW, locale: 'en', closed: new Set(), drafts: createDrafts(), start: { lookup: { status: 'loading' }, busy: false, notice: null, shortened: false, setupSkipped: false, picker: null, waiting: null }, actions: { listing: { status: 'loading' }, preview: null, notice: null, busy: false, problemsOpen: false }, handback: { rev: 0, listing: { status: 'loading' }, edits: {}, busy: false, notice: null }, ...overrides }
 }
 
 function painted(state: PanelState, view: ViewContext = context()) {
@@ -57,6 +57,21 @@ function painted(state: PanelState, view: ViewContext = context()) {
     chooseRepo: value => calls.push(`chooseRepo ${value}`),
     chooseProject: id => calls.push(`chooseProject ${id}`),
     chooseCloneRepo: id => calls.push(`chooseCloneRepo ${id}`),
+    actions: {
+      reload: () => calls.push('actions.reload'),
+      press: action => calls.push(`actions.press ${action.key}`),
+      run: shown => calls.push(`actions.run ${shown.key}`),
+      cancel: () => calls.push('actions.cancel'),
+      show: workspace => calls.push(`actions.show ${workspace.id}`),
+      toggleProblems: () => calls.push('actions.toggleProblems'),
+    },
+    handback: {
+      reload: () => calls.push('handback.reload'),
+      edit: id => calls.push(`handback.edit ${id}`),
+      create: id => calls.push(`handback.create ${id}`),
+      dismiss: id => calls.push(`handback.dismiss ${id}`),
+      open: url => calls.push(`handback.open ${url}`),
+    },
   }
   const skeleton = panelSkeleton(handlers)
   paintPanel(skeleton, state, view, handlers)
@@ -612,5 +627,32 @@ test("the minute repaint changes each comment's age but keeps its body, so a sel
     const edited = details({ comments: [comment(31, { createdAt: NOW - 2 * MINUTE, textMd: 'See the spec.' }), comment(30, { createdAt: NOW - 3 * MINUTE })] })
     repaint(ready(edited), { ...view, now: NOW + 10 * MINUTE })
     assert.equal(textOf(findAll(comments, node => node.className === 'rich')[0]), 'See the spec.')
+  })
+})
+
+test("the foot offers the item's actions and its handed-back pull request draft, both off while the item saves", () => {
+  withFakeDom(() => {
+    const plan = { key: 'plan', title: 'Plan the change', source: 'project' as const, workspace: 'newBranch' as const, hash: 'h', trusted: true, confirm: false, warning: null, blocked: null }
+    const handback = {
+      id: 'hb-1',
+      actionTitle: 'Implement the story',
+      output: 'pullRequestDraft' as const,
+      workspace: { id: 'wt-4211', name: 'feature/4211' },
+      startedAt: 0,
+      state: { status: 'ready' as const, hash: 'h1', posted: [], draft: { kind: 'pullRequestDraft' as const, title: 'Add filters', description: '', targetBranch: 'main', draft: false, workItems: [] } },
+      defaultTarget: null,
+    }
+    const view = context({
+      actions: { listing: { status: 'ready', listed: { actions: [plan], problems: [] } }, preview: null, notice: null, busy: false, problemsOpen: false },
+      handback: { rev: 7, listing: { status: 'ready', list: [handback] }, edits: { 'hb-1': { hash: 'h1', title: 'Add filters', description: '', target: 'main', draft: false } }, busy: false, notice: null },
+    })
+    const { skeleton, calls, repaint } = painted(ready(), view)
+    const foot = () => fake(skeleton.node).children.find(node => node.tagName === 'footer')!
+    fire(byText(foot(), 'button', 'Plan the change')!, 'click')
+    fire(byText(foot(), 'button', 'Create pull request')!, 'click')
+    assert.deepEqual(calls, ['actions.press plan', 'handback.create hb-1'])
+    repaint(busyWith(ready(), 'move', true), view)
+    assert.equal(byText(foot(), 'button', 'Plan the change')!.disabled, true)
+    assert.equal(byText(foot(), 'button', 'Create pull request')!.disabled, true)
   })
 })

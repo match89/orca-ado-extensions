@@ -68,6 +68,8 @@ export interface Start {
   chooseCloneRepo(repoId: string): void
   workspaceReady(event: ItemEvent & { workspaceId: string; branch: string }): void
   agentWorking(event: ItemEvent): void
+  /** Links a workspace something else created for the item, such as an action. */
+  linkWorkspace(workspace: WorkspaceRef): void
   dispose(): void
 }
 
@@ -227,6 +229,7 @@ export function createStart(deps: StartDeps): Start {
       stopLate()
       update({ waiting: null, notice: workingNotice(waiting.agent) })
     },
+    linkWorkspace: workspace => update(linked(workspace)),
     dispose() {
       disposed = true
       stopLate()

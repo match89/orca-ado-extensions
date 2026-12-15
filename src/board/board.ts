@@ -6,6 +6,7 @@ import { moveFor } from './dnd'
 import { followDocument } from './document'
 import { attachDrag } from './drag'
 import { layoutBoard, parentOptions, withParent, type Cell } from './layout'
+import { itemRequests } from './item-requests'
 import { createPanel } from './panel'
 import { showPicker } from './picker'
 import type { BoardRef } from './ref'
@@ -32,7 +33,6 @@ interface State {
 const root = document.getElementById('app') as HTMLElement
 const READ_FAILED = "Couldn't read this board file."
 const AGE_REPAINT_MS = 60_000
-const START_WAIT = { timeoutMs: 90_000 }
 
 const cards = createCards()
 const toolbar = createToolbar({
@@ -103,12 +103,7 @@ const panel = createPanel(
     },
     moveTask: ({ state: to, ...input }) => orca.plugin.request('work.move', { ...input, to: { state: to } }),
     addTask: input => orca.plugin.request('work.addTask', input),
-    itemWorkspace: input => orca.plugin.request('work.itemWorkspace', input),
-    startRepos: input => orca.plugin.request('work.startRepos', input, START_WAIT),
-    cloneTargets: input => orca.plugin.request('work.cloneTargets', input, START_WAIT),
-    startWork: input => orca.plugin.request('work.startWork', input, START_WAIT),
-    startAgent: input => orca.plugin.request('work.startAgent', input, START_WAIT),
-    openWorkspace: input => orca.plugin.request('work.openWorkspace', input)
+    ...itemRequests()
   },
   { now: () => Date.now(), locale: () => orca.locale, drafts: createDrafts(), timers: globalThis, platform: () => navigator.platform }
 )
@@ -335,6 +330,7 @@ async function start(): Promise<void> {
   })
   orca.plugin.on('work.workspaceReady', event => panel.workspaceReady(event))
   orca.plugin.on('work.agentWorking', event => panel.agentWorking(event))
+  orca.plugin.on('actions.handbackChanged', target => panel.handbackChanged(target))
   document.addEventListener('visibilitychange', () => {
     reportVisibility()
     if (document.visibilityState === 'visible') void load()

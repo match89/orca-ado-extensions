@@ -103,6 +103,12 @@ function setup(options: { platform?: string; narrow?: boolean } = {}) {
     startWork: works.call,
     startAgent: () => new Promise(() => {}),
     openWorkspace: () => Promise.resolve({ opened: true }),
+    actions: () => Promise.resolve({ actions: [], problems: [] }),
+    previewAction: () => new Promise(() => {}),
+    runAction: () => new Promise(() => {}),
+    handbacks: () => Promise.resolve([]),
+    createPr: () => new Promise(() => {}),
+    dismissHandback: () => Promise.resolve({ ok: true }),
   }
   const intervals = new Map<number, { run: () => void; ms: number }>()
   const timeouts = new Map<number, { run: () => void; ms: number }>()

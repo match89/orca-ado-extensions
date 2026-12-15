@@ -20,7 +20,7 @@ Then open **Azure DevOps** in Orca's sidebar, connect an organisation and link t
 
 ## What it does
 
-- **Work:** your items by board column or by the board's own swimlanes, with their tasks inside them and a compact Move; a full-tab team board with drag-and-drop, where a card opens its details, tasks and comments beside the board to comment, reassign, and tick off or add tasks; a workspace and an agent started in one click from an item in the sidebar or a card on the board, in any repository in Orca or one it clones from Azure DevOps. [Work guide](docs/work.md)
+- **Work:** the linked team's sprint and board, each in a full tab, opened from the panel header. The sprint shows tasks by state with suggested moves for your merged pull requests; the board with drag-and-drop, where a card opens its details, tasks and comments beside the board to comment, reassign, and tick off or add tasks; a workspace and an agent started in one click from an item on the sprint or the board, in any repository in Orca or one it clones from Azure DevOps. [Work guide](docs/work.md)
 - **Pull requests:** release sets grouped by project, **Mine** and **To review** (yours and your teams'), Approve and Auto-complete, sharing to Teams or the clipboard, and PR reviews with diffs, votes and comment threads. [Pull requests guide](docs/pull-requests.md)
 - **Actions:** your own buttons on work items, pull requests and pipeline runs that start Copilot or Claude, optionally as one of your custom agents, with the object's details written into the workspace. An agent can hand back review comments or a pull request draft for you to edit and publish. The **Actions** tab has an agent propose action files for a project and flags agents, skills or Azure DevOps changes that need them updated. [Actions guide](docs/actions.md)
 - **Pipelines:** your runs grouped by project with their stages, approvals you can give or share, and a full-tab run view with a live log and an error summary. [Pipelines guide](docs/pipelines.md)
@@ -37,20 +37,18 @@ Then open **Azure DevOps** in Orca's sidebar, connect an organisation and link t
     <td colspan="2">A board you can work in: open a card to comment, reassign, tick off tasks or start an agent.</td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/screenshots/work.jpg" alt="The Work tab by board column, and an item's details with Clone from Azure DevOps and Start a workspace and agent"></td>
     <td width="50%"><img src="assets/screenshots/pull-requests.jpg" alt="The PRs tab with release sets grouped by project, and the To review list"></td>
-  </tr>
-  <tr>
-    <td>Start a workspace and agent from any item, in a repository in Orca or one it clones.</td>
-    <td>Pull requests grouped by project, ready to share, approve or review.</td>
-  </tr>
-  <tr>
     <td width="50%"><img src="assets/screenshots/pipelines.jpg" alt="The Pipelines tab with runs, their stage chips and a production approval"></td>
-    <td width="50%"><img src="assets/screenshots/wiki.jpg" alt="The Wiki tab with the page tree, drafts and a page with diagram and table cards"></td>
   </tr>
   <tr>
+    <td>Pull requests grouped by project, ready to share, approve or review.</td>
     <td>Every run with its stages, and approvals you can give or share.</td>
-    <td>Browse and edit wikis; Open in tab draws Mermaid diagrams full width.</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="assets/screenshots/wiki.jpg" alt="The Wiki tab with the page tree, drafts and a page with diagram and table cards"></td>
+  </tr>
+  <tr>
+    <td colspan="2">Browse and edit wikis; Open in tab draws Mermaid diagrams full width.</td>
   </tr>
 </table>
 

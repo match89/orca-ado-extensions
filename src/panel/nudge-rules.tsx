@@ -22,7 +22,6 @@ import { NO_BOARDS } from '../shared/messages'
 import type { OrgStatus } from '../shared/types'
 import { MAX_NUDGE_RULES } from '../shared/work'
 import { messageOf } from './state'
-import { snapshot as workSnapshot } from './work/state'
 
 type Rule = { branch: string; column: string }
 type RuleRow = Rule & { id: number }
@@ -54,9 +53,8 @@ function rowsOf(list: readonly Rule[]): RuleRow[] {
   return list.map(rule => ({ ...rule, id: (lastRuleId += 1) }))
 }
 
-async function columnNames(org: string, team: string): Promise<string[]> {
-  const loaded = read(workSnapshot)
-  const current = loaded?.org === org && loaded.board?.teamId === team ? loaded : await plugin.request('work.snapshot', { org })
+async function columnNames(org: string): Promise<string[]> {
+  const current = await plugin.request('work.snapshot', { org })
   if (!current.board) throw new Error(current.message ?? NO_BOARDS)
   return current.board.columns.map(column => column.name)
 }
@@ -66,7 +64,7 @@ async function loadRules(org: string, team: string): Promise<void> {
   set(rulesLoad, 'loading')
   set(rulesError, null)
   try {
-    const [stored, names] = await Promise.all([plugin.request('work.nudgeRules', { org, teamId: team }), columnNames(org, team)])
+    const [stored, names] = await Promise.all([plugin.request('work.nudgeRules', { org, teamId: team }), columnNames(org)])
     if (run !== rulesRun) return
     set(rules, rowsOf(stored.rules))
     set(ruleColumns, names)

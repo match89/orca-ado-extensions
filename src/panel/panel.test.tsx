@@ -325,7 +325,7 @@ test('an error state offers to reconnect or sign out', async () => {
   assert.ok(panel.find({ text: 'Sign out' }))
 })
 
-test('connected shows the linked project, team and who is signed in, a success badge and the six tabs', async () => {
+test('connected shows the linked project, team and who is signed in, a success badge and the four tabs', async () => {
   await open([org('contoso')])
   assert.ok(panel.find({ text: 'contoso / Fabrikam Web' }))
   assert.ok(panel.find({ text: 'Web Team' }))
@@ -336,16 +336,41 @@ test('connected shows the linked project, team and who is signed in, a success b
   assert.equal(panel.find({ type: 'Select', label: 'Organization' }), null)
   assert.ok(panel.find(SETTINGS))
   assert.equal(panel.find({ label: 'Add organization' }), null)
-  assert.ok(summaryText().includes('Tabs "Azure DevOps": "Work" selected'))
+  assert.ok(summaryText().includes('Tabs "Azure DevOps": "Pipelines" selected'))
   const tabs = panel.find({ type: 'Tabs' })
   assert.deepEqual(
     panel.findAll({ type: 'Tab' }).map(tab => tab.props?.label),
-    ['Work', 'Sprint', 'Pipelines', 'PRs', 'Wiki', 'Actions']
+    ['Pipelines', 'PRs', 'Wiki', 'Actions']
   )
-  assert.equal(tabs?.props?.value, 'work')
+  assert.equal(tabs?.props?.value, 'pipelines')
   await panel.select({ type: 'Tabs' }, 'wiki')
   assert.equal(summaryText().includes('Coming in a later update'), false)
   assert.ok(summaryText().includes('EmptyState "No wikis"'))
+})
+
+test('Open sprint and Open board open the linked team\'s sprint and board in full tabs', async () => {
+  const host = await open([org('contoso')], {
+    'sprint.open': { opened: true },
+    'work.openBoard': { opened: false, message: 'This team has no board.' }
+  })
+  await panel.press({ type: 'Button', text: 'Open sprint' })
+  assert.deepEqual(requestsTo(host, 'sprint.open').map(call => call.input), [{ org: 'contoso', projectId: LINKED_TARGET.projectId, teamId: LINKED_TARGET.teamId }])
+  assert.equal(panel.find({ text: 'This team has no board.' }), null)
+  await panel.press({ type: 'Button', text: 'Open board' })
+  assert.deepEqual(requestsTo(host, 'work.openBoard').map(call => call.input), [{ org: 'contoso' }])
+  assert.ok(panel.find({ type: 'Callout', text: 'This team has no board.' }))
+})
+
+test('the editors can\'t be opened while signed out', async () => {
+  await open([org('contoso', { state: 'disconnected', message: 'Signed out.' })])
+  assert.equal(panel.find({ text: 'Open sprint' }), null)
+  assert.equal(panel.find({ text: 'Open board' }), null)
+})
+
+test('a tab saved before Work and Sprint went away shows Pipelines', async () => {
+  const mounted = await mountPanel([org('contoso')], {}, { persisted: { workspace: { tab: 'sprint' } } })
+  panel = mounted.panel
+  assert.equal(panel.find({ type: 'Tabs' })?.props?.value, 'pipelines')
 })
 
 test('the hub names the pinned account when the org is expired, mismatched or signed out', async () => {

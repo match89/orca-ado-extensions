@@ -814,3 +814,18 @@ test('dispose stops the late timer and drops answers still on their way', async 
     assert.equal(listing.counter.changes, before, 'a list read after dispose changes nothing')
   })
 })
+
+test('a workspace an action created links the item and closes the repo picker', async () => {
+  await withFakeDom(async () => {
+    const t = setup()
+    await t.offered(KNOWN)
+    assert.notEqual(t.start.state().picker, null)
+    t.start.linkWorkspace(CREATING)
+    assert.deepEqual(t.start.state().lookup, { status: 'ready', workspace: CREATING })
+    assert.equal(t.start.state().picker, null)
+    assert.deepEqual(buttons(t.view()), [
+      ['Start an agent', false],
+      ['Open workspace', false],
+    ])
+  })
+})

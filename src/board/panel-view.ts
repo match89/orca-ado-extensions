@@ -24,6 +24,9 @@ import {
 } from './copy'
 import { COMMENT_CAP, shownItem, type DraftField, type Drafts, type Load, type Notice, type PanelState, type Section } from './details-state'
 import { icon, openIcon, type IconName } from './icons'
+import { actionsSection, type ActionHandlers, type ActionsState } from './item-actions'
+import { handbackSection, type HandbackHandlers, type HandbackState } from './item-handback'
+import { paintSlot, stateKey } from './item-paint'
 import { linkTo } from './links'
 import { button, el } from './render'
 import { renderRich } from './rich-text'
@@ -54,7 +57,16 @@ export interface PanelControls {
   taskForm: HTMLElement
 }
 
-export interface ViewContext { card: WorkItemSummary | null; now: number; locale: string; closed: ReadonlySet<string>; drafts: Drafts; start: StartState }
+export interface ViewContext {
+  card: WorkItemSummary | null
+  now: number
+  locale: string
+  closed: ReadonlySet<string>
+  drafts: Drafts
+  start: StartState
+  actions: ActionsState
+  handback: HandbackState
+}
 
 export interface PanelHandlers {
   close(): void
@@ -79,6 +91,8 @@ export interface PanelHandlers {
   chooseRepo(value: string): void
   chooseProject(projectId: string): void
   chooseCloneRepo(repoId: string): void
+  actions: ActionHandlers
+  handback: HandbackHandlers
 }
 
 const OPEN_IN_ADO = 'Open in Azure DevOps'
@@ -94,8 +108,6 @@ const PARTS: Part[] = ['description', 'acceptance', 'children', 'prs', 'comments
 const NOTICES: Section[] = ['fields', 'tasks', 'comments']
 
 const filled = new WeakMap<HTMLElement, string>()
-const startKeys = new WeakMap<StartState, number>()
-let startSerial = 0
 const commentAges = new WeakMap<HTMLElement, CommentAge[]>()
 
 interface CommentAge { node: HTMLElement; at: number }
@@ -237,8 +249,10 @@ export function panelSkeleton(handlers: PanelHandlers): PanelSkeleton {
   scroller.append(status, content)
 
   const footLink = el('div', 'slot')
+  const footActions = el('div', 'slot')
+  const footHandback = el('div', 'slot')
   const foot = el('footer', 'panel-foot')
-  foot.append(footLink)
+  foot.append(footLink, footActions, footHandback)
   node.append(head, scroller, foot)
 
   return {
@@ -264,7 +278,7 @@ export function panelSkeleton(handlers: PanelHandlers): PanelSkeleton {
     },
     slots: {
       meta: { kicker, read, move: moveLabel, parent: parentLabel, children: childrenLabel, comments: commentsLabel },
-      body: { open: openSlot, status, content, move: moveValue, assigned: assignedValue, parent: parentValue, description, acceptance, children, add: addSlot, prs, comments, foot: footLink },
+      body: { open: openSlot, status, content, move: moveValue, assigned: assignedValue, parent: parentValue, description, acceptance, children, add: addSlot, prs, comments, foot: footLink, actions: footActions, handback: footHandback },
       notice: { board: offBoard, fields: fieldsNotice, tasks: tasksNotice, comments: commentsNotice },
     },
     controls: { move, assignee, picker, comment, send, hint, task, add, taskForm },
@@ -299,7 +313,10 @@ export function paintPanel(skeleton: PanelSkeleton, state: PanelState, context: 
     skeleton.folds[name].body.hidden = closed
   }
   paintDetails(slots, state, load.details, context, handlers)
-  paintFoot(slots.body.foot, context.start, item.url, state.busy.size > 0, handlers)
+  const writing = state.busy.size > 0
+  paintFoot(slots.body.foot, context.start, item.url, writing, handlers)
+  paintSlot(slots.body.actions, JSON.stringify([stateKey(context.actions), writing]), () => [actionsSection(context.actions, handlers.actions, writing)])
+  paintSlot(slots.body.handback, JSON.stringify([context.handback.rev, item.id, writing]), () => [handbackSection(context.handback, item.id, handlers.handback, writing)])
 }
 
 function paintFoot(slot: HTMLElement, start: StartState, url: string, writing: boolean, handlers: PanelHandlers): void {
@@ -314,16 +331,9 @@ function paintFoot(slot: HTMLElement, start: StartState, url: string, writing: b
     chooseCloneRepo: (repoId: string) => handlers.chooseCloneRepo(repoId),
     open: (link: string) => handlers.open(link),
   }
-  fill(slot, JSON.stringify([url, startKey(start), writing]), () => [startSection(start, url, actions, writing)])
+  fill(slot, JSON.stringify([url, stateKey(start), writing]), () => [startSection(start, url, actions, writing)])
   const control = focused === undefined ? null : (startControl(slot, focused) ?? (focused === 'change' ? startControl(slot, 'repo') : null))
   if (control && control !== document.activeElement) control.focus()
-}
-
-function startKey(start: StartState): number {
-  const known = startKeys.get(start)
-  if (known !== undefined) return known
-  startKeys.set(start, ++startSerial)
-  return startSerial
 }
 
 function readLine(load: Load, context: ViewContext): string {

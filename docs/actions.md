@@ -6,7 +6,7 @@ An action can also have its agent hand back a draft, review comments or a pull r
 
 ## Where the buttons show
 
-- **Work items:** in the item's details in the Work and Sprint tabs.
+- **Work items:** in the footer of the full-tab board's item panel, below the start buttons, and in the right-hand column of the sprint's item popup. They follow the start: while the item has no workspace, they read from the repository chosen under **Repository**, and a workspace an action creates becomes the item's workspace.
 - **Pull requests:** in the review, below **Check out**. The rows of the pull request list have no buttons.
 - **Pipeline runs:** press **Actions** on a run in the Pipelines tab; **Hide actions** closes them. One run shows its actions at a time. A run opened in the editor shows its buttons below the toolbar, and its preview opens as a dialog.
 
@@ -187,7 +187,7 @@ For `output: pullRequestDraft` on a work item, the agent writes:
 }
 ```
 
-- The draft shows in the item's details, below its actions. You can edit the title, description, target branch and draft setting.
+- The draft shows below the item's actions, in the board's item panel and in the sprint's item popup. It appears as soon as the agent writes it. You can edit the title, description, target branch and draft setting. Closing the panel or the popup forgets your edits; the draft itself stays.
 - **Create pull request** opens it from the workspace's branch into the target branch, which defaults to the repository's default branch. The work item the action started from is always linked, along with those the agent listed.
 - The branch must already be pushed; otherwise the plugin says to push it first. A target branch that doesn't exist, or one that is the source branch, is refused.
 - The repository is the workspace's Azure DevOps remote, `origin` first.
