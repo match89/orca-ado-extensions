@@ -107,7 +107,7 @@ test("Share opens the composer with the set's active PRs checked and the referen
   assert.equal(isChecked('Add as reviewers'), false)
   assert.ok(panel.find({ type: 'Button', text: 'Manage channels' }))
   assert.equal(shareButton()?.disabled, false)
-  assert.equal(panel.find({ type: 'Button', text: 'Back' })?.props.variant, 'ghost')
+  assert.equal(panel.find({ type: 'Button', text: '‹ Back' })?.props.variant, 'ghost')
 })
 
 test('suggestions leave out the person sharing, whatever the case of their id', async () => {
@@ -357,14 +357,14 @@ test('Back and Share… while a share is pending cannot send it again; a new Sha
   const host = await share({ 'share.send': () => pending.answer })
   const presses = [panel.press({ type: 'Button', text: 'Share' })]
   await pause(10)
-  presses.push(panel.press({ type: 'Button', text: 'Back' }))
+  presses.push(panel.press({ type: 'Button', text: '‹ Back' }))
   await pause(10)
   presses.push(panel.press({ type: 'Button', text: 'Share…' }))
   await pause(10)
   try {
     assert.equal(shareButton(), null)
     assert.equal(sharingButton()?.disabled, true)
-    assert.ok(panel.find({ type: 'Button', text: 'Back' }))
+    assert.ok(panel.find({ type: 'Button', text: '‹ Back' }))
     await assert.rejects(panel.press({ type: 'Button', text: 'Sharing…' }), /disabled/)
     assert.equal(sends(host).length, 1)
   } finally {
@@ -522,7 +522,7 @@ test("a Teams link Orca couldn't ask about says so; a cancelled one adds no reas
 test('the Teams hint shows only in the first composer of a session, and Back returns to the sets', async () => {
   await share()
   assert.equal(panel.find({ type: 'Text', text: HINT })?.props.muted, true)
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.equal(panel.findAll({ type: 'Button', text: 'Share…' }).length, 1)
   await panel.press({ type: 'Button', text: 'Share…' })
@@ -617,7 +617,7 @@ test('Share for approval opens the composer with the approval and its approvers'
   assert.equal(isChecked('Email'), false)
   assert.equal(panel.find({ type: 'Checkbox', label: 'Add as reviewers' }), null)
   assert.equal(panel.find({ label: 'Find people to email' }), null)
-  assert.equal(panel.find({ type: 'Button', text: 'Back' })?.props.variant, 'ghost')
+  assert.equal(panel.find({ type: 'Button', text: '‹ Back' })?.props.variant, 'ghost')
 
   await panel.toggle({ type: 'Checkbox', label: 'Email' })
   assert.equal(panel.find({ label: 'Find people to email' })?.props.placeholder, 'Name or email')
@@ -798,7 +798,7 @@ test("a composer opened from Pipelines doesn't show on the PRs tab, and one from
   assert.ok(panel.find({ label: 'Teams channels' }), 'the PRs tab shows its own view')
   await panel.select({ type: 'Tabs' }, 'pipelines')
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Share for approval')
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.find({ type: 'Heading' }), null)
   await closeCleanly(panel)
 
@@ -819,13 +819,13 @@ test('the channel manager belongs to the tab that opened it, and Back returns th
   assert.equal(panel.find({ type: 'Heading' }), null)
   await panel.select({ type: 'Tabs' }, 'pipelines')
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Teams channels')
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.ok(panel.find({ type: 'Button', text: 'Mine' }))
   await panel.press({ type: 'Button', text: 'Share for approval' })
   await panel.press({ type: 'Button', text: 'Manage channels' })
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Teams channels')
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Share for approval')
 })
 

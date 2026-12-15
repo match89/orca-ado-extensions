@@ -216,7 +216,7 @@ export function LinkScreen({ state, all }: { state: LinkState; all: readonly Org
   const error = read(linkError)
   return (
     <Stack gap="md">
-      <Heading level={3}>{`Link ${state.project.name} to Azure DevOps`}</Heading>
+      <Heading level={2}>{`Link ${state.project.name} to Azure DevOps`}</Heading>
       <Text muted size="sm">
         Each Orca project works with one Azure DevOps project. Boards, sprints, pull requests, pipelines and the wiki show only
         that project.

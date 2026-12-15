@@ -1,4 +1,5 @@
-import { atom, Button, Callout, Heading, Input, plugin, RadioGroup, read, Row, set, shell, Spinner, Stack, Text, update, type OrcaNode } from 'orca'
+import { atom, Button, Callout, Input, plugin, RadioGroup, read, set, shell, Spinner, Stack, Text, update, type OrcaNode } from 'orca'
+import { SubviewHeader } from './subview'
 import { OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import type { ConnectFailure, ConnectionMethod, OrgStatus } from '../shared/types'
 import { actionError, LONG_WAIT, messageOf, orgs, view } from './state'
@@ -120,12 +121,7 @@ export function Setup(): OrcaNode {
   const failedAction = read(actionError)
   return (
     <Stack gap="md">
-      <Row align="center" gap="sm">
-        <Button variant="ghost" size="sm" disabled={pending} onPress={leaveSetup}>
-          Back
-        </Button>
-        <Heading level={3}>Connect Azure DevOps</Heading>
-      </Row>
+      <SubviewHeader title="Connect Azure DevOps" onBack={leaveSetup} backDisabled={pending} />
       {failedAction ? <Callout tone="danger">{failedAction}</Callout> : null}
       <Input
         label="Organization"

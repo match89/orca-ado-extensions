@@ -108,7 +108,7 @@ test('the README says where Publish is, how a draft status ages, where an image 
   const text = await readme()
   const wiki = section(text, 'The Wiki tab')
   assert.match(wiki, /\*\*Publish\*\*, \*\*Open\*\* and \*\*Discard…\*\* are on the draft's row under \*\*Drafts · N\*\*, above the page tree/)
-  assert.match(wiki, /On a page, press the back link above its title to reach them/)
+  assert.match(wiki, /On a page, press \*\*‹ Back\*\* to reach them/)
   assert.match(wiki, /status is as of the last time the list loaded; Publish always reads the saved file/)
   assert.match(wiki, /an attachment image links to the page in Azure DevOps, where it shows/)
   assert.match(section(text, 'Reviewing a pull request'), /Pushing from `<source>-2` creates a new branch on the remote; it does not update the pull request/)
@@ -186,7 +186,7 @@ test('Sign in with Microsoft walks through the five steps, the account rules and
   assert.match(guide, /\n2\. [^\n]*Microsoft account \(needs an app ID\)[^\n]*\*\*Connect\*\*/)
   assert.match(guide, /\n3\. [^\n]*\*\*Open sign-in page\*\*[^\n]*`login\.microsoftonline\.com`[^\n]*"Always allow"/)
   assert.ok(guide.includes(`\n4. `) && guide.includes(`"${REDIRECT_PAGE.done}"`), 'the tab text is quoted as the redirect page shows it')
-  assert.match(guide, /\n5\. [^\n]*`signed in as <account>`/)
+  assert.match(guide, /\n5\. [^\n]*`Signed in as <account>`/)
   assert.match(guide, /The account picker shows every time\. The organisation is pinned, and another account is refused\./)
   assert.match(guide, new RegExp(`Cancel works at any time, and a sign-in stops after ${ENTRA_SIGN_IN_TIMEOUT_MS / 60_000} minutes\\.`))
   assert.match(guide, /listens only on `127\.0\.0\.1`, and only for that one sign-in/)
@@ -305,7 +305,7 @@ test('the pending Microsoft checks name the sign-in details, Reconnect and the c
   const start = text.indexOf('\nMicrosoft sign-in and network:\n')
   assert.ok(start >= 0, 'the pending live checks have a Microsoft sign-in and network list')
   const pending = text.slice(start)
-  for (const topic of [/`signed in as <account>`/, /browser tab/, /Reconnect[^\n]*needs the browser again/, /client organisation[^\n]*Sign in with Microsoft/]) {
+  for (const topic of [/`Signed in as <account>`/, /browser tab/, /Reconnect[^\n]*needs the browser again/, /client organisation[^\n]*Sign in with Microsoft/]) {
     assert.match(pending, topic)
   }
 })
@@ -315,7 +315,7 @@ test('the README describes the grouped tabs and Open in tab', async () => {
   const expected: Record<string, string[]> = {
     'The PRs tab': ['Across repos', 'Across projects', '**Mine**', '**To review**', '`To review · 12`', '`+ N merged · show`', '\n### Approve\n', '\n### Auto-complete\n'],
     'The Pipelines tab': ['**All repos**'],
-    'Opening the sprint and the board': ['**Open sprint**', '**Open board**'],
+    'Opening the sprint and the board': ['**Open sprint**', '**+ → Azure DevOps board**'],
     'The sprint': ['### Suggest moves', '`Move to <column>`', '**Dismiss**'],
     'The Wiki tab': ['**Open in tab**']
   }
@@ -324,7 +324,7 @@ test('the README describes the grouped tabs and Open in tab', async () => {
     return phrases.filter(phrase => !body.includes(phrase)).map(phrase => `${title}: ${phrase}`)
   })
   assert.deepEqual(missing, [])
-  for (const stale of ['Approve all', 'Auto-complete all', '**Other**', '**To review (N)**', 'Waiting for approval** box']) {
+  for (const stale of ['**Open board**', 'Approve all', 'Auto-complete all', '**Other**', '**To review (N)**', 'Waiting for approval** box']) {
     assert.ok(!text.includes(stale), `${stale} no longer describes the panel`)
   }
 })
@@ -469,7 +469,7 @@ test('a wiki page has icon buttons for Open in Azure DevOps and Refresh, and a d
   const wiki = section(text, 'The Wiki tab')
   assert.match(
     wiki,
-    /one row of actions: \*\*Open in tab\*\*, \*\*Edit in Orca\*\* \(project wikis only\) and \*\*Open in Azure DevOps\*\*, an icon button shown when the page has a web address\. \*\*Refresh\*\*, also an icon, is at the right of the row and reloads only that page\./
+    /\*\*‹ Back\*\* at the top left, which returns to the tree, and two icons at the top right: \*\*Refresh\*\*, which reloads only that page, and \*\*Open in Azure DevOps\*\*, shown when the page has a web address\.[^\n]*one row of actions: \*\*Open in tab\*\* and \*\*Edit in Orca\*\* \(project wikis only\)\./
   )
   assert.match(wiki, /\*\*Drafts · N\*\* lists your drafts as compact rows\. A row has the page's name, a status line, \*\*Publish\*\*, an \*\*Open\*\* icon and a \*\*Discard…\*\* icon\./)
   assert.match(wiki, /`Saved changes not published yet\.` or `No changes since you opened or published it\.`, followed by `Published` and when/)

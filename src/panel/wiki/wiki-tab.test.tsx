@@ -75,7 +75,7 @@ function held<T>() {
 
 const TREE = { type: 'Tree', label: 'Pages' }
 const SEARCH_BOX = { type: 'Input', label: 'Search the wiki' }
-const BACK = { type: 'Link', text: /^‹ / }
+const BACK = { type: 'Button', text: '‹ Back' }
 
 const treeOf = () => (panel.find(TREE)?.props.items ?? []) as TreeItem[]
 
@@ -183,18 +183,13 @@ const heading = () => panel.find({ type: 'Heading' })?.text
 const primaryActions = (nodes: readonly TreeSnapshot[]) =>
   nodes.find(node => node.type === 'Row' && (node.children ?? []).some(child => typeof child !== 'string' && child.type === 'Button' && textOf(child) === 'Open in tab'))
 
-const actionsRow = (nodes: readonly TreeSnapshot[]) => {
-  const primary = primaryActions(nodes)
-  return nodes.find(node => node.type === 'Row' && primary !== undefined && (node.children ?? []).includes(primary))
-}
-
 const typesOf = (node?: TreeSnapshot) => (node?.children ?? []).flatMap(child => (typeof child === 'string' ? [] : [child.type]))
 
 const partsOf = (row: TreeSnapshot) =>
   (row.children ?? []).flatMap(child => (typeof child === 'string' ? [] : [[child.type, child.type === 'IconButton' ? child.props?.label : textOf(child)]]))
 
 const headerOf = (nodes: readonly TreeSnapshot[]) => {
-  const row = actionsRow(nodes)
+  const row = primaryActions(nodes)
   return nodes.find(node => node.type === 'Stack' && row !== undefined && (node.children ?? []).includes(row))
 }
 
@@ -212,7 +207,7 @@ const CONFLICT: WikiResult = {
 const OPENED = 'Opened Deploy in Orca. Save your changes there, then press Publish here.'
 
 // The panel header's editor openers aren't the page's.
-const pageButtons = () => panel.findAll({ type: 'Button' }).map(item => item.text).filter(text => text !== 'Open sprint' && text !== 'Open board')
+const pageButtons = () => panel.findAll({ type: 'Button' }).map(item => item.text).filter(text => text !== '‹ Back')
 
 test('the Wiki tab no longer shows the placeholder', async () => {
   const mounted = await mountPanel([org('contoso')], { 'wiki.list': [PROJECT_WIKI], 'wiki.pages': LEVELS['/'] })
@@ -394,10 +389,10 @@ test('choosing a page shows it rendered, and Open in Azure DevOps opens its link
   await panel.selectItem(TREE, '/Home')
   assert.deepEqual(inputsTo(host, 'wiki.page'), [refOf('/Home')])
   assert.equal(panel.find(TREE), null)
-  assert.equal(panel.find({ type: 'Heading' })?.props.level, 1)
+  assert.equal(panel.find({ type: 'Heading' })?.props.level, 2)
   assert.equal(heading(), 'Home')
   assert.equal(panel.find({ type: 'Text', text: '/Home' }), null, 'the muted path line is gone')
-  assert.equal(panel.find({ type: 'IconButton', label: 'Back' }), null, 'so is the close button')
+  assert.ok(panel.find(BACK))
   assert.equal(panel.find({ type: 'Markdown' })?.props.content, PAGE_CONTENT)
   assert.equal(panel.find({ type: 'Link', text: 'Open in Azure DevOps' }), null, 'the link is an icon button now')
   assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
@@ -412,55 +407,49 @@ test('choosing a page shows it rendered, and Open in Azure DevOps opens its link
   assert.equal(requestsTo(host, 'wiki.list').length, 1)
 })
 
-test('a page shows a back link to its parent, the title and one row of actions', async () => {
+test('a page shows Back, its icons, the title, where it sits and one row of actions', async () => {
   const editRefusal = 'Open a local workspace first; wiki pages open in a tab there.'
   const tabRefusal = 'Open a local workspace of this wiki first.'
   await open(
     { 'wiki.edit': () => ({ opened: false, message: editRefusal }), 'wiki.openInTab': () => ({ opened: false, message: tabRefusal }) },
     { persisted: { workspace: { wikiPage: OPEN_PAGE } } }
   )
-  assert.deepEqual(
-    panel.findAll({ type: 'Link' }).map(link => link.text),
-    ['‹ Runbooks']
-  )
+  assert.ok(panel.find(BACK))
   assert.equal(heading(), 'Deploy')
+  assert.equal(panel.find({ type: 'Heading' })?.props.level, 2)
   assert.deepEqual(
-    panel.findAll({ type: 'IconButton' }).filter(item => item.label === 'Back' || item.props.icon === 'close'),
-    [],
-    'no close button'
+    panel.findAll({ type: 'Text', text: /^In / }).map(line => [line.text, line.props.muted, line.props.size]),
+    [['In Runbooks', true, 'xs']]
   )
+  assert.equal(panel.find({ type: 'Link' }), null)
 
   const nodes = walkNodes(panel.tree())
-  const row = actionsRow(nodes)
-  assert.ok(row, 'the actions share one row')
   const header = headerOf(nodes)
-  assert.deepEqual(typesOf(header), ['Stack', 'Row'], 'the title block, then the one row')
-  const title = header?.children?.[0] as TreeSnapshot
-  assert.deepEqual(typesOf(title), ['Row', 'Heading'], 'the back link above the title')
-  assert.deepEqual(typesOf(title.children?.[0] as TreeSnapshot), ['Link'], 'the back link sits in a row so it stays left')
-  assert.deepEqual([row.props?.justify, row.props?.align], ['between', 'center'])
-  assert.deepEqual(typesOf(row), ['Row', 'IconButton'], 'the actions on the left, Refresh on the right')
+  assert.deepEqual(typesOf(header), ['Row', 'Heading', 'Text', 'Row'], 'Back and the icons, the title, where it sits, then the actions')
+  const top = header?.children?.[0] as TreeSnapshot
+  assert.deepEqual([top.props?.justify, top.props?.align], ['between', 'center'])
+  assert.deepEqual(
+    ['Refresh', 'Open in Azure DevOps'].map(label => panel.find({ type: 'IconButton', label })).map(item => [item?.props.icon, item?.props.variant, item?.props.size]),
+    [
+      ['refresh', 'ghost', 'xs'],
+      ['open-external', 'ghost', 'xs']
+    ]
+  )
   const primary = primaryActions(nodes)
   assert.ok(primary)
   assert.deepEqual([primary.props?.gap, primary.props?.align, primary.props?.wrap], ['xs', 'center', true])
   assert.deepEqual(partsOf(primary), [
     ['Button', 'Open in tab'],
-    ['Button', 'Edit in Orca'],
-    ['IconButton', 'Open in Azure DevOps']
+    ['Button', 'Edit in Orca']
   ])
-  assert.deepEqual(partsOf(row).slice(1), [['IconButton', 'Refresh']])
   const openInTab = button('Open in tab')
   const edit = button('Edit in Orca')
   assert.deepEqual([openInTab?.props.size, openInTab?.props.variant, openInTab?.props.tone, openInTab?.props.icon], ['xs', 'solid', 'accent', 'open-external'])
   assert.deepEqual([edit?.props.size, edit?.props.variant, edit?.props.icon], ['xs', 'outline', 'edit'])
-  const globe = panel.find({ type: 'IconButton', label: 'Open in Azure DevOps' })
-  assert.deepEqual([globe?.props.icon, globe?.props.variant, globe?.props.size], ['globe', 'ghost', 'xs'])
-  const refresh = panel.find({ type: 'IconButton', label: 'Refresh' })
-  assert.deepEqual([refresh?.props.variant, refresh?.props.size], ['ghost', 'xs'])
 
   await panel.press({ type: 'Button', text: 'Open in tab' })
   const tabbed = walkNodes(panel.tree())
-  assert.deepEqual(typesOf(headerOf(tabbed)), ['Stack', 'Row', 'Callout'], "Open in tab's refusal sits under the row")
+  assert.deepEqual(typesOf(headerOf(tabbed)), ['Row', 'Heading', 'Text', 'Row', 'Callout'], "Open in tab's refusal sits under the row")
   assert.deepEqual(
     tabbed.filter(node => node.type === 'Callout').map(callout => textOf(callout)),
     [tabRefusal]
@@ -468,21 +457,18 @@ test('a page shows a back link to its parent, the title and one row of actions',
 
   await panel.press({ type: 'Button', text: 'Edit in Orca' })
   const edited = walkNodes(panel.tree())
-  assert.deepEqual(typesOf(headerOf(edited)), ['Stack', 'Row', 'Callout', 'Callout'], "Edit's result sits under the row too")
+  assert.deepEqual(typesOf(headerOf(edited)), ['Row', 'Heading', 'Text', 'Row', 'Callout', 'Callout'], "Edit's result sits under the row too")
   assert.deepEqual(
     edited.filter(node => node.type === 'Callout').map(callout => textOf(callout)),
     [editRefusal, tabRefusal]
   )
 })
 
-test("a top-level page's back link says All pages, and pressing it returns to the tree", async () => {
+test("a top-level page sits in All pages, and Back returns to the tree", async () => {
   await open()
   await panel.selectItem(TREE, '/Home')
-  assert.deepEqual(
-    panel.findAll({ type: 'Link' }).map(link => link.text),
-    ['‹ All pages']
-  )
-  await panel.press({ type: 'Link', text: '‹ All pages' })
+  assert.ok(panel.find({ type: 'Text', text: 'In All pages' }))
+  await panel.press(BACK)
   assert.deepEqual(keysOf(treeOf()), ROOT_PAGES)
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.equal(panel.persisted.workspace.wikiPage ?? null, null)
@@ -551,7 +537,7 @@ test('a code wiki page offers Open in tab but not Edit in Orca, and says why', a
   assert.equal(button('Edit in Orca'), null)
   const note = panel.find({ type: 'Text', text: notice })
   assert.deepEqual([note?.props.muted, note?.props.size], [true, 'xs'])
-  assert.deepEqual(typesOf(headerOf(walkNodes(panel.tree()))), ['Stack', 'Row', 'Text'], 'the notice sits under the row')
+  assert.deepEqual(typesOf(headerOf(walkNodes(panel.tree()))), ['Row', 'Heading', 'Text', 'Row', 'Text'], 'the notice sits under the row')
   assert.equal(requestsTo(host, 'wiki.edit').length, 0)
 })
 
@@ -565,10 +551,7 @@ test('an empty page says it has no content yet', async () => {
 test('a link that cannot be opened is left out', async () => {
   await open({ 'wiki.page': input => pageOf(input.path, { url: 'javascript:alert(1)' }) })
   await panel.selectItem(TREE, '/Home')
-  assert.deepEqual(
-    panel.findAll({ type: 'Link' }).map(link => link.text),
-    ['‹ All pages']
-  )
+  assert.ok(panel.find({ type: 'Text', text: 'In All pages' }))
   assert.equal(panel.find({ type: 'IconButton', label: 'Open in Azure DevOps' }), null)
   assert.ok(panel.find({ type: 'Markdown' }))
 })
@@ -586,7 +569,7 @@ test('a link Orca refuses to open shows the error message and the next press cle
     throw hostError('action_failed', 'Orca could not open the link.')
   })
   assert.deepEqual(panel.findAll({ type: 'Callout' }).map(callout => [callout.props.tone, callout.text]), [['danger', 'Orca could not open the link.']])
-  assert.deepEqual(typesOf(headerOf(walkNodes(panel.tree()))), ['Stack', 'Row', 'Callout'], 'the notice sits under the row')
+  assert.deepEqual(typesOf(headerOf(walkNodes(panel.tree()))), ['Row', 'Heading', 'Text', 'Row', 'Callout'], 'the notice sits under the row')
   host.respond('shell.openExternal', { opened: true })
   await panel.press({ type: 'IconButton', label: 'Open in Azure DevOps' })
   assert.equal(panel.find({ type: 'Callout' }), null)
@@ -956,7 +939,7 @@ test('Refresh pages reloads the root and the expanded folders', async () => {
   generation = 1
   const refresh = panel.find({ type: 'IconButton', label: 'Refresh pages' })
   assert.equal(refresh?.props.icon, 'refresh')
-  assert.equal((searchRow().children as TreeSnapshot[]).at(-1)?.props?.label, 'Refresh pages')
+  assert.equal(walkNodes(searchRow()).filter(node => node.type === 'IconButton').at(-1)?.props?.label, 'Refresh pages')
   await panel.press({ type: 'IconButton', label: 'Refresh pages' })
   assert.deepEqual(
     inputsTo(host, 'wiki.pages').slice(2).map(input => (input as WikiPageRef).path).sort(),
@@ -1056,16 +1039,17 @@ test('the search row holds Collapse all, Expand all and Refresh pages', async ()
   await open()
   const row = searchRow()
   assert.deepEqual([row.props?.gap, row.props?.align], ['xs', 'center'])
-  const [search, ...buttons] = (row.children ?? []) as TreeSnapshot[]
+  const [search, icons] = (row.children ?? []) as TreeSnapshot[]
+  const buttons = (icons.children ?? []) as TreeSnapshot[]
   assert.equal(search.type, 'Box')
   assert.deepEqual([search.props?.grow, search.props?.shrink, search.props?.minWidth], [true, true, 0])
   assert.deepEqual(walkNodes(search).filter(node => node.type === 'Input').map(node => node.props?.label), ['Search the wiki'])
   assert.deepEqual(
     buttons.map(node => [node.type, node.props?.label, node.props?.icon, node.props?.variant, node.props?.size]),
     [
-      ['IconButton', 'Collapse all', 'collapse', 'ghost', 'sm'],
-      ['IconButton', 'Expand all', 'expand', 'ghost', 'sm'],
-      ['IconButton', 'Refresh pages', 'refresh', 'ghost', 'sm']
+      ['IconButton', 'Collapse all', 'collapse', 'ghost', 'xs'],
+      ['IconButton', 'Expand all', 'expand', 'ghost', 'xs'],
+      ['IconButton', 'Refresh pages', 'refresh', 'ghost', 'xs']
     ]
   )
   assert.equal(panel.findAll({ type: 'IconButton', label: 'Refresh pages' }).length, 1)

@@ -232,6 +232,27 @@ test('a set card shows the branch pattern and one row per pull request with its 
   )
 })
 
+test('a pull request I only committed to says contributed, with its author in the muted line', async () => {
+  await open(
+    snapshotOf({
+      sets: [
+        setOf([
+          prOf(55, { contributed: true, createdBy: { id: 'u-grace', name: 'Grace Hopper' }, reviewers: [reviewerOf('Edsger Dijkstra', 0, { isRequired: true })] }),
+          prOf(56, { target: 'qa' })
+        ])
+      ]
+    })
+  )
+  assert.deepEqual(
+    panel.findAll({ type: 'Badge', text: /contributed/ }).map(badge => [badge.text, badge.props.tone]),
+    [['contributed', 'neutral']]
+  )
+  assert.deepEqual(
+    panel.findAll({ type: 'Text', text: /^by / }).map(line => [line.text, line.props.size, line.props.muted]),
+    [['by Grace Hopper · waiting for Edsger Dijkstra', 'xs', true]]
+  )
+})
+
 test('a pull request row keeps its id, target and place chip together and its status chip apart, so neither breaks mid-word', async () => {
   await open(
     snapshotOf({
@@ -488,7 +509,7 @@ test('the toolbar holds the repository picker, Mine and To review, then Collapse
   const host = await open(snapshotOf({ sets: [setOf([prOf(55, { title: 'Back again' })])], toReview: [prIn(80, WEB, WEB_API)], toReviewCount: 1 }), {
     'share.channels': []
   })
-  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Azure DevOps settings'].includes(button.label ?? ''))
+  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Open sprint', 'Azure DevOps settings'].includes(button.label ?? ''))
   assert.deepEqual(
     toolbar.map(button => [button.label, button.props.icon, button.props.variant, button.props.size]),
     [
@@ -510,7 +531,7 @@ test('the toolbar holds the repository picker, Mine and To review, then Collapse
   await panel.press({ label: 'Teams channels' })
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Teams channels')
   assert.deepEqual(inputsTo(host, 'share.channels'), [{}])
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.deepEqual(titles(), ['Back again'])
 })
 
@@ -952,7 +973,7 @@ test('settings hide the PRs surface and closing the panel does too', async () =>
     { surface: 'prs', org: 'contoso', visible: true },
     { surface: 'prs', org: 'contoso', visible: false }
   ])
-  await panel.press({ text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(inputsTo(host, 'ui.visibility').length, 3)
   await panel.unmount()
   assert.deepEqual(inputsTo(host, 'ui.visibility').slice(3), [{ surface: 'prs', org: 'contoso', visible: false }])

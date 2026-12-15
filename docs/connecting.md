@@ -10,7 +10,7 @@ Open the Azure DevOps panel in the Orca sidebar, enter the organisation URL (`ht
 - **Microsoft account (needs an app ID).** Signs in with Microsoft Entra ID through an app your admin registers once (see below). It doesn't need the Azure CLI, so it also suits Windows (not yet checked live).
 - **Personal access token.** Paste a PAT.
 
-Each organisation is pinned to the account you sign in with. The panel shows `signed in as <account>`, and a token for a different account is refused.
+Each organisation is pinned to the account you sign in with. The panel's settings show `Signed in as <account>`, and a token for a different account is refused.
 
 ### Where credentials live
 
@@ -44,6 +44,8 @@ The panel works with the Orca project of the focused workspace. Each Orca projec
 - **What a link scopes:** the board and the sprint follow the link's team. Pull requests, pipelines, the wiki and actions cover the whole linked project, with a **Repository** picker when it has more than one repository. Other projects are hidden, and board, sprint, run and wiki tabs of a project no Orca project is linked to refuse to load.
 - **Repositories a start adds:** a repository that **Start a workspace and agent** adds to Orca, by cloning it or from a linked folder project, is linked to the same Azure DevOps project and team (see [Repositories in the project folder](work.md#repositories-in-the-project-folder)).
 - **Changing it:** the settings button in the panel header shows `<project> is linked to <org> / <project>.`, a **Team** picker and **Unlink**. Unlinking returns the Orca project to the link screen.
+- **The panel header:** one row with `<org> / <project>`, then two icons: a calendar that opens the team's sprint (see [Work](work.md)) and a gear for the settings. While the organisation isn't connected, a badge such as **Expired** or **Signed out** replaces the calendar. The settings show the organisation's state, the account it is pinned to, the team and the tokens.
+- **Views over the panel:** settings, sign-in, a pull request review, a wiki page, Teams channels and the share composer all start the same way: **‹ Back** at the top left, their icon buttons at the top right, then the title.
 - **Several projects:** the status bar and notifications cover every linked project, whichever workspace is focused.
 
 Links are kept in the plugin's storage, by Orca project. Signing out of or removing an organisation keeps its links; the panel then offers **Sign in to <org>** or **Unlink**.
@@ -56,7 +58,7 @@ This needs the app (client) ID of an app your admin registered (see Registering 
 2. In the panel, enter the organisation, choose **Microsoft account (needs an app ID)** and press **Connect**.
 3. Press **Open sign-in page**. Orca asks before opening `login.microsoftonline.com`; ticking "Always allow" skips that next time. Orca lets a plugin open a page only from a button you press, which is why sign-in takes two presses.
 4. Pick the account in your browser. The tab says "You're signed in. You can close this tab and go back to Orca."
-5. The panel shows `signed in as <account>`.
+5. The panel opens on its tabs, and its settings show `Signed in as <account>`.
 
 - The account picker shows every time. The organisation is pinned, and another account is refused. Nothing is saved for a refused account, and the message names both accounts.
 - Cancel works at any time, and a sign-in stops after 5 minutes. While it waits, the plugin listens only on `127.0.0.1`, and only for that one sign-in. The port closes when the sign-in ends.

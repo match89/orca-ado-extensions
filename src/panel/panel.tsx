@@ -25,7 +25,8 @@ import { setupTabLabel } from '../shared/action-flow'
 import type { Link } from '../shared/links'
 import type { OrgState, OrgStatus } from '../shared/types'
 import { acceptArm } from './arm'
-import { editorNotice, openBoard, openSprint } from './editors'
+import { editorNotice, openSprint } from './editors'
+import { STATE_LABEL, STATE_TONE } from './org-state'
 import { OrgSettings, cancelSignIn, openSettings, signOut, syncSettings } from './org-settings'
 import { acceptLinkState, LinkError, LinkScreen, loadLinkState, unlink } from './link'
 import { Setup, connecting, openSetup, openSignIn, reconnect, showConnectFailure, signInNotice, syncSignIn } from './setup'
@@ -44,24 +45,6 @@ type ProblemState = Exclude<OrgState, 'connected' | 'signing-in'>
 
 const ENTRA_SIGN_IN_GUIDE =
   "Press Open sign-in page and pick the account you use for Azure DevOps. Orca asks before it opens login.microsoftonline.com. Tokens stay in Orca's encrypted secrets. Sign out deletes them. If Microsoft shows an error instead of the account picker, note its AADSTS code, press Cancel and see the README's troubleshooting."
-
-const STATE_TONE = {
-  connected: 'success',
-  expired: 'warning',
-  mismatch: 'danger',
-  error: 'danger',
-  'signing-in': 'neutral',
-  disconnected: 'neutral'
-} as const
-
-const STATE_LABEL: Record<OrgState, string> = {
-  connected: 'Connected',
-  expired: 'Expired',
-  mismatch: 'Mismatch',
-  error: 'Error',
-  'signing-in': 'Signing in',
-  disconnected: 'Signed out'
-}
 
 const PROBLEMS: Record<ProblemState, { tone: 'danger' | 'warning' | 'neutral'; retry: string; signOut: boolean }> = {
   mismatch: { tone: 'danger', retry: 'Try again', signOut: true },
@@ -211,29 +194,15 @@ function Header({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
         <Text weight="semibold" truncate>
           {`${current.org} / ${current.projectName}`}
         </Text>
-        <IconButton icon="settings" label="Azure DevOps settings" variant="ghost" size="sm" onPress={() => openSettings(org)} />
-      </Row>
-      <Row gap="sm" align="center" wrap>
-        <Text muted size="sm" truncate>
-          {current.teamName}
-        </Text>
-        {org.account ? (
-          <Text muted size="sm" truncate>
-            {org.state === 'connected' ? `signed in as ${org.account.uniqueName}` : `pinned to ${org.account.uniqueName}`}
-          </Text>
-        ) : null}
-        <Badge tone={STATE_TONE[org.state]}>{STATE_LABEL[org.state]}</Badge>
-      </Row>
-      {org.state === 'connected' ? (
-        <Row gap="sm" wrap>
-          <Button size="sm" variant="outline" onPress={() => openSprint(org)}>
-            Open sprint
-          </Button>
-          <Button size="sm" variant="outline" onPress={() => openBoard(org)}>
-            Open board
-          </Button>
+        <Row gap="none" align="center">
+          {org.state === 'connected' ? (
+            <IconButton icon="calendar" label="Open sprint" variant="ghost" size="sm" onPress={() => openSprint(org)} />
+          ) : (
+            <Badge tone={STATE_TONE[org.state]}>{STATE_LABEL[org.state]}</Badge>
+          )}
+          <IconButton icon="settings" label="Azure DevOps settings" variant="ghost" size="sm" onPress={() => openSettings(org)} />
         </Row>
-      ) : null}
+      </Row>
       {notice ? <Callout tone={notice.tone}>{notice.text}</Callout> : null}
     </Stack>
   )

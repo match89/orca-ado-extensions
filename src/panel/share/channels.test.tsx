@@ -92,7 +92,7 @@ test("a channel name over 100 characters can't be added", async () => {
   assert.equal(panel.find({ type: 'Text', text: 'Keep the channel name to 100 characters or fewer.' })?.props.tone, 'danger')
   await panel.submit({ label: 'Webhook URL' })
   assert.deepEqual(inputsTo(host, 'share.addChannel'), [])
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
 })
 
 test('Test shows sent (accepted)', async () => {
@@ -173,7 +173,7 @@ test('Back returns to the composer when it was open, else the list', async () =>
   await panel.type({ label: 'Channel name' }, 'Builds')
   await panel.type({ label: 'Webhook URL' }, SECRET)
   await panel.press({ type: 'Button', text: 'Add channel' })
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
   assert.deepEqual(
     panel.findAll({ type: 'Checkbox', label: /^Post to / }).map(box => [box.label, box.props.checked]),
@@ -185,9 +185,9 @@ test('Back returns to the composer when it was open, else the list', async () =>
   await panel.press({ type: 'Button', text: 'Share' })
   assert.deepEqual((requestsTo(host, 'share.send')[0]?.input as ShareRequest).destinations, [{ kind: 'copy' }])
 
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   await panel.press({ label: 'Teams channels' })
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.equal(panel.findAll({ type: 'Button', text: 'Share…' }).length, 1)
 })

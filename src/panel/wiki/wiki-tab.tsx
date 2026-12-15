@@ -1,9 +1,10 @@
-import { Box, Button, Callout, EmptyState, IconButton, Input, List, ListItem, read, Row, Select, set, Skeleton, Stack, Text, Tree, type OrcaNode } from 'orca'
+import { Box, Button, Callout, EmptyState, Input, List, ListItem, read, Row, Select, set, Skeleton, Stack, Text, Tree, type OrcaNode } from 'orca'
 import type { WikiLevel, WikiNode, WikiRef } from '../../shared/wiki'
 import type { OrgStatus } from '../../shared/types'
 import { COLLAPSE_ALL, EXPAND_ALL } from '../copy'
 import { cutLabel } from '../label'
 import { LoadFailure } from '../snapshot-parts'
+import { IconActions } from '../toolbar'
 import { Drafts } from './drafts'
 import { PageView } from './page-view'
 import {
@@ -83,9 +84,13 @@ function Header({ org }: { org: string }): OrcaNode {
             onSubmit={text => search(text)}
           />
         </Box>
-        <IconButton icon="collapse" label={COLLAPSE_ALL} variant="ghost" size="sm" disabled={unavailable} onPress={collapseAll} />
-        <IconButton icon="expand" label={EXPAND_ALL} variant="ghost" size="sm" disabled={unavailable} onPress={() => expandAll()} />
-        <IconButton icon="refresh" label="Refresh pages" variant="ghost" size="sm" disabled={unavailable} onPress={() => refreshTree()} />
+        <IconActions
+          actions={[
+            { icon: 'collapse', label: COLLAPSE_ALL, disabled: unavailable, onPress: collapseAll },
+            { icon: 'expand', label: EXPAND_ALL, disabled: unavailable, onPress: () => expandAll() },
+            { icon: 'refresh', label: 'Refresh pages', disabled: unavailable, onPress: () => refreshTree() }
+          ]}
+        />
       </Row>
       {notice ? <Callout tone="danger">{notice}</Callout> : null}
     </Stack>

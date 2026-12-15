@@ -94,7 +94,7 @@ test('the toolbar puts the scope controls in a first row, then Updated beside th
       { type: 'Text', props: { muted: true, size: 'xs' }, children: ['Updated ', { type: 'RelativeTime', props: { at: NOW } }] },
       {
         type: 'Row',
-        props: { gap: 'none' },
+        props: { gap: 'none', align: 'center' },
         children: [
           { type: 'IconButton', key: REFRESH_LABEL, props: { icon: 'refresh', label: REFRESH_LABEL, variant: 'ghost', size: 'xs', onPress: '[handler]' } },
           { type: 'IconButton', key: 'Collapse all', props: { icon: 'collapse', label: 'Collapse all', variant: 'ghost', size: 'xs', onPress: '[handler]' } },
@@ -119,7 +119,7 @@ test('a toolbar with no scope controls and no message is a single row with Updat
     ['Text', 'Row']
   )
   assert.deepEqual((childrenOf(bar)[0] as TreeSnapshot).props, { muted: true, size: 'xs' })
-  assert.deepEqual((childrenOf(bar)[1] as TreeSnapshot).props, { gap: 'none' })
+  assert.deepEqual((childrenOf(bar)[1] as TreeSnapshot).props, { gap: 'none', align: 'center' })
   assert.ok(panel.find({ type: 'RelativeTime' }))
   await closeCleanly(panel)
 })

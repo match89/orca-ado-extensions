@@ -129,7 +129,7 @@ Microsoft sign-in and network:
 
 - The admin guide against the real portal labels: every label it quotes, and whether step 5 is needed.
 - Orca's consent dialog for `login.microsoftonline.com`, and how often it asks.
-- The account picker on every sign-in, `signed in as <account>` once it finishes, and the browser tab's page.
+- The account picker on every sign-in, `Signed in as <account>` in the settings once it finishes, and the browser tab's page.
 - Safari, Chrome and Firefox reaching `http://localhost:<port>` while the plugin listens on `127.0.0.1`. A browser that tries only `::1` wouldn't reach it.
 - Whether Allow public client flows set to No gives `AADSTS7000218`, and which code a redirect under Web gives.
 - For each code in the troubleshooting, whether Microsoft sends it back to the plugin or shows it on its own page.

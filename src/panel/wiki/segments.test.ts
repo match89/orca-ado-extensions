@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { backLabel, pageSegments, type PageSegment } from './segments'
+import { parentLine, pageSegments, type PageSegment } from './segments'
 
 function assertTiles(markdown: string, segments: readonly PageSegment[]): void {
   const lines = markdown.split('\n')
@@ -133,10 +133,10 @@ test('a page whose link references and footnotes sit below a diagram keeps its l
   )
 })
 
-test("backLabel names the page's parent, or All pages for a top-level page", () => {
-  assert.equal(backLabel('/Home'), '‹ All pages')
-  assert.equal(backLabel('/Release process/Checklist'), '‹ Release process')
-  assert.equal(backLabel('/Release process/Checklist/Rollback'), '‹ Release process / Checklist')
-  assert.equal(backLabel('/'), '‹ All pages')
-  assert.equal(backLabel(''), '‹ All pages')
+test("parentLine names the page's parent, or All pages for a top-level page", () => {
+  assert.equal(parentLine('/Home'), 'In All pages')
+  assert.equal(parentLine('/Release process/Checklist'), 'In Release process')
+  assert.equal(parentLine('/Release process/Checklist/Rollback'), 'In Release process / Checklist')
+  assert.equal(parentLine('/'), 'In All pages')
+  assert.equal(parentLine(''), 'In All pages')
 })

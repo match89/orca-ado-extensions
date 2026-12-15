@@ -47,6 +47,7 @@ const callouts = () => panel.findAll({ type: 'Callout' }).map(callout => [callou
 
 const inside = (scope: TestElement, query: TestQuery) => panel.findAll(query).filter(item => item.path.startsWith(`${scope.path}/`))
 
+const BACK_BUTTON = { type: 'Button', text: '‹ Back' }
 const labelOf = (node: TreeSnapshot | string | undefined) => (typeof node === 'object' ? node.props?.label : undefined)
 
 function nodeWhere(match: (node: TreeSnapshot) => boolean): TreeSnapshot | undefined {
@@ -112,17 +113,19 @@ test('the header shows Back, Refresh and Open in Azure DevOps, the title, both l
   )
   assert.deepEqual(
     panel.findAll({ type: 'Badge' }).map(badge => [badge.text, badge.props.tone]),
-    [['Connected', 'success'], ['draft', 'neutral'], ['conflicts', 'danger'], ['You: Approved with suggestions', 'success']]
+    [['draft', 'neutral'], ['conflicts', 'danger'], ['You: Approved with suggestions', 'success']]
   )
-  const top = nodeWhere(node => node.type === 'Row' && labelOf(node.children?.[0]) === 'Back')
+  const top = nodeWhere(node => node.type === 'Row' && typeof node.children?.[0] === 'object' && node.children[0].type === 'Button')
   assert.ok(top, 'Back is the first thing in the header row')
   assert.deepEqual([top.props?.justify, top.props?.align], ['between', 'center'])
-  const shape = (node: TreeSnapshot | string): unknown => (typeof node === 'string' ? node : node.type === 'IconButton' ? labelOf(node) : [node.type, ...(node.children ?? []).map(shape)])
-  assert.deepEqual(shape(top), ['Row', 'Back', ['Row', 'Refresh', 'Open in Azure DevOps']])
+  const back = panel.find(BACK_BUTTON)
+  assert.deepEqual([back?.props.variant, back?.props.size], ['ghost', 'xs'])
+  const shape = (node: TreeSnapshot | string): unknown =>
+    typeof node === 'string' ? node : node.type === 'IconButton' ? labelOf(node) : node.type === 'Button' ? '‹ Back' : [node.type, ...(node.children ?? []).map(shape)]
+  assert.deepEqual(shape(top), ['Row', '‹ Back', ['Row', 'Refresh', 'Open in Azure DevOps']])
   assert.deepEqual(
-    ['Back', 'Refresh', 'Open in Azure DevOps'].map(label => panel.find({ type: 'IconButton', label })).map(item => [item?.props.icon, item?.props.variant, item?.props.size]),
+    ['Refresh', 'Open in Azure DevOps'].map(label => panel.find({ type: 'IconButton', label })).map(item => [item?.props.icon, item?.props.variant, item?.props.size]),
     [
-      ['close', 'ghost', 'xs'],
       ['refresh', 'ghost', 'xs'],
       ['open-external', 'ghost', 'xs']
     ]
@@ -158,7 +161,7 @@ test('the vote badge is success from 5 up, warning at -5 and danger at -10, and 
 test('Back returns to the list', async () => {
   const host = await open({ 'prs.snapshot': snapshotOf({ toReview: [prOf(4110, { title: REVIEW_TITLE })], toReviewCount: 1 }) })
   assert.equal(panel.find({ type: 'Collapsible' }), null)
-  await panel.press({ type: 'IconButton', label: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(heading(), undefined)
   assert.ok(panel.find({ type: 'Button', text: 'To review · 1' }))
   assert.equal(panel.persisted.workspace.openReview ?? null, null)
@@ -379,7 +382,7 @@ test('the armed instructions belong to their review', async () => {
   )
   await panel.press({ type: 'Button', text: 'Check out in Orca' })
   assert.equal(panel.find({ type: 'Callout' })?.props.title, 'Create the workspace in Orca')
-  await panel.press({ type: 'IconButton', label: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   await showToReview()
   await panel.press({ type: 'ListItem', label: 'Add the health endpoint' })
   assert.equal(heading(), 'Add the health endpoint')
@@ -395,7 +398,7 @@ test('the armed instructions show only while the posted arm is this pull request
   })
   const shown = () => panel.findAll({ type: 'Callout' }).some(callout => callout.props.title === 'Create the workspace in Orca')
   const reopen = async (title: string) => {
-    await panel.press({ type: 'IconButton', label: 'Back' })
+    await panel.press({ type: 'Button', text: '‹ Back' })
     await showToReview()
     await panel.press({ type: 'ListItem', label: title })
     assert.equal(heading(), title)
@@ -511,7 +514,7 @@ test('a review that fails to load shows the message with Try again and Back', as
   })
   assert.deepEqual(callouts(), [['danger', "That pull request no longer exists, or you can't see it."]])
   assert.equal(heading(), REVIEW_TITLE)
-  assert.ok(panel.find({ type: 'IconButton', label: 'Back' }))
+  assert.ok(panel.find({ type: 'Button', text: '‹ Back' }))
   assert.equal(panel.find({ type: 'Skeleton' }), null)
   assert.equal(panel.find({ type: 'Tabs', label: 'Pull request' }), null)
 
@@ -528,7 +531,7 @@ test('Back leaves a review that failed to load', async () => {
       throw hostError('action_failed', 'Azure DevOps is unreachable.')
     }
   })
-  await panel.press({ type: 'IconButton', label: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.ok(panel.find({ type: 'Button', text: 'To review · 1' }))
   assert.equal(panel.persisted.workspace.openReview ?? null, null)
 })
@@ -546,8 +549,8 @@ test('the review shows its title and a skeleton while it loads', async () => {
   assert.equal(panel.find({ type: 'Skeleton' })?.props.lines, 4)
   assert.equal(heading(), REVIEW_TITLE)
   assert.equal(panel.find({ type: 'Heading' })?.props.level, 2)
-  const back = panel.find({ type: 'IconButton', label: 'Back' })
-  assert.deepEqual([back?.props.icon, back?.props.variant, back?.props.size], ['close', 'ghost', 'xs'])
+  const back = panel.find({ type: 'Button', text: '‹ Back' })
+  assert.deepEqual([back?.props.variant, back?.props.size], ['ghost', 'xs'])
   assert.equal(panel.find({ type: 'Tabs', label: 'Pull request' }), null)
   loading.release(reviewOf())
   await pressing
@@ -1251,7 +1254,7 @@ test('closing the review forgets the selected file and the drafts', async () => 
   await panel.selectRows(FILES, [REDIRECT])
   await panel.type(FILE_BOX, 'Draft.')
   await panel.type({ type: 'Input', label: 'Filter files' }, 'redirect')
-  await panel.press({ type: 'IconButton', label: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   await showToReview()
   await panel.press({ type: 'ListItem', label: REVIEW_TITLE })
   await showSection('files')

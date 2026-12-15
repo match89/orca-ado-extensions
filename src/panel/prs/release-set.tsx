@@ -16,7 +16,7 @@ const optionsLine = (options: AutoCompleteOptions): string =>
 function PrRow({ org, pr, place }: { org: string; pr: PrSummary; place: PlaceChip }): OrcaNode {
   const where = placeChip(pr, place)
   const status = statusChip(pr)
-  const waiting = waitingOn(pr)
+  const waiting = [pr.contributed ? `by ${pr.createdBy.name}` : '', waitingOn(pr) ?? ''].filter(part => part !== '').join(' · ')
   return (
     <>
       <Row justify="between" align="center" gap="xs" wrap>
@@ -24,7 +24,7 @@ function PrRow({ org, pr, place }: { org: string; pr: PrSummary; place: PlaceChi
           <Link href={pr.url}>{`!${pr.prId}`}</Link>
           <Text size="sm">{`→ ${pr.target}`}</Text>
           {where ? <Badge tone={where.tone}>{where.text}</Badge> : null}
-          {pr.contributed ? <Badge tone="neutral">{`contributed · by ${pr.createdBy.name}`}</Badge> : null}
+          {pr.contributed ? <Badge tone="neutral">contributed</Badge> : null}
         </Box>
         <Box direction="row" gap="xs" align="center" shrink={false}>
           {status ? <Badge tone={status.tone}>{status.text}</Badge> : null}

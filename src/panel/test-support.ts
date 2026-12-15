@@ -10,6 +10,7 @@ import { snapshotOf } from './prs/fixtures'
 import { reviewOf } from './prs/review/fixtures'
 
 export const SETTINGS = { label: 'Azure DevOps settings' }
+export const OPEN_SPRINT = { label: 'Open sprint' }
 
 export const PROJECTS = [
   { id: 'proj-web', name: 'Web' },

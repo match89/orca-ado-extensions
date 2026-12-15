@@ -120,7 +120,9 @@
       .small { font-size: 12px; margin: 0; }
       .dialog-head { position: sticky; top: -16px; z-index: 1; display: flex; flex-direction: column; gap: 10px; margin: -16px -16px 0; padding: 16px 16px 10px; border-bottom: 1px solid var(--orca-border); background: var(--orca-card); }
       .dialog-actions { position: sticky; bottom: -16px; z-index: 1; margin: auto -16px -16px; padding: 10px 16px 16px; border-top: 1px solid var(--orca-border); background: var(--orca-card); display: flex; justify-content: flex-end; gap: 8px; }
-      .dialog-actions .icon:first-child { margin-right: auto; }
+      .dialog-chrome { flex: 1; display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px; min-width: 0; }
+      .dialog-chrome .tag-list { min-width: 0; }
+      .dialog-icons { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
       .slot { display: contents; }
       .button:disabled { opacity: 0.5; cursor: default; }

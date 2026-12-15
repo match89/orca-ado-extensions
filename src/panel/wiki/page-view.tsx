@@ -1,21 +1,23 @@
-import { Box, Button, Callout, Heading, IconButton, Link, Markdown, read, Row, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { Box, Button, Callout, Markdown, read, Row, Skeleton, Stack, Text, type OrcaNode } from 'orca'
 import { draftKey, type WikiPage } from '../../shared/wiki'
-import { counted, OPEN_IN_TAB } from '../copy'
+import { counted, OPEN_IN_ADO, OPEN_IN_TAB } from '../copy'
 import { cutLabel } from '../label'
 import { LoadFailure } from '../snapshot-parts'
-import { backLabel, pageSegments, type PageSegment } from './segments'
+import { SubviewHeader } from '../subview'
+import type { ToolAction } from '../toolbar'
+import { pageSegments, parentLine, type PageSegment } from './segments'
 import { closePage, edit, isRunning, linkKey, loadedPage, loadPageWhenIdle, openInTab, openLink, openPage, outcomeOf, pageLoad, readKey, reloadPage } from './state'
 
 const openable = (url: string): boolean => /^https?:\/\//i.test(url) && url.length <= 2048
 
-function Title({ title, path }: { title: string; path: string }): OrcaNode {
+function Title({ title, path, actions = [], children }: { title: string; path: string; actions?: ToolAction[]; children?: OrcaNode }): OrcaNode {
   return (
-    <Stack gap="xs">
-      <Row>
-        <Link onPress={closePage}>{backLabel(path)}</Link>
-      </Row>
-      <Heading level={1}>{title}</Heading>
-    </Stack>
+    <SubviewHeader title={title} onBack={closePage} actions={actions}>
+      <Text muted size="xs">
+        {cutLabel(parentLine(path))}
+      </Text>
+      {children}
+    </SubviewHeader>
   )
 }
 
@@ -39,20 +41,19 @@ function Header({ page, loading }: { page: WikiPage; loading: boolean }): OrcaNo
   const edited = page.editable ? outcomeOf(editKey) : undefined
   const tabbed = outcomeOf(readKey(page))
   const linked = outcomeOf(linkKey(page))
+  const actions: ToolAction[] = [
+    { icon: 'refresh', label: 'Refresh', disabled: loading, onPress: reloadPage },
+    ...(openable(page.url) ? [{ icon: 'open-external' as const, label: OPEN_IN_ADO, onPress: () => openLink(page, page.url) }] : [])
+  ]
   return (
-    <Stack gap="xs">
-      <Title title={page.title} path={page.path} />
-      <Row justify="between" align="center">
-        <Row gap="xs" align="center" wrap>
-          <OpenInTab page={page} primary />
-          {page.editable ? (
-            <Button size="xs" variant="outline" icon="edit" disabled={isRunning(editKey)} onPress={() => edit(page)}>
-              Edit in Orca
-            </Button>
-          ) : null}
-          {openable(page.url) ? <IconButton icon="globe" label="Open in Azure DevOps" size="xs" variant="ghost" onPress={() => openLink(page, page.url)} /> : null}
-        </Row>
-        <IconButton icon="refresh" label="Refresh" size="xs" variant="ghost" disabled={loading} onPress={reloadPage} />
+    <Title title={page.title} path={page.path} actions={actions}>
+      <Row gap="xs" align="center" wrap>
+        <OpenInTab page={page} primary />
+        {page.editable ? (
+          <Button size="xs" variant="outline" icon="edit" disabled={isRunning(editKey)} onPress={() => edit(page)}>
+            Edit in Orca
+          </Button>
+        ) : null}
       </Row>
       {edited?.status === 'opened' || edited?.status === 'refused' ? (
         <Callout tone={edited.status === 'opened' ? 'accent' : 'danger'}>{edited.message}</Callout>
@@ -64,7 +65,7 @@ function Header({ page, loading }: { page: WikiPage; loading: boolean }): OrcaNo
           {page.notice}
         </Text>
       ) : null}
-    </Stack>
+    </Title>
   )
 }
 

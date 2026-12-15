@@ -1,4 +1,5 @@
-import { atom, Box, Button, Callout, Heading, Input, plugin, read, Row, set, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { atom, Box, Button, Callout, Input, plugin, read, Row, set, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { SubviewHeader } from '../subview'
 import { messageOf } from '../../shared/messages'
 import { CHANNEL_NAME_TOO_LONG, MAX_CHANNEL_NAME } from '../../shared/share/limits'
 import type { Channel } from '../../shared/share/types'
@@ -193,7 +194,7 @@ export function Channels(): OrcaNode {
   const loaded = read(listing)
   return (
     <Stack gap="md">
-      <Heading level={2}>Teams channels</Heading>
+      <SubviewHeader title="Teams channels" onBack={closeChannels} />
       <Text size="sm" muted>
         {HELP}
       </Text>
@@ -201,11 +202,6 @@ export function Channels(): OrcaNode {
       {loaded.status === 'failed' ? <LoadFailure message={loaded.message} onRetry={loadChannels} /> : null}
       {loaded.status === 'ready' ? shownChannels().map(channel => <ChannelRow key={channel.id} channel={channel} />) : null}
       <AddChannel />
-      <Row gap="sm">
-        <Button variant="ghost" onPress={closeChannels}>
-          Back
-        </Button>
-      </Row>
     </Stack>
   )
 }

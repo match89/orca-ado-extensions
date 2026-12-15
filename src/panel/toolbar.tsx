@@ -74,6 +74,17 @@ export function Segmented<V extends string>({ label, value, options, onChange }:
   )
 }
 
+/** The small ghost icon buttons every tab and sub-view puts on the right of its toolbar. */
+export function IconActions({ actions }: { actions: readonly ToolAction[] }): OrcaNode {
+  return (
+    <Row gap="none" align="center">
+      {actions.map(action => (
+        <IconButton key={action.label} icon={action.icon} label={action.label} variant="ghost" size="xs" disabled={action.disabled} onPress={action.onPress} />
+      ))}
+    </Row>
+  )
+}
+
 export function TabToolbar({ left, actions, updatedAt, message, stale }: TabToolbarProps): OrcaNode {
   return (
     <Stack gap="xs">
@@ -86,11 +97,7 @@ export function TabToolbar({ left, actions, updatedAt, message, stale }: TabTool
         <Text muted size="xs">
           Updated <RelativeTime at={updatedAt} />
         </Text>
-        <Row gap="none">
-          {actions.map(action => (
-            <IconButton key={action.label} icon={action.icon} label={action.label} variant="ghost" size="xs" disabled={action.disabled} onPress={action.onPress} />
-          ))}
-        </Row>
+        <IconActions actions={actions} />
       </Row>
       <SnapshotMessage message={message} stale={stale} />
     </Stack>

@@ -1,7 +1,9 @@
-import { atom, Button, Callout, Heading, plugin, read, Row, Select, Separator, set, Spinner, Stack, Text, type OrcaNode } from 'orca'
+import { atom, Badge, Button, Callout, plugin, read, Row, Select, Separator, set, Spinner, Stack, Text, type OrcaNode } from 'orca'
+import { SubviewHeader } from './subview'
 import type { Link, LinkedOrcaProject } from '../shared/links'
 import type { OrgStatus } from '../shared/types'
 import { link, LinkError, unlink } from './link'
+import { STATE_LABEL, STATE_TONE } from './org-state'
 import { SuggestMoves, followRulesTeam, resetRules } from './nudge-rules'
 import { actionError, busy, linkOf, linkState, LONG_WAIT, messageOf, view, type Busy } from './state'
 
@@ -154,18 +156,21 @@ export function OrgSettings({ org, project, current }: { org: OrgStatus; project
   const confirming = read(confirmingRemove)
   return (
     <Stack gap="md">
-      <Row align="center" gap="sm">
-        <Button variant="ghost" size="sm" onPress={leaveSettings}>
-          Back
-        </Button>
-        <Heading level={3}>Azure DevOps settings</Heading>
-      </Row>
+      <SubviewHeader title="Azure DevOps settings" onBack={leaveSettings} />
       {error ? <Callout tone="danger">{error}</Callout> : null}
       <LinkError />
       <LinkSection project={project} current={current} org={org} />
       {org.state === 'connected' ? <SuggestMoves org={org} /> : null}
       <Separator />
-      <Text weight="semibold">{`Organization ${org.org}`}</Text>
+      <Row justify="between" align="center" gap="sm">
+        <Text weight="semibold" truncate>{`Organization ${org.org}`}</Text>
+        <Badge tone={STATE_TONE[org.state]}>{STATE_LABEL[org.state]}</Badge>
+      </Row>
+      {org.account ? (
+        <Text muted size="sm" truncate>
+          {org.state === 'connected' ? `Signed in as ${org.account.uniqueName}` : `Pinned to ${org.account.uniqueName}`}
+        </Text>
+      ) : null}
       <Text muted size="sm">
         {org.tokenStore.kind === 'az-profile' ? `Tokens: ${org.tokenStore.path}` : "Tokens: Orca's encrypted secrets"}
       </Text>

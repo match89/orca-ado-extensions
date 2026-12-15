@@ -291,7 +291,7 @@ test('settings for another org open with Suggest moves closed and empty', async 
   await panel.toggle(SUGGEST_MOVES)
   assert.deepEqual(branchValues(), ['uat'])
 
-  await panel.press({ text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   await switchOrg(panel, 'fabrikam', ALPHA)
   await panel.press(SETTINGS)
   assert.equal(panel.find(SUGGEST_MOVES)?.props?.open, false)
@@ -330,7 +330,7 @@ async function staleLoad(finishStale: (held: ReturnType<typeof deferred<Held>>) 
   await during(panel.toggle(SUGGEST_MOVES))
   assert.ok(loadingRules())
 
-  await during(panel.press({ text: 'Back' }))
+  await during(panel.press({ type: 'Button', text: '‹ Back' }))
   await during(panel.press(SETTINGS))
   await during(panel.toggle(SUGGEST_MOVES))
   assert.equal(started, 2)

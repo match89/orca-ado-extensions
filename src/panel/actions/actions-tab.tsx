@@ -24,6 +24,7 @@ import type { ActionFileRow, SetupOverview } from "../../shared/setup";
 import { START_LABELS } from "../../shared/start-flow";
 import { HandbackSection } from "./handback-section";
 import { messageOf } from "../state";
+import { IconActions } from "../toolbar";
 import {
   busy,
   loadOverview,
@@ -334,16 +335,17 @@ export function ActionsTab({ org, project }: { org: string; project: { id: strin
   const loaded = read(overviews)[overviewKey(org, project.id)];
   return (
     <Stack gap="md">
-      <Row gap="sm" align="center" justify="between">
-        <Text weight="semibold">{project.name}</Text>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={read(busy)}
-          onPress={() => loadOverview(org, project.id)}
-        >
-          Refresh
-        </Button>
+      <Row align="center" justify="end">
+        <IconActions
+          actions={[
+            {
+              icon: "refresh",
+              label: "Refresh",
+              disabled: read(busy),
+              onPress: () => loadOverview(org, project.id),
+            },
+          ]}
+        />
       </Row>
       {!loaded || loaded.status === "loading" ? (
         <Skeleton lines={4} />

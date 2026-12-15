@@ -2,8 +2,6 @@ import {
   Badge,
   Button,
   Callout,
-  Heading,
-  IconButton,
   List,
   ListItem,
   Markdown,
@@ -25,7 +23,9 @@ import { ActionsSection } from '../../actions/actions-section'
 import { HandbackSection } from '../../actions/handback-section'
 import { MAX_REVIEW_COMMENT, VOTE_BUTTON, VOTE_VALUE, votePhrase, type PrReview, type VoteChoice } from '../../../shared/reviews'
 import type { OrgStatus } from '../../../shared/types'
+import { OPEN_IN_ADO } from '../../copy'
 import { cutLabel } from '../../label'
+import { SubviewHeader } from '../../subview'
 import { LoadFailure, SnapshotMessage } from '../../snapshot-parts'
 import { openPr, reviewNotice } from '../state'
 import { FilesSection } from './files'
@@ -70,15 +70,14 @@ function Header({ review }: { review: PrReview }): OrcaNode {
   const notice = read(reviewNotice)
   const reload = read(reviewLoad)
   return (
-    <Stack gap="xs">
-      <Row justify="between" align="center" gap="xs">
-        <IconButton icon="close" label="Back" variant="ghost" size="xs" onPress={() => closeReview()} />
-        <Row gap="none" align="center">
-          <IconButton icon="refresh" label="Refresh" variant="ghost" size="xs" disabled={reload.status === 'loading'} onPress={() => refreshReview()} />
-          <IconButton icon="open-external" label="Open in Azure DevOps" variant="ghost" size="xs" onPress={() => openPr(pr.url)} />
-        </Row>
-      </Row>
-      <Heading level={2}>{pr.title}</Heading>
+    <SubviewHeader
+      title={pr.title}
+      onBack={closeReview}
+      actions={[
+        { icon: 'refresh', label: 'Refresh', disabled: reload.status === 'loading', onPress: refreshReview },
+        { icon: 'open-external', label: OPEN_IN_ADO, onPress: () => openPr(pr.url) }
+      ]}
+    >
       <Text muted size="xs">
         {`Pull Request ${pr.prId} · ${pr.repoName} · ${pr.source} → ${pr.target}`}
       </Text>
@@ -98,7 +97,7 @@ function Header({ review }: { review: PrReview }): OrcaNode {
       {notice ? <Callout tone="danger">{notice}</Callout> : null}
       <SnapshotMessage message={review.message} stale={false} />
       {reload.status === 'failed' ? <Callout tone="danger">{reload.message}</Callout> : null}
-    </Stack>
+    </SubviewHeader>
   )
 }
 
@@ -229,10 +228,7 @@ export function ReviewView({ org }: { org: OrgStatus }): OrcaNode {
     const status = read(reviewLoad)
     return (
       <Stack gap="md">
-        <Row>
-          <IconButton icon="close" label="Back" variant="ghost" size="xs" onPress={() => closeReview()} />
-        </Row>
-        <Heading level={2}>{open.title}</Heading>
+        <SubviewHeader title={open.title} onBack={closeReview} />
         {status.status === 'failed' ? <LoadFailure message={status.message} onRetry={reloadReview} /> : <Skeleton lines={4} label="Loading the pull request" />}
       </Stack>
     )

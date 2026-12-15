@@ -41,7 +41,7 @@ The links chain: if one pull request shares a branch with a second, and the seco
 A set is one card:
 
 - Its title is the title of its lowest-numbered pull request. A muted line under it gives the source branch. When the set's pull requests have different source branches that share a prefix of at least 4 characters, the line shows the prefix and `*`, such as `feature/login-*`. Otherwise it reads `3 branches`.
-- Each pull request is a row: `!N` as a link, `→ target`, the place chip when the group needs one (see Projects and repositories), `contributed · by <name>` when someone else created it, and one status chip.
+- Each pull request is a row: `!N` as a link, `→ target`, the place chip when the group needs one (see Projects and repositories), **contributed** when someone else created it, and one status chip. Under a contributed row, a muted line names its author, `by <name>`, followed by who it waits for.
 - A set shows every row that isn't merged and the first 2 merged pull requests. The others fold into `+ N merged · show`. Press it to see them, and **Hide merged** to fold them again.
 - The buttons are **Share…** first, then **Approve** and **Auto-complete**. These two show only when a pull request in the set still needs them.
 
@@ -129,7 +129,7 @@ Channels are shared by all your organisations. Which ones you post to is remembe
 
 ## Reviewing a pull request
 
-Click a row in **To review** or **Reviewed by you** to open the review in the PRs tab. **Back** returns to the list. At the right of the same row are two icon buttons: **Refresh** reads the pull request again, and **Open in Azure DevOps** opens it on the website. The tab remembers which review is open.
+Click a row in **To review** or **Reviewed by you** to open the review in the PRs tab. **‹ Back**, at the top left, returns to the list. At the right of the same row are two icon buttons: **Refresh** reads the pull request again, and **Open in Azure DevOps** opens it on the website. The tab remembers which review is open.
 
 The header shows the title as a heading, then `Pull Request N`, the repository, the source and target branches, who opened it and when, and when it was loaded. Chips show `draft`, `conflicts` and your own vote. Under the header are the vote buttons, **Check out in Orca** and three sections:
 

@@ -12,6 +12,7 @@ import {
   org,
   PROJECTS,
   requestsTo,
+  OPEN_SPRINT,
   SETTINGS,
   switchOrg,
   UNLINKED
@@ -67,7 +68,7 @@ test('an unlinked Orca project with no orgs offers to sign in, and setup has a w
   assert.equal(panel.find({ label: 'Personal access token' }), null)
   assert.ok(panel.find({ text: 'Connect' }))
 
-  await panel.press({ text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.ok(panel.find({ type: 'Heading', text: 'Link web to Azure DevOps' }))
 })
 
@@ -202,7 +203,7 @@ test('a failed first connect shows setup even while other orgs remain', async ()
   assert.equal(panel.find({ type: 'Callout' })?.text, 'Azure DevOps rejected the credentials.')
   assert.equal(panel.valueOf({ label: 'Organization' }), 'https://dev.azure.com/fabrikam')
   assert.equal(panel.valueOf({ label: 'Sign in with' }), 'pat')
-  assert.ok(panel.find({ text: 'Back' }))
+  assert.ok(panel.find({ type: 'Button', text: '‹ Back' }))
 })
 
 test('a sign-in under way shows above the link screen with the browser hint and token location', async () => {
@@ -325,14 +326,12 @@ test('an error state offers to reconnect or sign out', async () => {
   assert.ok(panel.find({ text: 'Sign out' }))
 })
 
-test('connected shows the linked project, team and who is signed in, a success badge and the four tabs', async () => {
+test('connected shows the linked project on one row with the sprint and settings icons, and the four tabs', async () => {
   await open([org('contoso')])
   assert.ok(panel.find({ text: 'contoso / Fabrikam Web' }))
-  assert.ok(panel.find({ text: 'Web Team' }))
-  assert.ok(panel.find({ text: 'signed in as ada@contoso.com' }))
-  const badge = panel.find({ type: 'Badge' })
-  assert.equal(badge?.props?.tone, 'success')
-  assert.equal(badge?.text, 'Connected')
+  assert.ok(panel.find(OPEN_SPRINT))
+  assert.equal(panel.find({ text: /signed in as/i }), null)
+  assert.equal(panel.find({ type: 'Badge' }), null)
   assert.equal(panel.find({ type: 'Select', label: 'Organization' }), null)
   assert.ok(panel.find(SETTINGS))
   assert.equal(panel.find({ label: 'Add organization' }), null)
@@ -348,23 +347,18 @@ test('connected shows the linked project, team and who is signed in, a success b
   assert.ok(summaryText().includes('EmptyState "No wikis"'))
 })
 
-test('Open sprint and Open board open the linked team\'s sprint and board in full tabs', async () => {
-  const host = await open([org('contoso')], {
-    'sprint.open': { opened: true },
-    'work.openBoard': { opened: false, message: 'This team has no board.' }
-  })
-  await panel.press({ type: 'Button', text: 'Open sprint' })
+test('the calendar icon opens the linked team\'s sprint in a full tab, or says why not', async () => {
+  const host = await open([org('contoso')], { 'sprint.open': { opened: false, message: 'This team has no sprint.' } })
+  assert.equal(panel.find({ text: 'Open board' }), null)
+  await panel.press(OPEN_SPRINT)
   assert.deepEqual(requestsTo(host, 'sprint.open').map(call => call.input), [{ org: 'contoso', projectId: LINKED_TARGET.projectId, teamId: LINKED_TARGET.teamId }])
-  assert.equal(panel.find({ text: 'This team has no board.' }), null)
-  await panel.press({ type: 'Button', text: 'Open board' })
-  assert.deepEqual(requestsTo(host, 'work.openBoard').map(call => call.input), [{ org: 'contoso' }])
-  assert.ok(panel.find({ type: 'Callout', text: 'This team has no board.' }))
+  assert.ok(panel.find({ type: 'Callout', text: 'This team has no sprint.' }))
 })
 
-test('the editors can\'t be opened while signed out', async () => {
+test('the sprint can\'t be opened while signed out, and the header says so', async () => {
   await open([org('contoso', { state: 'disconnected', message: 'Signed out.' })])
-  assert.equal(panel.find({ text: 'Open sprint' }), null)
-  assert.equal(panel.find({ text: 'Open board' }), null)
+  assert.equal(panel.find(OPEN_SPRINT), null)
+  assert.equal(panel.find({ type: 'Badge' })?.text, 'Signed out')
 })
 
 test('a tab saved before Work and Sprint went away shows Pipelines', async () => {
@@ -373,7 +367,7 @@ test('a tab saved before Work and Sprint went away shows Pipelines', async () =>
   assert.equal(panel.find({ type: 'Tabs' })?.props?.value, 'pipelines')
 })
 
-test('the hub names the pinned account when the org is expired, mismatched or signed out', async () => {
+test('settings name the pinned account when the org is expired, mismatched or signed out', async () => {
   const states: Partial<OrgStatus>[] = [
     { state: 'expired', message: 'Your sign-in expired. Reconnect to continue.' },
     { state: 'mismatch', message: 'Signed in as grace@contoso.com, but this org is pinned to ada@contoso.com.' },
@@ -381,12 +375,14 @@ test('the hub names the pinned account when the org is expired, mismatched or si
   ]
   for (const over of states) {
     await open([org('contoso', over)])
-    assert.ok(panel.find({ text: 'pinned to ada@contoso.com' }), over.state)
-    assert.equal(panel.find({ text: /^signed in as/ }), null, over.state)
+    await panel.press(SETTINGS)
+    assert.ok(panel.find({ text: 'Pinned to ada@contoso.com' }), over.state)
+    assert.equal(panel.find({ text: /^Signed in as/ }), null, over.state)
     await closeCleanly(panel)
   }
   await open([org('contoso', { state: 'disconnected', account: null })])
-  assert.equal(panel.find({ text: /^pinned to/ }), null, 'nothing pinned, nothing named')
+  await panel.press(SETTINGS)
+  assert.equal(panel.find({ text: /^Pinned to/ }), null, 'nothing pinned, nothing named')
 })
 
 test('the chosen tab persists per workspace', async () => {
@@ -398,12 +394,13 @@ test('the chosen tab persists per workspace', async () => {
 
 test('the hub follows the link of the focused workspace and remembers no org of its own', async () => {
   await open([org('contoso'), org('fabrikam')])
-  assert.ok(panel.find({ text: 'signed in as ada@contoso.com' }))
+  assert.ok(panel.find({ text: 'contoso / Fabrikam Web' }))
 
   await switchOrg(panel, 'fabrikam', { projectId: 'proj-boards', projectName: 'Boards', teamId: 'team-ops', teamName: 'Ops' })
   assert.ok(panel.find({ text: 'fabrikam / Boards' }))
-  assert.ok(panel.find({ text: 'Ops' }))
-  assert.ok(panel.find({ text: 'signed in as ada@fabrikam.com' }))
+  await panel.press(SETTINGS)
+  assert.ok(panel.find({ text: 'Signed in as ada@fabrikam.com' }))
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.persisted.plugin.activeOrg, undefined)
 
   await panel.post('links.changed', UNLINKED)
@@ -538,7 +535,7 @@ test('Sign in to another organization opens setup and Back returns to the link s
   await panel.press({ type: 'Button', text: 'Sign in to another organization' })
   assert.equal(panel.valueOf({ label: 'Organization' }), '')
   assert.ok(summaryText().includes('Connect Azure DevOps'))
-  await panel.press({ text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.ok(panel.find({ type: 'Heading', text: 'Link web to Azure DevOps' }))
 })
 
@@ -619,8 +616,8 @@ test('settings show the link and save another team', async () => {
   await panel.select({ label: 'Team' }, 'team-qa')
   assert.deepEqual(sent, [{ orcaProjectId: ORCA_PROJECT.id, org: 'contoso', projectId: 'proj-web', teamId: 'team-qa' }])
   assert.equal(panel.valueOf({ label: 'Team' }), 'team-qa')
-  await panel.press({ text: 'Back' })
-  assert.ok(panel.find({ text: 'QA' }))
+  await panel.press({ type: 'Button', text: '‹ Back' })
+  assert.ok(panel.find(OPEN_SPRINT))
 })
 
 test('a linked team missing from the list still shows as chosen', async () => {
@@ -755,7 +752,7 @@ test('a failed remove of the last org still shows why once the org is gone', asy
 test('settings has a way back', async () => {
   await open([org('contoso')], settingsRequests)
   await panel.press(SETTINGS)
-  await panel.press({ text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.ok(panel.find({ type: 'Tabs' }))
 })
 
@@ -773,7 +770,7 @@ test('Remove organization asks for a second press before it removes anything', a
   assert.equal(panel.find({ text: 'Confirm remove' }), null)
 
   await panel.press({ text: 'Remove organization' })
-  await panel.press({ text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   await panel.press(SETTINGS)
   assert.ok(panel.find({ text: 'Remove organization' }))
 })
@@ -937,10 +934,10 @@ test('Open sign-in page is disabled while Cancel is working', async () => {
 
 test("a connected Microsoft org shows signed in as its account and its tokens in Orca's secrets", async () => {
   await open([microsoft()], settingsRequests)
-  assert.ok(panel.find({ text: 'signed in as ada@contoso.com' }))
-  assert.equal(panel.find({ type: 'Badge' })?.text, 'Connected')
   assert.equal(panel.find(OPEN_SIGN_IN), null)
   await panel.press(SETTINGS)
+  assert.ok(panel.find({ text: 'Signed in as ada@contoso.com' }))
+  assert.equal(panel.find({ type: 'Badge' })?.text, 'Connected')
   assert.ok(panel.find({ text: "Tokens: Orca's encrypted secrets" }))
 })
 

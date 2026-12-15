@@ -1,8 +1,9 @@
-import { Button, Callout, Checkbox, CodeView, Heading, Markdown, read, Row, Skeleton, Stack, Text, Textarea, type OrcaNode } from 'orca'
+import { Button, Callout, Checkbox, CodeView, Markdown, read, Row, Skeleton, Stack, Text, Textarea, type OrcaNode } from 'orca'
 import { MAX_INTRO, TOO_MANY_ITEMS } from '../../shared/share/limits'
 import { toMarkdown } from '../../shared/share/message'
 import type { ShareResult } from '../../shared/share/types'
 import { LoadFailure } from '../snapshot-parts'
+import { SubviewHeader } from '../subview'
 import { openChannels } from './channels'
 import { PeoplePicker } from './people-picker'
 import { retryLink, sending, share } from './send'
@@ -190,9 +191,6 @@ function Form({ input }: { input: ComposerInput }): OrcaNode {
         <Button disabled={!plan.ready || read(sending)} onPress={share}>
           {read(sending) ? 'Sharing…' : 'Share'}
         </Button>
-        <Button variant="ghost" onPress={closeComposer}>
-          Back
-        </Button>
       </Row>
       <Results />
     </Stack>
@@ -206,20 +204,15 @@ export function Composer(): OrcaNode {
   if (loaded.status === 'ready') {
     return (
       <Stack gap="md">
-        <Heading level={2}>{input.title}</Heading>
+        <SubviewHeader title={input.title} onBack={closeComposer} />
         <Form input={input} />
       </Stack>
     )
   }
   return (
     <Stack gap="md">
-      <Heading level={2}>{input.title}</Heading>
+      <SubviewHeader title={input.title} onBack={closeComposer} />
       {loaded.status === 'loading' ? <Skeleton lines={4} label="Loading share options" /> : <LoadFailure message={loaded.message} onRetry={retryPrefs} />}
-      <Row gap="sm">
-        <Button variant="ghost" onPress={closeComposer}>
-          Back
-        </Button>
-      </Row>
     </Stack>
   )
 }

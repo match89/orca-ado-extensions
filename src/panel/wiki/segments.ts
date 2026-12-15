@@ -37,9 +37,10 @@ export function pageSegments(markdown: string): PageSegment[] {
   return parts.map(part => ('kind' in part ? part : markdownSegment(lines, fenced, part, definitions)))
 }
 
-export function backLabel(path: string): string {
+/** Where the page sits, such as `In Release process / Checklist`, or `In All pages` for a top-level page. */
+export function parentLine(path: string): string {
   const parents = path.split('/').filter(part => part !== '').slice(0, -1)
-  return `‹ ${parents.length === 0 ? ALL_PAGES : parents.join(' / ')}`
+  return `In ${parents.length === 0 ? ALL_PAGES : parents.join(' / ')}`
 }
 
 function fencedLines(lines: readonly string[], diagrams: ReadonlyMap<number, MermaidBlock>): boolean[] {

@@ -4,6 +4,7 @@ export const ALL_REPOS = 'All repos'
 export const ACROSS_PROJECTS = 'Across projects'
 export const ACROSS_REPOS = 'Across repos'
 export const OPEN_IN_TAB = 'Open in tab'
+export const OPEN_IN_ADO = 'Open in Azure DevOps'
 export const CHOOSE_ALL = 'Choose All repos to see everything.'
 
 export function counted(count: number, one: string, many: string): string {

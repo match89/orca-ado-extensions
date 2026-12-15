@@ -1013,7 +1013,7 @@ test('settings hide the Pipelines surface and closing the panel does too', async
     { surface: 'pipelines', org: 'contoso', visible: true },
     { surface: 'pipelines', org: 'contoso', visible: false }
   ])
-  await panel.press({ text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(inputsTo(host, 'ui.visibility').length, 3)
   await panel.unmount()
   assert.deepEqual(inputsTo(host, 'ui.visibility').slice(3), [{ surface: 'pipelines', org: 'contoso', visible: false }])
@@ -1058,7 +1058,7 @@ test('Share for approval shows only on a waiting run and shares every waiting ap
     ]
   )
   assert.deepEqual(ids(), [])
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.deepEqual(ids(), [24, 22, 21, 25, 23])
 })
 
@@ -1085,7 +1085,7 @@ test('Share for approval suggests the approvers who are people, once each, apart
 
 test('the toolbar has a Teams channels button that opens the manager and Back returns to the runs', async () => {
   const host = await open(runsSnapshotOf({ runs: [runOf(41)] }), { 'share.channels': [] })
-  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Watch', 'Open in Azure DevOps', 'Azure DevOps settings'].includes(button.label ?? ''))
+  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Watch', 'Open in Azure DevOps', 'Open sprint', 'Azure DevOps settings'].includes(button.label ?? ''))
   assert.deepEqual(
     toolbar.map(button => [button.label, button.props.icon, button.props.variant, button.props.size]),
     [
@@ -1099,7 +1099,7 @@ test('the toolbar has a Teams channels button that opens the manager and Back re
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Teams channels')
   assert.deepEqual(inputsTo(host, 'share.channels'), [{}])
   assert.deepEqual(ids(), [])
-  await panel.press({ type: 'Button', text: 'Back' })
+  await panel.press({ type: 'Button', text: '‹ Back' })
   assert.deepEqual(ids(), [41])
 })
 

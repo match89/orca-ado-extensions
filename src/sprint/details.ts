@@ -1,6 +1,7 @@
 import { messageOf } from '../shared/messages'
 import type { SprintItemChanges, SprintItemDetail } from '../shared/sprints'
 import type { Assignee } from '../shared/work'
+import { icon, openIcon, type IconName } from '../board/icons'
 import { itemRequests } from '../board/item-requests'
 import { renderRich } from '../board/rich-text'
 import type { SprintRef } from './ref'
@@ -18,6 +19,18 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?
   const node = document.createElement(tag)
   if (className) node.className = className
   if (text !== undefined) node.textContent = text
+  return node
+}
+
+const OPEN_IN_ADO = 'Open in Azure DevOps'
+
+function iconButton(label: string, name: IconName, onPress: () => void): HTMLButtonElement {
+  const node = el('button', 'icon-button')
+  node.type = 'button'
+  node.title = label
+  node.setAttribute('aria-label', label)
+  node.append(icon(name))
+  node.addEventListener('click', onPress)
   return node
 }
 
@@ -199,9 +212,21 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
     node.addEventListener('click', onPress)
     return node
   }
-  const openLink = button('Open in Azure DevOps', 'icon', () => host.openExternal(fallbackUrl))
+  // Same icons, in the same place, as the board's item panel.
+  const chrome = (url: string, ...before: HTMLElement[]) => {
+    const row = el('div', 'dialog-chrome')
+    const icons = el('div', 'dialog-icons')
+    icons.append(openIcon(url, OPEN_IN_ADO, host.openExternal), iconButton('Close', 'close', close))
+    row.append(...before, icons)
+    return row
+  }
+  const pending = (message: HTMLElement) => {
+    const top = el('div', 'dialog-top')
+    top.append(el('div', 'meta heading', `#${id}`), chrome(fallbackUrl))
+    dialog.replaceChildren(top, message)
+  }
 
-  dialog.append(el('p', 'muted', `Loading #${id}…`), footer(openLink, button('Close', 'icon', close)))
+  pending(el('p', 'muted', `Loading #${id}…`))
 
   const render = (detail: SprintItemDetail) => {
     const members = [...host.members()]
@@ -271,7 +296,7 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
     heading.classList.add('heading')
     heading.append(typeIcon(detail.type), el('span', '', `${detail.type} #${detail.id}`))
     const top = el('div', 'dialog-top')
-    top.append(heading, tags.node)
+    top.append(heading, chrome(detail.url || fallbackUrl, tags.node))
     const head = el('div', 'dialog-head')
     head.append(alert, top, title)
     const main = el('div', 'dialog-main')
@@ -284,7 +309,7 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
     side.append(work.node)
     const body = el('div', 'dialog-body')
     body.append(main, side)
-    dialog.replaceChildren(head, body, footer(openLink, button('Cancel', 'icon', close), save))
+    dialog.replaceChildren(head, body, footer(button('Cancel', 'icon', close), save))
     title.focus()
   }
 
@@ -293,7 +318,7 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
       if (overlay.isConnected) render(detail)
     },
     error => {
-      if (overlay.isConnected) dialog.replaceChildren(el('p', 'banner', messageOf(error)), footer(openLink, button('Close', 'icon', close)))
+      if (overlay.isConnected) pending(el('p', 'banner', messageOf(error)))
     }
   )
 }
