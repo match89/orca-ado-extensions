@@ -29,7 +29,18 @@ export interface HandbackRecord {
   /** The hash of the last draft the user was told about. */
   seen: string | null
   /** What was already published from the draft with this hash, so a retry skips it. */
-  posted: { hash: string; indices: number[] } | null
+  posted: { hash: string; indices: number[]; prs?: PostedPr[] } | null
+}
+
+/** A pull request created from one of a draft's entries, kept to link the others to it. */
+export interface PostedPr {
+  index: number
+  prId: number
+  url: string
+  repoId: string
+  projectId: string
+  repo: string
+  description: string
 }
 
 export type NewHandback = Omit<HandbackRecord, 'id' | 'seen' | 'posted'>

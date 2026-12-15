@@ -105,6 +105,7 @@ function setup(options: { board?: typeof BOARD | null } = {}) {
     chooseRepo: (value: string) => start.chooseRepo(value),
     chooseProject: (id: string) => start.chooseProject(id),
     chooseCloneRepo: (id: string) => start.chooseCloneRepo(id),
+    toggleAlso: (value: string) => start.toggleAlso(value),
     open: (url: string) => opened.push(url),
   }
   return {
@@ -236,7 +237,7 @@ test('with a known repo the footer shows it with Change repo, and Start uses it'
     const line = controlOf(root, 'change')?.parent
     assert.ok(line)
     assert.equal(line.className, 'choice')
-    assert.equal(ownText(line), 'web-app · Fabrikam Web (linked pull request)')
+    assert.equal(ownText(line).split('Also work in')[0], 'web-app · Fabrikam Web (linked pull request)')
     assert.equal(find(root, node => node.tagName === 'select'), undefined)
     assert.deepEqual(buttons(root), [
       ['Change repo', false],
@@ -827,5 +828,42 @@ test('a workspace an action created links the item and closes the repo picker', 
       ['Start an agent', false],
       ['Open workspace', false],
     ])
+
+    t.lookups[1].resolve({ workspace: CREATING, siblings: [{ workspace: { id: 'ws-api', name: CREATING.name }, repo: 'api' }] })
+    await settle()
+    assert.ok(buttonNamed(t.view(), 'api'), "the action's other worktrees show once read")
+  })
+})
+
+test('the linked repos are ticked under Also work in, a tick can be changed, and Start sends them', async () => {
+  await withFakeDom(async () => {
+    const t = setup()
+    await t.offered({ ...KNOWN, also: { 'web-app': ['tools'] } })
+    const also = controlOf(t.view(), 'also')
+    assert.ok(also)
+    assert.equal(textOf(find(also, node => node.tagName === 'summary') as FakeNode), 'Also work in (1)')
+    const boxes = () => findAll(t.view(), node => node.dataset.start === 'also-repo').map(node => [node.value, node.checked])
+    assert.deepEqual(boxes(), [['api', false], ['tools', true]])
+
+    fire(findAll(t.view(), node => node.dataset.start === 'also-repo')[0], 'change')
+    assert.deepEqual(boxes(), [['api', true], ['tools', true]])
+    fire(buttonNamed(t.view(), 'Start a workspace and agent'), 'click')
+    assert.deepEqual(t.works[0].input, { org: ORG, id: STORY, board: BOARD, repo: { kind: 'orca', key: 'web-app' }, also: ['tools', 'api'] })
+  })
+})
+
+test("the item's worktrees in other repos show as Also in buttons that open them, and refresh when one joins", async () => {
+  await withFakeDom(async () => {
+    const t = setup()
+    const api = { id: 'ws-api', name: 'feature/1-x' }
+    await t.ready({ workspace: { id: 'ws-web', name: 'feature/1-x' }, siblings: [{ workspace: api, repo: 'api' }] })
+    fire(buttonNamed(t.view(), 'api'), 'click')
+    await settle()
+    assert.deepEqual(t.opens, ['ws-api'])
+
+    t.start.siblingsChanged({ org: ORG, itemId: STORY })
+    t.lookups[1].resolve({ workspace: { id: 'ws-web', name: 'feature/1-x' }, siblings: [{ workspace: api, repo: 'api' }, { workspace: { id: 'ws-tools', name: 'feature/1-x' }, repo: 'tools' }] })
+    await settle()
+    assert.ok(buttonNamed(t.view(), 'tools'))
   })
 })

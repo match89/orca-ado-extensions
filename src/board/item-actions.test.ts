@@ -58,10 +58,11 @@ const target: ActionTarget = { kind: 'workItem', org: ORG, id: STORY }
 test('the action target waits for the workspace lookup, then names the repo picked for a start', () => {
   assert.equal(actionTargetOf(ORG, STORY, { lookup: { status: 'loading' }, picker: null }), null)
   assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: null }, picker: null }), target)
-  assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: null }, picker: { mode: 'known', repos: REPOS, key: 'web-app' } }), { ...target, repo: 'web-app' })
-  assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: null }, picker: { mode: 'list', repos: REPOS, key: null } }), target, 'no repo picked yet')
+  assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: null }, picker: { mode: 'known', repos: REPOS, key: 'web-app', also: [] } }), { ...target, repo: 'web-app' })
+  assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: null }, picker: { mode: 'known', repos: REPOS, key: 'web-app', also: ['web-app', 'api'] } }), { ...target, repo: 'web-app', also: ['api'] }, 'the ticked other repos go along')
+  assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: null }, picker: { mode: 'list', repos: REPOS, key: null, also: [] } }), target, 'no repo picked yet')
   assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: null }, picker: { mode: 'clone', repos: REPOS, targets: 'loading', projectId: 'p', repoId: 'r' } }), target, 'a clone has no repo in Orca yet')
-  assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: WORKSPACE }, picker: { mode: 'known', repos: REPOS, key: 'web-app' } }), target, 'a linked workspace decides the repo')
+  assert.deepEqual(actionTargetOf(ORG, STORY, { lookup: { status: 'ready', workspace: WORKSPACE }, picker: { mode: 'known', repos: REPOS, key: 'web-app', also: [] } }), target, 'a linked workspace decides the repo')
 })
 
 test('actions read the list once per target and drop a reply for a target since left', async () => {

@@ -25,8 +25,8 @@ export function agentLine(agent: string, agentName: string | null): string {
   return agentName ? `Agent: ${agent}, using ${agentName}` : `Agent: ${agent}`
 }
 
-export function placeLine(place: string): string {
-  return `Where: ${place}`
+export function placeLine(place: string, also: readonly string[] = []): string {
+  return also.length === 0 ? `Where: ${place}` : `Where: ${place}, with ${also.join(', ')} on the same branch`
 }
 
 export function contextLine(files: string[]): string {
@@ -110,6 +110,19 @@ export function spotOf(comment: { file: string | null; line: number | null }): s
 
 export function publishLabel(count: number): string {
   return count === 1 ? 'Publish 1 comment' : `Publish ${count} comments`
+}
+
+export function createPrsLabel(count: number): string {
+  return count <= 1 ? HANDBACK_LABELS.create : `Create ${count} pull requests`
+}
+
+/** A draft's pull request in one of the work's repositories, and the worktree it is opened from. */
+export function prRepoLine(repo: string, workspace: string | null): string {
+  return workspace === null ? `${repo}: none of this item's worktrees is in this repository` : `${repo}, from ${workspace}`
+}
+
+export function prCreatedLine(prId: number): string {
+  return `Created !${prId}`
 }
 
 export function linksLine(ids: number[]): string {

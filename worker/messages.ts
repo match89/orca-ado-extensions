@@ -69,6 +69,7 @@ export function runNoWorkspace(branch: string): string {
 export const ACTION_CHANGED = 'The action file changed since you saw it. Look at it again before running it.'
 export const ACTION_UNTRUSTED = 'Review this action and trust it before it runs.'
 export const ACTION_NEEDS_REPO = 'Choose a repository for the new workspace first.'
+export const actionRepoNotInOrca = (repo: string) => `${repo} has no worktree in Orca yet, and an action can't add one. Untick it, or start the work with Start.`
 export const ACTION_PROMPT_TOO_LONG = "This action's prompt is too long for Orca to send. Move text into context files."
 export const ACTION_NOT_LISTED = "Orca created the workspace but didn't list it, so no context was written and no agent started. Run the action again."
 export const CONTEXT_OUTSIDE = "The workspace's .orca-ado folder leads outside it or is in the way, so the action's context wasn't written."
@@ -300,6 +301,7 @@ export const HANDBACK_BUSY = 'This draft is being published already.'
 export const HANDBACK_GONE = "That draft is gone. Close and reopen this view to see what's left."
 export const HANDBACK_CHANGED = 'The agent changed its draft since this view loaded. Check the new draft, then try again.'
 export const NOTHING_CHOSEN = 'Choose at least one comment to publish.'
+export const NO_PR_CHOSEN = 'Choose at least one pull request to create.'
 export const HANDBACK_NO_BRANCH = "The workspace isn't on a branch, so there's nothing to open a pull request from."
 export const HANDBACK_NO_REMOTE = "The workspace's repository isn't in Azure DevOps, so the pull request can't be created here."
 export const NO_TARGET_BRANCH = 'Enter the branch to merge into.'
@@ -320,6 +322,22 @@ export function targetMissing(branch: string): string {
 
 export function prCreated(id: number): string {
   return `Pull request !${id} created.`
+}
+
+export function prsCreated(ids: readonly number[]): string {
+  return ids.length === 1 ? prCreated(ids[0]) : `Pull requests ${ids.map(id => `!${id}`).join(', ')} created.`
+}
+
+export function prRepoNotFound(repo: string): string {
+  return `None of this item's worktrees is in ${repo}, so its pull request can't be created. Untick it, or add the worktree and check again.`
+}
+
+export function prsPartly(ids: readonly number[], total: number, problem: string): string {
+  return `Created ${ids.map(id => `!${id}`).join(', ')} (${ids.length} of ${total}), then: ${problem} Create again to make the rest.`
+}
+
+export function prOfRepo(repo: string, problem: string): string {
+  return `${repo}: ${problem}`
 }
 
 export function reviewPublished(count: number, general: number): string {

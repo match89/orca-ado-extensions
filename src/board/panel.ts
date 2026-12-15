@@ -65,6 +65,7 @@ export interface Panel {
   boardChanged(): void
   workspaceReady(event: ItemEvent & { workspaceId: string; branch: string }): void
   agentWorking(event: ItemEvent): void
+  siblingsChanged(event: ItemEvent): void
   handbackChanged(target: HandbackTarget): void
   dispose(): void
 }
@@ -130,6 +131,7 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
     chooseRepo: value => work?.start.chooseRepo(value),
     chooseProject: projectId => work?.start.chooseProject(projectId),
     chooseCloneRepo: repoId => work?.start.chooseCloneRepo(repoId),
+    toggleAlso: value => work?.start.toggleAlso(value),
     actions: {
       reload: () => void work?.actions.reload(),
       press: action => void work?.actions.press(action),
@@ -140,7 +142,7 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
     },
     handback: {
       reload: () => void work?.handback.reload(),
-      edit: (id, change) => work?.handback.edit(id, change),
+      edit: (id, index, change) => work?.handback.edit(id, index, change),
       create: id => void work?.handback.create(id),
       dismiss: id => void work?.handback.dismiss(id),
       open: url => openLink(url),
@@ -406,6 +408,7 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
     },
     workspaceReady: event => work?.start.workspaceReady(event),
     agentWorking: event => work?.start.agentWorking(event),
+    siblingsChanged: event => work?.start.siblingsChanged(event),
     handbackChanged: target => work?.handback.changed(target),
     dispose() {
       stopAging()

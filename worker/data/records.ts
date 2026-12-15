@@ -1,6 +1,6 @@
 import type { PrChecks, PrKey } from '../../src/shared/prs'
 import type { Assignee, DetailTask, WorkItemDetails } from '../../src/shared/work'
-import type { PrRef, RawWorkItem } from '../ado/workitems'
+import type { BranchRef, PrRef, RawWorkItem } from '../ado/workitems'
 
 export type ItemRecord = RawWorkItem & { withRelations: boolean }
 
@@ -39,6 +39,8 @@ export interface DetailsRecord {
   moreTasks: number
   tasksRead: boolean
   prRefs: PrRef[]
+  /** Missing from details read before branch links were kept. */
+  branchRefs?: BranchRef[]
 }
 
 export interface CheckRecord extends PrChecks {

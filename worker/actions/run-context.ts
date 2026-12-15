@@ -3,6 +3,7 @@ import { plainText } from '../../src/run/ansi'
 import { fenceFor } from '../ado/html-blocks'
 import { filesOf } from './context'
 import type { RunSource } from './definition'
+import { relatedMarkdown, type RelatedPr } from './pr-context'
 
 export const MAX_FAILED_LOGS = 10
 export const FAILED_LOG_TAIL_LINES = 200
@@ -10,7 +11,7 @@ export const MAX_FAILED_LOG_BYTES = 150 * 1024
 
 export interface FailedLog { path: string; first: number; lines: string[]; total: number }
 
-export interface RunContextInput { view: RunView; logs: FailedLog[]; omittedLogs: string[] }
+export interface RunContextInput { view: RunView; logs: FailedLog[]; omittedLogs: string[]; related: RelatedPr[] | null }
 
 export function runContextFiles(sources: readonly RunSource[], input: RunContextInput): Record<string, string> {
   return filesOf(sources, source => markdownOf(source, input))
@@ -34,7 +35,7 @@ export function fitLogs(logs: readonly FailedLog[], maxBytes = MAX_FAILED_LOG_BY
   return { logs: kept, omitted }
 }
 
-function markdownOf(source: RunSource, { view, logs, omittedLogs }: RunContextInput): string {
+function markdownOf(source: RunSource, { view, logs, omittedLogs, related }: RunContextInput): string {
   switch (source) {
     case 'run':
       return runMarkdown(view)
@@ -44,6 +45,8 @@ function markdownOf(source: RunSource, { view, logs, omittedLogs }: RunContextIn
       return logsMarkdown(view, logs, omittedLogs)
     case 'timeline':
       return timelineMarkdown(view)
+    case 'relatedPrs':
+      return relatedMarkdown(`run ${titleOf(view)}`, related)
   }
 }
 

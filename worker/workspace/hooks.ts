@@ -3,7 +3,9 @@ import { carriesContext, itemLink, type ContextCache, type ItemInfo } from './ag
 import type { AgentNames } from '../actions/agent-name'
 import type { Arm } from './arm'
 import type { CreateGuard } from './create-guard'
-import type { LinkStore } from './links'
+import { branchName } from '../ado/pr-links'
+import { isLocalWorkspace, type WorkspaceEntry } from './focused'
+import type { ItemRef, LinkStore } from './links'
 import type { PendingLinks } from './pending'
 
 export interface WorkspaceHookDeps {
@@ -16,6 +18,7 @@ export interface WorkspaceHookDeps {
   agentContext: () => boolean
   agentNames: AgentNames
   creating: Pick<CreateGuard, 'holds'>
+  listed: () => Promise<WorkspaceEntry[]>
   // A start's worktree is ready; its repo may be a new Orca project to link.
   projectAdded?: () => void
 }
@@ -32,9 +35,16 @@ export function registerWorkspaceHooks(orca: OrcaWorkerApi, deps: WorkspaceHookD
     return next({ ...event, branch: armed.branch, name: armed.branch, base: armed.base })
   })
 
-  orca.hooks.on('workspace.create.after', event => {
+  orca.hooks.on('workspace.create.after', async event => {
     const ref = deps.pending.claim(event.branch)
-    if (!ref) return
+    if (!ref) {
+      const sibling = event.kind === 'worktree' ? await adopted(deps, event).catch(() => null) : null
+      if (!sibling) return
+      await deps.links.link(event.workspaceId, sibling, { sibling: true }).catch(() => orca.log(`could not save the link for workspace ${event.workspaceId}`))
+      orca.panels.post('work.siblingsChanged', sibling)
+      deps.projectAdded?.()
+      return
+    }
     deps.links.link(event.workspaceId, ref).catch(() => orca.log(`could not save the link for workspace ${event.workspaceId}`))
     orca.panels.post('work.workspaceReady', { ...ref, workspaceId: event.workspaceId, branch: event.branch })
     deps.projectAdded?.()
@@ -60,6 +70,22 @@ export function registerWorkspaceHooks(orca: OrcaWorkerApi, deps: WorkspaceHookD
   orca.events.on('agent.status.changed', status => {
     if (status.workspaceId && status.terminalId) deps.context.record(status.terminalId, status.workspaceId)
   })
+}
+
+/**
+ * The item whose own workspace is on exactly the new worktree's branch. Git checks a branch out
+ * once per repository, so the new worktree is in another repository: the item's work spreading.
+ */
+async function adopted(deps: WorkspaceHookDeps, event: { workspaceId: string; branch: string }): Promise<ItemRef | null> {
+  if (deps.links.byWorkspace(event.workspaceId)) return null
+  const branch = branchName(event.branch)
+  if (branch === '') return null
+  const owners = (await deps.listed()).flatMap(entry => {
+    if (entry.id === event.workspaceId || !isLocalWorkspace(entry) || entry.kind !== 'worktree' || branchName(entry.branch ?? '') !== branch) return []
+    const ref = deps.links.byWorkspace(entry.id)
+    return ref && deps.links.byItem(ref.org, ref.itemId) === entry.id ? [ref] : []
+  })
+  return owners.length === 1 ? owners[0] : null
 }
 
 function itemInfoInTime(deps: WorkspaceHookDeps, org: string, itemId: number): Promise<ItemInfo | null> {

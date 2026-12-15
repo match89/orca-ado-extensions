@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { DraftComment, HandbackDraft, HandbackOutput, PrDraft, ReviewDraft } from '../../src/shared/handback'
+import type { DraftComment, HandbackDraft, HandbackOutput, PrDraft, PrSpec, ReviewDraft } from '../../src/shared/handback'
+import { MAX_SIBLING_REPOS } from '../../src/shared/work'
 import { MAX_REVIEW_COMMENT, type VoteChoice } from '../../src/shared/reviews'
 import type { ActionFilesDraft, ProposedFile } from '../../src/shared/setup'
 import { MAX_ACTION_BYTES, SETUP_INSTRUCTIONS_FILE } from './catalog'
@@ -14,6 +15,8 @@ export const MAX_PR_TITLE = 400
 export const MAX_PR_DESCRIPTION = 4000
 export const MAX_DRAFT_ITEMS = 20
 export const MAX_PROPOSED_FILES = 20
+/** One pull request per repository of the work: its own and each sibling's. */
+export const MAX_DRAFT_PRS = MAX_SIBLING_REPOS + 1
 
 const VOTES: Record<string, VoteChoice> = {
   approve: 'approve',
@@ -54,6 +57,21 @@ Don't create the pull request yourself. When you are done, write a draft as JSON
 
 \`draft\` and \`workItems\` are optional. The work item this action started from is always linked.`
 
+const MULTI_PR_CONTRACT = `### Changes in more than one repository
+
+When you changed more than one of the repositories listed under Repositories, hand back one pull request per changed repository instead, as a list:
+
+\`\`\`json
+{
+  "pullRequests": [
+    { "repo": "web-app", "title": "...", "description": "...", "targetBranch": "main", "draft": false, "workItems": [] },
+    { "repo": "api", "title": "...", "description": "..." }
+  ]
+}
+\`\`\`
+
+\`repo\` is the repository's name as listed under Repositories; each pull request is opened from that repository's branch. The pull requests are created together, and each one links to the others. Push every branch first.`
+
 const FILES_CONTRACT = `## Hand back the action files
 
 Don't create or change files in .github/ado-actions or ~/.orca-azure-devops/actions yourself. When you are done, write your proposals as JSON to \`{{outputFile}}\` (relative to the workspace root); the user reads each one in Orca, may edit it, and writes the ones they want.
@@ -68,6 +86,11 @@ Don't create or change files in .github/ado-actions or ~/.orca-azure-devops/acti
 \`\`\`
 
 \`where\` is "project" for the repository's .github/ado-actions, shared with the team, or "user" for the user's own folder. \`name\` is the file name: letters, digits, dots, dashes or underscores, ending in .md. Using the name of an existing file proposes a new version of it. At most ${MAX_PROPOSED_FILES} files of up to ${MAX_ACTION_BYTES / 1024} KB each.`
+
+/** Appended after the Repositories section when a pull request draft's work spans repositories. */
+export function multiRepoContract(): string {
+  return MULTI_PR_CONTRACT
+}
 
 /** Appended to the action's prompt; `{{outputFile}}` is filled in like the prompt's own variables. */
 export function outputContract(output: HandbackOutput): string {
@@ -127,17 +150,33 @@ function commentOf(value: unknown, number: number): DraftComment {
 }
 
 function prDraft(data: Record<string, unknown>): PrDraft {
-  const title = requiredText(data.title, 'title', MAX_PR_TITLE)
-  const description = optionalText(data.description, 'description', MAX_PR_DESCRIPTION) ?? ''
-  const target = optionalText(data.targetBranch, 'targetBranch', 250)
+  if (data.pullRequests === undefined || data.pullRequests === null) return { kind: 'pullRequestDraft', pullRequests: [prSpec(data, '', null)] }
+  const list = data.pullRequests
+  if (!Array.isArray(list) || list.length === 0) throw new Invalid('pullRequests must be a list of pull requests.')
+  if (list.length > MAX_DRAFT_PRS) throw new Invalid(`There are ${list.length} pull requests; at most ${MAX_DRAFT_PRS} can be handed back.`)
+  const pullRequests = list.map((each, index) => {
+    const where = `Pull request ${index + 1}: `
+    if (!isObject(each)) throw new Invalid(`Pull request ${index + 1} must be an object.`)
+    return prSpec(each, where, requiredText(each.repo, `${where}repo`, 250))
+  })
+  const repos = pullRequests.map(spec => (spec.repo ?? '').toLowerCase())
+  const twice = pullRequests.find((spec, index) => repos.indexOf(repos[index]) !== index)
+  if (twice) throw new Invalid(`${twice.repo} has more than one pull request.`)
+  return { kind: 'pullRequestDraft', pullRequests }
+}
+
+function prSpec(data: Record<string, unknown>, where: string, repo: string | null): PrSpec {
+  const title = requiredText(data.title, `${where}title`, MAX_PR_TITLE)
+  const description = optionalText(data.description, `${where}description`, MAX_PR_DESCRIPTION) ?? ''
+  const target = optionalText(data.targetBranch, `${where}targetBranch`, 250)
   const draft = data.draft === undefined || data.draft === null ? false : data.draft
-  if (typeof draft !== 'boolean') throw new Invalid('draft must be true or false.')
+  if (typeof draft !== 'boolean') throw new Invalid(`${where}draft must be true or false.`)
   const list = data.workItems === undefined || data.workItems === null ? [] : data.workItems
   if (!Array.isArray(list) || list.some(id => typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1)) {
-    throw new Invalid('workItems must be a list of work item ids.')
+    throw new Invalid(`${where}workItems must be a list of work item ids.`)
   }
-  if (list.length > MAX_DRAFT_ITEMS) throw new Invalid(`List at most ${MAX_DRAFT_ITEMS} work items.`)
-  return { kind: 'pullRequestDraft', title, description, targetBranch: target?.replace(/^refs\/heads\//, '') ?? null, draft, workItems: [...new Set(list as number[])] }
+  if (list.length > MAX_DRAFT_ITEMS) throw new Invalid(`${where}${where === '' ? 'L' : 'l'}ist at most ${MAX_DRAFT_ITEMS} work items.`)
+  return { repo, title, description, targetBranch: target?.replace(/^refs\/heads\//, '') ?? null, draft, workItems: [...new Set(list as number[])] }
 }
 
 function filesDraft(data: Record<string, unknown>): ActionFilesDraft {

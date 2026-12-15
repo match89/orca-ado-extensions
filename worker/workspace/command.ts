@@ -34,6 +34,15 @@ export function cloneCommand({ fileId, url, folder, branch, agent, prompts }: { 
   })
 }
 
+/** Adds a repository found on disk to Orca and creates a worktree on `branch` in it, with no agent. */
+export function siblingCommand({ fileId, folder, branch }: { fileId: string; folder: string; branch: string }): StartCommand | null {
+  if (PATH_CONTROL.test(folder)) throw new Error(`A folder can't hold a control character: ${JSON.stringify(folder)}`)
+  const setup = NEW_REPO_SETUP === 'skip' ? ' --setup skip' : ''
+  return assemble(fileId, { full: '', short: '' }, (value, file) =>
+    `orca repo add --path ${file('folder', folder)} && orca worktree create --repo ${file('repo', `path:${folder}`)} --name ${value('branch', branch)} --branch ${value('branch', branch)}${setup} --no-parent`
+  )
+}
+
 export function promptFor(prompts: Prompts, platform: string = process.platform): { prompt: string; shortened: boolean } {
   const full = promptText(prompts.full)
   const shortened = Buffer.byteLength(full) > (platform === 'win32' ? MAX_WINDOWS_PROMPT_BYTES : MAX_PROMPT_BYTES)

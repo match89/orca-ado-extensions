@@ -27,13 +27,31 @@ export interface ReviewDraft {
   comments: DraftComment[]
 }
 
-export interface PrDraft {
-  kind: 'pullRequestDraft'
+/** One pull request of a draft; `repo` names one of the work's repositories, null for the workspace's own. */
+export interface PrSpec {
+  repo: string | null
   title: string
   description: string
   targetBranch: string | null
   draft: boolean
   workItems: number[]
+}
+
+/** One pull request per repository the work changed; a single-repository draft has one with `repo` null. */
+export interface PrDraft {
+  kind: 'pullRequestDraft'
+  pullRequests: PrSpec[]
+}
+
+/** Where a draft's pull request is opened from, in the draft's order. */
+export interface PrPlace {
+  repo: string
+  /** The worktree it is opened from; null when no worktree of the item is in that repository. */
+  workspace: string | null
+  /** Its target when the draft names none: the repository's default branch, if known. */
+  defaultTarget: string | null
+  /** Set once created, so a retry skips it. */
+  created: { prId: number; url: string } | null
 }
 
 export type HandbackDraft = ReviewDraft | PrDraft | ActionFilesDraft
@@ -53,8 +71,8 @@ export interface Handback {
   workspace: { id: string; name: string }
   startedAt: number
   state: HandbackState
-  /** A pull request draft's target when it names none: the repository's default branch, if known. */
-  defaultTarget: string | null
+  /** A ready pull request draft's places, one for each of its pull requests. */
+  places?: PrPlace[]
 }
 
 export interface PublishReviewInput {
@@ -65,14 +83,20 @@ export interface PublishReviewInput {
   comments: { index: number; text: string }[]
 }
 
-export interface CreatePrInput {
-  target: ItemTarget
-  id: string
-  hash: string
+export interface PrChoice {
+  /** The pull request's place in the draft. */
+  index: number
   title: string
   description: string
   targetBranch: string
   draft: boolean
+}
+
+export interface CreatePrInput {
+  target: ItemTarget
+  id: string
+  hash: string
+  pullRequests: PrChoice[]
 }
 
 export type HandbackResult =

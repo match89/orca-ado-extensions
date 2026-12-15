@@ -5,8 +5,8 @@ import { assert, hostError, mountWorker, test } from 'orca/testing'
 import type { ActionList, ActionTarget } from '../../src/shared/actions'
 import type { LogChunk, RunSummary, RunView } from '../../src/shared/pipelines'
 import type { PrReview } from '../../src/shared/reviews'
-import type { WorkItemDetails, WorkItemSummary } from '../../src/shared/work'
-import { ACTION_CHANGED, ACTION_GONE, ACTION_NEEDS_REPO, ACTION_UNTRUSTED, agentNotFound, CHECKOUT_FORK, NO_ITEM_WORKSPACE, RUN_NO_REPO } from '../messages'
+import type { DetailPr, WorkItemDetails, WorkItemSummary } from '../../src/shared/work'
+import { ACTION_CHANGED, ACTION_GONE, ACTION_NEEDS_REPO, ACTION_UNTRUSTED, agentNotFound, CHECKOUT_FORK, NO_ITEM_WORKSPACE, REPO_GONE, RUN_NO_REPO } from '../messages'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
 import { memoryStore } from '../test-support'
 import type { WorkspaceEntry } from '../workspace/focused'
@@ -16,7 +16,8 @@ import type { AdoRemote } from '../workspace/remotes'
 import { createAgentNames } from './agent-name'
 import { createActionTrust } from './catalog'
 import { createHandbacks } from './handback'
-import { outputContract } from './output'
+import { multiRepoContract, outputContract } from './output'
+import { runContextFiles } from './run-context'
 import { createCreateGuard } from '../workspace/create-guard'
 import { applies, registerActionHandlers, type ActionDeps } from './runner'
 import { prApplies, runApplies } from './subjects'
@@ -25,6 +26,9 @@ const T0 = Date.parse('2026-12-11T09:00:00Z')
 const ITEM_URL = 'https://dev.azure.com/contoso/Fabrikam%20Web/_workitems/edit/1204'
 const WEB: AdoRemote = { remote: 'origin', org: 'contoso', project: 'Fabrikam Web', repo: 'web-app' }
 const WEB_KEY = 'contoso/fabrikam web/web-app'
+const API: AdoRemote = { remote: 'origin', org: 'contoso', project: 'Fabrikam Web', repo: 'api' }
+const API_KEY = 'contoso/fabrikam web/api'
+const API_PROJECT = 'repo-api'
 const PROJECT = 'repo-web'
 const NEW_ID = 'repo-web::/repos/web-1204'
 const BRANCH = 'feature/1204-add-vehicle-search-filters'
@@ -119,17 +123,18 @@ function detailsOf(over: Partial<WorkItemSummary> = {}): WorkItemDetails {
 async function setup(
   run: (desk: Awaited<ReturnType<typeof deskOf>>) => Promise<void>,
   launch: () => unknown = () => ({ terminalId: 'term-1' }),
-  over: Partial<ActionDeps> = {}
+  over: Partial<ActionDeps> = {},
+  options: { api?: boolean } = {}
 ): Promise<void> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ado-runner-')))
   try {
-    await run(await deskOf(dir, launch, over))
+    await run(await deskOf(dir, launch, over, options))
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
 }
 
-async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDeps>) {
+async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDeps>, options: { api?: boolean } = {}) {
   const main: WorkspaceEntry = { id: 'web-main', kind: 'worktree', name: 'web-main', path: path.join(dir, 'web-main'), branch: 'main', hostId: null, projectId: PROJECT }
   const created: WorkspaceEntry = { id: NEW_ID, kind: 'worktree', name: BRANCH, path: path.join(dir, 'web-1204'), branch: `refs/heads/${BRANCH}`, hostId: null, projectId: PROJECT }
   await fs.mkdir(path.join(main.path, '.github/ado-actions'), { recursive: true })
@@ -137,6 +142,13 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
   await fs.writeFile(path.join(main.path, '.github/ado-actions/implement.md'), IMPLEMENT)
   await fs.writeFile(path.join(main.path, '.github/ado-actions/review.md'), REVIEW)
   const listed = [main]
+  // A second repository in Orca, for work that spans both.
+  const apiMain: WorkspaceEntry = { id: 'api-main', kind: 'worktree', name: 'api-main', path: path.join(dir, 'api-main'), branch: 'main', hostId: null, projectId: API_PROJECT }
+  if (options.api) {
+    await fs.mkdir(apiMain.path)
+    listed.push(apiMain)
+  }
+  const apiFolder = (folder: string) => options.api === true && (folder === apiMain.path || folder.startsWith(path.join(dir, 'api-')))
   const calls: { method: string; params: unknown }[] = []
   const { store } = memoryStore()
   const links = await createLinkStore(store, () => T0)
@@ -149,10 +161,22 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
       calls.push({ method, params })
       if (method === 'workspace.list') return { workspaces: listed, truncated: false }
       if (method === 'workspace.readContext') return null
-      if (method === 'project.list') return { projects: [{ id: PROJECT, name: 'web-app', kind: 'git', hostId: null, path: main.path }] }
+      if (method === 'project.list')
+        return {
+          projects: [
+            { id: PROJECT, name: 'web-app', kind: 'git', hostId: null, path: main.path },
+            ...(options.api ? [{ id: API_PROJECT, name: 'api', kind: 'git', hostId: null, path: apiMain.path }] : [])
+          ]
+        }
       if (method === 'workspace.create') {
-        const { name } = params as { name: string }
+        const { name, projectId } = params as { name: string; projectId: string }
         if (creating.holds(name)) guarded.push(name)
+        if (projectId === API_PROJECT) {
+          const made: WorkspaceEntry = { ...apiMain, id: `api:${name}`, name, path: path.join(dir, `api-${name.replace(/\W+/g, '-')}`), branch: `refs/heads/${name}` }
+          await fs.mkdir(made.path, { recursive: true })
+          listed.push(made)
+          return { workspaceId: made.id }
+        }
         if (name === BRANCH) {
           listed.push(created)
           return { workspaceId: NEW_ID }
@@ -170,7 +194,7 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     pending: createPendingLinks(() => T0),
     log: () => {},
     disarm: () => {},
-    remoteSets: async folder => ({ ado: folder === main.path || listed.some(each => each.path === folder && each.id.startsWith('new:')) ? [WEB] : [], other: null }),
+    remoteSets: async folder => ({ ado: apiFolder(folder) ? [API] : folder === main.path || listed.some(each => each.path === folder && each.id.startsWith('new:')) ? [WEB] : [], other: null }),
     fs,
     handbacks,
     now: () => T0,
@@ -286,6 +310,47 @@ async function writeAction(main: WorkspaceEntry, name: string, text: string): Pr
   await fs.writeFile(path.join(main.path, `.github/ado-actions/${name}.md`), text)
 }
 
+test("a work item action makes the other repositories' worktrees on its branch and tells the agent where they are", () =>
+  setup(
+    async ({ w, calls, methods, guarded, listed, agentNames }) => {
+      const wanted = IMPLEMENT.replace('context: [item, comments]', 'context: [item]\nrepos: [ap*]\noutput: pullRequestDraft')
+      await writeAction(listed[0], 'implement', wanted)
+      const [implement] = ((await w.request('actions.list', { target: TARGET })) as ActionList).actions
+      const preview = await w.request('actions.preview', { target: TARGET, key: implement.key })
+      assert.ok(!('status' in preview))
+      assert.deepEqual(preview.also, ['api'], 'the repos the action names, when in Orca')
+      const gone = await w.request('actions.preview', { target: { ...TARGET, also: ['contoso/fabrikam web/nope'] }, key: implement.key })
+      assert.deepEqual(gone, { status: 'refused', message: REPO_GONE, tone: 'warning' })
+
+      const result = await w.request('actions.run', { target: { ...TARGET, also: [API_KEY] }, key: implement.key, hash: implement.hash, trust: true })
+      assert.equal((result as { status: string }).status, 'created')
+      assert.deepEqual(methods(), ['workspace.create', 'workspace.create', 'agent.launch', 'terminal.focus'])
+      const creates = calls.filter(call => call.method === 'workspace.create').map(call => call.params)
+      assert.deepEqual(creates[1], { projectId: API_PROJECT, name: BRANCH, open: false }, 'the other repo gets the same branch, in the background')
+      assert.deepEqual(guarded, [BRANCH], 'and the arm hook leaves it alone')
+      const sibling = listed.find(entry => entry.id === `api:${BRANCH}`)
+      assert.ok(sibling)
+      const prompt = (calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt
+      assert.ok(prompt.startsWith(preview.prompt), prompt)
+      assert.match(prompt, /## Repositories/)
+      assert.ok(prompt.includes(`- api: \`${sibling.path}\``), prompt)
+      assert.ok(prompt.endsWith(multiRepoContract()), 'a pull request draft over several repositories asks for one per repository')
+      assert.equal(agentNames.commandFor({ agent: 'copilot', workspaceId: NEW_ID, command: 'copilot' }), `copilot --agent implementer --add-dir '${sibling.path}'`)
+
+      await writeAction(listed[0], 'review', REVIEW)
+      const again = ((await w.request('actions.list', { target: ITEM })) as ActionList).actions
+      const review = again.find(button => button.key === 'project:review')
+      assert.ok(review)
+      const reviewed = await w.request('actions.preview', { target: ITEM, key: review.key })
+      assert.deepEqual(!('status' in reviewed) && reviewed.also, ['api'], "an existing workspace brings the item's other worktrees")
+      await w.request('actions.run', { target: ITEM, key: review.key, hash: review.hash, trust: true })
+      assert.equal(agentNames.commandFor({ agent: 'claude', workspaceId: NEW_ID, command: 'claude' }), `claude --add-dir '${sibling.path}'`)
+    },
+    undefined,
+    {},
+    { api: true }
+  ))
+
 test('a pull request action creates a workspace on the source branch, then reuses it', () =>
   setup(async ({ w, calls, methods, main, guarded }) => {
     await writeAction(main, 'review-pr', PR_REVIEW)
@@ -310,6 +375,41 @@ test('a pull request action creates a workspace on the source branch, then reuse
     assert.deepEqual(again, { status: 'sent', agent: 'claude', workspace: { id: `new:${SOURCE}`, name: SOURCE } })
     assert.deepEqual(methods(), ['workspace.create', 'agent.launch', 'terminal.focus', 'agent.launch', 'terminal.focus'])
   }))
+
+test("a pull request action can list the other pull requests of its work items, such as the same change in another repository", () => {
+  const review = reviewOf()
+  const own: DetailPr = { prId: 77, title: review.pr.title, target: 'main', state: 'open', build: null, policies: null, url: review.pr.url }
+  const api: DetailPr = { prId: 77, title: 'Api filters', target: 'develop', state: 'open', build: 'failed', policies: null, url: 'https://dev.azure.com/contoso/Fabrikam%20Web/_git/api/pullrequest/77' }
+  const reads: number[] = []
+  return setup(
+    async ({ w, main }) => {
+      await writeAction(main, 'review-pr', PR_REVIEW.replace('context: [pr, diff]', 'context: [pr, relatedPrs]'))
+      const [action] = ((await w.request('actions.list', { target: PR_TARGET })) as ActionList).actions
+      await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash, trust: true })
+      const dir = path.join(main.path, '..', SOURCE.replace(/\W+/g, '-'), '.orca-ado/context/review-pr-pr-77')
+      assert.equal(
+        await fs.readFile(path.join(dir, 'related-prs.md'), 'utf8'),
+        '# Other pull requests for the work items of !77\n\nOften the same change in another repository; review or fix them together.\n\n' +
+          `- api !77 Api filters (open, into develop, build failed), for #1204, #1300: ${api.url}\n`
+      )
+      assert.deepEqual(reads.sort(), [1204, 1300, 1301])
+    },
+    undefined,
+    {
+      review: async () => ({ ...review, pr: { ...review.pr, workItemIds: [1204, 1300, 1301] } }),
+      details: async (_org, id) => {
+        reads.push(id)
+        if (id === 1301) throw new Error('gone')
+        return { ...detailsOf({ id }), prs: id === 1204 ? [own, api] : [api] }
+      }
+    }
+  )
+})
+
+test("a run's related pull requests come from the pull request it built", () => {
+  const files = runContextFiles(['relatedPrs'], { view: runViewOf(), logs: [], omittedLogs: [], related: null })
+  assert.match(files['related-prs.md'], /^# Other pull requests for the work items of run Web App CI 20261211\.3\n\nThis run didn't build a pull request/)
+})
 
 test('an action that hands back a draft asks for it in the prompt, clears the last one and expects the new one', () =>
   setup(async ({ w, calls, main, handbacks }) => {

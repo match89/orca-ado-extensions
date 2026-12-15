@@ -31,6 +31,7 @@ export function workSection(deps: WorkSectionDeps): WorkSection {
     chooseRepo: value => start.chooseRepo(value),
     chooseProject: projectId => start.chooseProject(projectId),
     chooseCloneRepo: repoId => start.chooseCloneRepo(repoId),
+    toggleAlso: value => start.toggleAlso(value),
     open: url => deps.open(url),
   }
   const actionHandlers: ActionHandlers = {
@@ -43,7 +44,7 @@ export function workSection(deps: WorkSectionDeps): WorkSection {
   }
   const handbackHandlers: HandbackHandlers = {
     reload: () => void handback.reload(),
-    edit: (id, change) => handback.edit(id, change),
+    edit: (id, index, change) => handback.edit(id, index, change),
     create: id => void handback.create(id),
     dismiss: id => void handback.dismiss(id),
     open: url => deps.open(url),

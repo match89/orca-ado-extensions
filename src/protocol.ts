@@ -65,7 +65,7 @@ declare module 'orca' {
     'work.itemWorkspace': { input: { org: string; id: number }; output: ItemWorkspace }
     'work.startRepos': { input: { org: string; id: number; board?: { teamId: string; boardId: string } }; output: StartRepos }
     'work.cloneTargets': { input: { org: string }; output: CloneTargets }
-    'work.startWork': { input: { org: string; id: number; board?: { teamId: string; boardId: string }; repo?: RepoPick }; output: StartWorkResult }
+    'work.startWork': { input: { org: string; id: number; board?: { teamId: string; boardId: string }; repo?: RepoPick; also?: string[] }; output: StartWorkResult }
     'work.startAgent': { input: { org: string; id: number }; output: StartAgentResult }
     'work.openWorkspace': { input: { workspaceId: string }; output: { opened: true } }
     'actions.list': { input: { target: ActionTarget }; output: ActionList }
@@ -149,6 +149,8 @@ declare module 'orca' {
     'runs.viewChanged': { org: string; buildId: number }
     'workspace.armChanged': ArmIdentity | null
     'work.workspaceReady': { org: string; itemId: number; workspaceId: string; branch: string }
+    // A worktree in another repository joined an item's work.
+    'work.siblingsChanged': { org: string; itemId: number }
     'work.agentWorking': { org: string; itemId: number }
     'actions.handbackChanged': HandbackTarget
   }

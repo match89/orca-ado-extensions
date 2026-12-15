@@ -61,6 +61,7 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 | `context` | no | What to write into the context folder, see Context files. Default: `[item]`, `[pr]` or `[run]`. |
 | `confirm` | no | `true` shows the prompt every time before it runs. |
 | `output` | no | `none`, the default; `reviewComments` on a pull request; `pullRequestDraft` on a work item. See Drafts. |
+| `repos` | no | Work item actions only: patterns of the other repositories the work needs, such as `[api, shared-*]`. See More than one repository. |
 
 ## Workspaces
 
@@ -77,6 +78,14 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 - A run on the repository's default branch works on a new branch made from it, named by the **Branch name for fixing a run** setting (`runBranchTemplate`, default `fix/{pipeline}-{runNumber}`). A second press finds that branch's workspace.
 - A run that built a tag, or a repository outside Azure Repos, has no workspace, and its buttons are off.
 - One action runs at a time per pull request or run; a second press while it starts says so.
+
+### More than one repository
+
+A work item action can work in several repositories, each in a worktree on the same branch (see [Work in more than one repository](work.md#work-in-more-than-one-repository)).
+
+- While the item has no workspace, the action uses the repositories ticked under **Also work in**, and each repository in Orca whose name matches a `repos` pattern. The preview shows them, ending `, with api on the same branch`. A ticked repository with no worktree in Orca yet is refused: untick it, or start the work with **Start**, which can add it.
+- Once the item has a workspace, the action uses the item's worktrees in other repositories.
+- The new worktrees are made before the agent starts. The prompt then gets a **Repositories** section, and Copilot and Claude get each folder with `--add-dir`.
 
 ## Filters
 
@@ -134,6 +143,7 @@ For a pull request (default `[pr]`):
 | `diff` | `diff.md` | The diff of each changed file, at most 200 KB in all; files past that are listed for the agent to read in the workspace |
 | `threads` | `threads.md` | The comment threads with their file and line |
 | `linkedItems` | `linked-items.md` | Linked work items, at most 20 |
+| `relatedPrs` | `related-prs.md` | The other pull requests of the same work items, such as the same change in another repository, with each one's repository, state, target and build. At most 10 work items are read. |
 
 For a run (default `[run]`):
 
@@ -143,6 +153,7 @@ For a run (default `[run]`):
 | `failures` | `failures.md` | The failed steps with their errors and warnings |
 | `failedLogs` | `failed-logs.md` | The last 200 lines of up to 10 failed steps' logs, at most 150 KB; logs past that are listed |
 | `timeline` | `timeline.md` | Stages, jobs and steps with their state and times |
+| `relatedPrs` | `related-prs.md` | For a run of a pull request, the other pull requests of that pull request's work items, as above |
 
 ## Drafts
 
@@ -191,6 +202,24 @@ For `output: pullRequestDraft` on a work item, the agent writes:
 - **Create pull request** opens it from the workspace's branch into the target branch, which defaults to the repository's default branch. The work item the action started from is always linked, along with those the agent listed.
 - The branch must already be pushed; otherwise the plugin says to push it first. A target branch that doesn't exist, or one that is the source branch, is refused.
 - The repository is the workspace's Azure DevOps remote, `origin` first.
+
+When the work spans more than one repository, the prompt also asks for one pull request per changed repository:
+
+```json
+{
+  "pullRequests": [
+    { "repo": "web-app", "title": "...", "description": "..." },
+    { "repo": "api", "title": "...", "targetBranch": "develop", "workItems": [1234] }
+  ]
+}
+```
+
+- Each entry takes the fields above plus `repo`, the repository's name as the prompt lists it. A repository can appear once, and at most 9 pull requests can be handed back.
+- The draft shows a section per pull request, with its repository and the worktree it is opened from, and a checkbox to create it. A repository with none of the item's worktrees says so, and can't be ticked.
+- **Create pull request**, or **Create 2 pull requests** and so on, checks every ticked pull request first: title, target branch, pushed branch. If one fails, none is created. They are then created in order.
+- When one fails while being created, the ones already created stay created and show `Created !<id>` with **Open pull request**. Create again makes the rest.
+- Once more than one exists, each description ends with `Related pull requests:` and a link to each of the others. A description with no room for the links is left as it is.
+- The draft goes away once every pull request in it is created. Dismiss it to leave the rest uncreated.
 
 Example:
 

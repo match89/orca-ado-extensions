@@ -101,3 +101,25 @@ test('a failed save rejects that link, keeps it in memory and does not block the
   await links.link('ws-2', { org: 'contoso', itemId: 1205 })
   assert.deepEqual(Object.keys(data[LINKS_KEY] as object), ['ws-1', 'ws-2'])
 })
+
+test('siblings link to the item without becoming its workspace, and survive a restart', async () => {
+  const { data, store } = memoryStore()
+  const links = await createLinkStore(store, ticking())
+  await links.link('ws-main', { org: 'contoso', itemId: 1204 })
+  await links.link('ws-api', { org: 'contoso', itemId: 1204 }, { sibling: true })
+  await links.link('ws-web', { org: 'contoso', itemId: 1204 }, { sibling: true })
+  assert.equal(links.byItem('contoso', 1204), 'ws-main')
+  assert.deepEqual(links.siblings('contoso', 1204), ['ws-api', 'ws-web'])
+  assert.deepEqual(links.byWorkspace('ws-api'), { org: 'contoso', itemId: 1204 })
+  assert.equal(links.isSibling('ws-api'), true)
+  assert.equal(links.isSibling('ws-main'), false)
+  assert.deepEqual((data[LINKS_KEY] as Record<string, object>)['ws-api'], { org: 'contoso', itemId: 1204, linkedAt: T0 + 2, sibling: true })
+
+  const reloaded = await createLinkStore(store, ticking())
+  assert.equal(reloaded.byItem('contoso', 1204), 'ws-main')
+  assert.deepEqual(reloaded.siblings('contoso', 1204), ['ws-api', 'ws-web'])
+
+  await links.link('ws-api', { org: 'contoso', itemId: 1204 })
+  assert.equal(links.byItem('contoso', 1204), 'ws-api', 'linking without sibling makes it the item workspace')
+  assert.deepEqual(links.siblings('contoso', 1204), ['ws-web'])
+})

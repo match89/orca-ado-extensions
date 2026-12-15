@@ -3,17 +3,19 @@ import type { LogChunk, RunState, RunSummary, RunView } from '../../src/shared/p
 import type { PrSummary } from '../../src/shared/prs'
 import type { FileDiff, PrReview, ReviewKey } from '../../src/shared/reviews'
 import { messageOf } from '../../src/shared/messages'
-import type { StartRefused, WorkItemDetails } from '../../src/shared/work'
+import { MAX_SIBLING_REPOS, type StartRefused, type WorkItemDetails } from '../../src/shared/work'
 import { mapLimit } from '../ado/limit'
 import { branchName } from '../ado/pr-links'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
 import {
   ACTION_NEEDS_REPO,
+  actionRepoNotInOrca,
   CHECKOUT_FORK,
   NO_ITEM_WORKSPACE,
   NO_PROJECT,
   noRepoWorkspace,
   prNoWorkspace,
+  REPO_GONE,
   REVIEW_PR_CLOSED,
   RUN_NO_REPO,
   RUN_NOT_A_BRANCH,
@@ -29,10 +31,12 @@ import type { RemoteSets } from '../workspace/remotes'
 import { workspacesOfRepo, type RepoWorkspace } from '../workspace/repo-workspaces'
 import { localRepos, type LocalRepo } from '../workspace/repo-candidates'
 import { projectOf } from '../workspace/repo-for-item'
+import { siblingsOf, type Sibling } from '../workspace/siblings'
 import { workspaceOfItem } from '../workspace/start'
+import { createSiblings, NO_EXTRAS } from '../workspace/start-siblings'
 import { contextDirOf, contextFiles } from './context'
 import { globMatches, type ActionDef, type PrWhen, type RunResult, type RunWhen, type Variables, type WorkItemWhen } from './definition'
-import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, prContextFiles, type FileDiffText } from './pr-context'
+import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, MAX_RELATED_ITEMS, prContextFiles, type FileDiffText, type RelatedPr } from './pr-context'
 import { FAILED_LOG_TAIL_LINES, fitLogs, MAX_FAILED_LOGS, runContextFiles, type FailedLog } from './run-context'
 
 /** Where pull request and run data comes from; main wires these to the review and run services. */
@@ -61,6 +65,9 @@ export interface CreatePlan { projectId: string; name: string; baseBranch?: stri
 
 export type Where = { workspace: WorkspaceEntry } | { create: CreatePlan } | StartRefused
 
+/** The repositories an agent works in besides its own workspace's: `here` names that one. */
+export interface Repos { here: string; siblings: Sibling[] }
+
 export interface Subject {
   objectId: string | number
   projectId: string | null
@@ -72,6 +79,10 @@ export interface Subject {
   variables(action: ActionDef, branch: string): Variables
   context(action: ActionDef): Promise<Record<string, string>>
   create(plan: CreatePlan): Promise<Created | StartRefused>
+  /** The names of the other repositories the agent will work in, for the preview. */
+  others(action: ActionDef): Promise<string[] | StartRefused>
+  /** The other repositories' worktrees, made on the workspace's branch when `created`. */
+  repos(action: ActionDef, workspace: WorkspaceEntry, created: boolean): Promise<Repos | StartRefused>
   launch(input: { workspaceId: string; agent: string; prompt: string }): Promise<{ terminalId: string } | StartRefused>
 }
 
@@ -79,6 +90,11 @@ const OUTPUT_FILE = 'output.json'
 const MAX_DIFF_FILES = 60
 const READS_AT_ONCE = 4
 const DEFAULT_NAMES = new Set(['main', 'master'])
+
+const ALONE: Pick<Subject, 'others' | 'repos'> = {
+  others: async () => [],
+  repos: async () => ({ here: '', siblings: [] })
+}
 
 const RESULT_OF: Partial<Record<RunState, RunResult>> = {
   succeeded: 'succeeded',
@@ -132,18 +148,45 @@ function common(action: ActionDef, objectId: string | number, branch: string, or
   return { contextDir, outputFile: `${contextDir}/${OUTPUT_FILE}`, branch, org, project }
 }
 
-async function itemSubject(deps: SubjectDeps, { org, id, repo }: Extract<ActionTarget, { kind: 'workItem' }>): Promise<Subject> {
+async function itemSubject(deps: SubjectDeps, { org, id, repo, also }: Extract<ActionTarget, { kind: 'workItem' }>): Promise<Subject> {
   const details = await deps.details(org, id, false)
   const listed = await listWorkspaces(deps.call)
   const workspace = await workspaceOfItem(deps, listed, { org, id }, async () => details.item)
+  let local: LocalRepo[] = []
   let picked: LocalRepo | null = null
+  let focusedId: string | null = null
   let projectId = workspace?.projectId ?? null
   if (!workspace && repo !== undefined) {
-    picked = (await localRepos(deps, listed)).find(each => each.key === repo) ?? null
-    projectId = picked && projectIdOf(picked, (await focusedWorkspace(deps.call, listed))?.id ?? null)
+    local = await localRepos(deps, listed)
+    picked = local.find(each => each.key === repo) ?? null
+    focusedId = (await focusedWorkspace(deps.call, listed))?.id ?? null
+    projectId = picked && projectIdOf(picked, focusedId)
   }
   const ref = { org, itemId: id }
   let me: Promise<string | null> | null = null
+  let existing: Promise<Sibling[]> | null = null
+  const linked = () => (existing ??= siblingsOf(deps, listed, ref))
+
+  // A new workspace's other repositories: the ones ticked in the picker and those the action names, in Orca already.
+  async function planned(action: ActionDef): Promise<{ reused: Sibling[]; inOrca: LocalRepo[] } | StartRefused> {
+    const siblings = await linked()
+    if (workspace || !picked) return { reused: siblings, inOrca: [] }
+    const wanted = new Map<string, LocalRepo>()
+    for (const key of also ?? []) {
+      const found = local.find(each => each.key === key)
+      if (!found) return refuse(REPO_GONE, 'warning')
+      if (found.workspaces.length === 0 && !siblings.some(sibling => sibling.key === key)) return refuse(actionRepoNotInOrca(found.name), 'warning')
+      wanted.set(key, found)
+    }
+    if (action.on === 'workItem') {
+      for (const each of local) if (each.workspaces.length > 0 && action.repos.some(pattern => globMatches(pattern, each.name))) wanted.set(each.key, each)
+    }
+    wanted.delete(picked.key)
+    const keys = [...wanted.keys()].slice(0, MAX_SIBLING_REPOS)
+    const reused = siblings.filter(sibling => keys.includes(sibling.key))
+    return { reused, inOrca: keys.filter(key => !reused.some(sibling => sibling.key === key)).map(key => wanted.get(key) as LocalRepo) }
+  }
+
   return {
     objectId: id,
     projectId,
@@ -176,6 +219,21 @@ async function itemSubject(deps: SubjectDeps, { org, id, repo }: Extract<ActionT
       return contextFiles(action.context, { details: full, parent })
     },
     create: plan => createItemWorkspace(deps, { projectId: plan.projectId, branch: plan.name, ref }),
+    async others(action) {
+      const plan = await planned(action)
+      return 'status' in plan ? plan : [...plan.reused.map(sibling => sibling.repo), ...plan.inOrca.map(each => each.name)]
+    },
+    async repos(action, made, created) {
+      const plan = await planned(action)
+      if ('status' in plan) return plan
+      const siblings = created
+        ? await createSiblings(deps, { ref, branch: workspaceBranch(made), focusedId }, { ...NO_EXTRAS, ...plan })
+        : plan.reused
+      if ('status' in siblings) return siblings
+      if (siblings.length === 0) return { here: '', siblings }
+      const here = picked?.name ?? (await localRepos(deps, [made]))[0]?.name ?? made.name
+      return { here, siblings }
+    },
     launch: input => launchItemAgent(deps, { ...input, ref })
   }
 }
@@ -222,9 +280,11 @@ async function prSubject(deps: SubjectDeps, { org, projectId: adoProject, repoId
       const review = await deps.review(key)
       const diff = action.context.includes('diff') ? await diffOf(deps, key, review) : null
       const linked = action.context.includes('linkedItems') ? await linkedOf(deps, review.pr) : []
-      return prContextFiles(action.context, { review, diff, linked })
+      const related = action.context.includes('relatedPrs') ? await relatedOf(deps, review.pr) : []
+      return prContextFiles(action.context, { review, diff, linked, related })
     },
     create: plan => createGuarded(deps, plan),
+    ...ALONE,
     launch: input => launchAgent(deps, input)
   }
 }
@@ -275,9 +335,11 @@ async function runSubject(deps: SubjectDeps, { org, projectId: adoProject, build
     async context(action) {
       if (action.on !== 'run') return {}
       const read = action.context.includes('failedLogs') ? await failedLogsOf(deps, { org, projectId: adoProject, buildId }, view) : { logs: [], omitted: [] }
-      return runContextFiles(action.context, { view, logs: read.logs, omittedLogs: read.omitted })
+      const related = action.context.includes('relatedPrs') ? await runRelatedOf(deps, run) : null
+      return runContextFiles(action.context, { view, logs: read.logs, omittedLogs: read.omitted, related })
     },
     create: plan => createGuarded(deps, plan),
+    ...ALONE,
     launch: input => launchAgent(deps, input)
   }
 }
@@ -377,6 +439,43 @@ async function linkedOf(deps: SubjectDeps, pr: PrSummary): Promise<{ id: number;
       .catch(() => null),
     url: `${base}/_workitems/edit/${id}`
   }))
+}
+
+/** The other pull requests linked to the pull request's work items, each listed once with the items it is for. */
+async function relatedOf(deps: SubjectDeps, pr: PrSummary): Promise<RelatedPr[]> {
+  const items = pr.workItemIds.slice(0, MAX_RELATED_ITEMS)
+  const read = await mapLimit(items, READS_AT_ONCE, id =>
+    deps.details(pr.org, id, false).catch(error => {
+      deps.log(`Couldn't read work item ${id} for related pull requests: ${messageOf(error)}`)
+      return null
+    })
+  )
+  const found = new Map<string, RelatedPr>()
+  read.forEach((details, at) => {
+    for (const each of details?.prs ?? []) {
+      if (each.url === pr.url || (each.prId === pr.prId && repoOfUrl(each.url) === pr.repoName)) continue
+      const known = found.get(each.url)
+      if (known) known.items.push(items[at])
+      else found.set(each.url, { ...each, repo: repoOfUrl(each.url), items: [items[at]] })
+    }
+  })
+  return [...found.values()]
+}
+
+async function runRelatedOf(deps: SubjectDeps, run: RunView['run']): Promise<RelatedPr[] | null> {
+  if (run.prId === null || !run.repository) return null
+  try {
+    const review = await deps.review({ org: run.org, projectId: run.projectId, repoId: run.repository.id, prId: run.prId })
+    return await relatedOf(deps, review.pr)
+  } catch (error) {
+    deps.log(`Couldn't read pull request ${run.prId} for related pull requests: ${messageOf(error)}`)
+    return []
+  }
+}
+
+function repoOfUrl(url: string): string | null {
+  const match = /\/_git\/([^/]+)\/pullrequest\//i.exec(url)
+  return match ? decodeURIComponent(match[1]) : null
 }
 
 async function failedLogsOf(

@@ -333,7 +333,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const uid = process.getuid?.() ?? -1
   const repoLists = new WeakMap<Table<RepoRecord[]>, CodeRepos>()
   const handbacks = await createHandbacks(store, Date.now)
-  await registerWorkspaceHandlers(host, {
+  const { links: workLinks } = await registerWorkspaceHandlers(host, {
     boards,
     store,
     call,
@@ -394,6 +394,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     http,
     comment: (input, options) => reviewActions.comment(input, options),
     remoteSets,
+    links: workLinks,
     notify: showNotification,
     log
   })

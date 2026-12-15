@@ -7,13 +7,15 @@ import type { DraftFs } from '../wiki/draft-files'
 import { MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, validAgent } from '../workspace/command'
 import { listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
 import { refuse } from '../workspace/launch'
+import { reposSection, withRepos } from '../workspace/siblings'
 import { exclusively, refOf, type Starting } from '../workspace/start'
+import { siblingDirs } from '../workspace/start-siblings'
 import { claudeAgentLine, type AgentNames } from './agent-name'
 import { readCatalog, trustScope, type ActionFs, type ActionTrust, type LoadedAction } from './catalog'
 import { contextDirOf, contextFileNames, writeContext } from './context'
 import { render, type ActionDef, type AgentCli, type Variables } from './definition'
 import { clearOutput, type HandbackFs, type Handbacks } from './handback'
-import { outputContract } from './output'
+import { multiRepoContract, outputContract } from './output'
 import { placeText, subjectOf, workspaceBranch, type Subject, type SubjectDeps } from './subjects'
 
 export { applies } from './subjects'
@@ -65,6 +67,8 @@ async function previewAction(deps: ActionDeps, target: ActionTarget, key: string
   const { action } = loaded
   const where = await subject.where(action)
   if ('status' in where) return where
+  const others = await subject.others(action)
+  if (!Array.isArray(others)) return others
   const cli = cliOf(deps, action)
   const dir = contextDirOf(action.id, subject.objectId)
   return {
@@ -76,6 +80,7 @@ async function previewAction(deps: ActionDeps, target: ActionTarget, key: string
     agentName: action.agent.name,
     place: placeText(where),
     context: contextFileNames(action.context).map(name => `${dir}/${name}`),
+    ...(others.length > 0 ? { also: others } : {}),
     prompt: promptOf(action, cli, subject.variables(action, 'workspace' in where ? workspaceBranch(where.workspace) : where.create.name)),
     warning: await agentWarning(deps, subject, action, cli)
   }
@@ -95,6 +100,8 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
   if (!validAgent(cli)) return refuse(BAD_AGENT, 'danger')
   const where = await subject.where(action)
   if ('status' in where) return where
+  const others = await subject.others(action)
+  if (!Array.isArray(others)) return others
 
   let workspace: WorkspaceEntry
   let created = false
@@ -114,7 +121,10 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
   // Once the workspace exists the panel must hear of it, even when the run stops short.
   const stopped = (refused: StartRefused): ActionResult => (created ? { ...refused, workspace: refOf(workspace) } : refused)
   const branch = workspaceBranch(workspace)
-  const prompt = promptOf(action, cli, subject.variables(action, branch))
+  const repos = await subject.repos(action, workspace, created)
+  if ('status' in repos) return stopped(repos)
+  const multiPr = action.output === 'pullRequestDraft' && repos.siblings.length > 0
+  const prompt = withRepos(promptOf(action, cli, subject.variables(action, branch)), [reposSection(repos.here, repos.siblings), multiPr ? multiRepoContract() : ''].filter(Boolean).join('\n\n'))
   if (tooLong(deps, prompt)) return stopped(refuse(ACTION_PROMPT_TOO_LONG, 'danger'))
   const contextDir = contextDirOf(action.id, subject.objectId)
   try {
@@ -123,7 +133,9 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
   } catch (error) {
     return stopped(refuse(contextNotWritten(error instanceof Error ? error.message : String(error)), 'danger'))
   }
-  if (cli === 'copilot' && action.agent.name) deps.agentNames.expect(workspace.id, cli, action.agent.name)
+  const name = cli === 'copilot' ? action.agent.name : null
+  const dirs = siblingDirs(repos.siblings)
+  if (name || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs })
   let launched: Awaited<ReturnType<Subject['launch']>>
   try {
     launched = await subject.launch({ workspaceId: workspace.id, agent: cli, prompt })

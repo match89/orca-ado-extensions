@@ -4,6 +4,7 @@ import type { BoardConfig } from '../../src/shared/work'
 import { AdoError, createAdoHttp } from './http'
 import {
   boardClause,
+  branchRefsOf,
   CHILD_LINK,
   childIdsOf,
   deltaWiql,
@@ -407,4 +408,21 @@ test('parsePrRef decodes the artifact url and rejects others', () => {
     ''
   ]
   for (const url of rejected) assert.equal(parsePrRef(url), null, url)
+})
+
+test('branch links name their project, repository and branch; tags, commits and others are skipped', () => {
+  const link = (url: string) => ({ rel: 'ArtifactLink', url })
+  const raw = {
+    id: 1,
+    rev: 1,
+    fields: {},
+    relations: [
+      link('vstfs:///Git/Ref/p-1%2Fr-1%2FGBfeature%2F42-search'),
+      link('vstfs:///Git/Ref/p-1%2Fr-2%2FGTv1.0'),
+      link('vstfs:///Git/Ref/p-1%2Fr-3%2FGB'),
+      link('vstfs:///Git/Commit/p-1%2Fr-1%2Fabc'),
+      link('vstfs:///Git/Ref/%E0%A4%A')
+    ]
+  }
+  assert.deepEqual(branchRefsOf(raw as never), [{ projectId: 'p-1', repoId: 'r-1', branch: 'feature/42-search' }])
 })

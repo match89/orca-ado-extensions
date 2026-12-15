@@ -10,7 +10,7 @@ import { AdoError, withSignal, type AdoHttp } from '../ado/http'
 import { moveItem } from '../ado/move'
 import { malformed } from '../ado/shape'
 import { loadTeamMembers } from '../ado/team-members'
-import { boardClause, LINKED_FIELDS, mineClause, readFields, textOr, workItemUrl, type PrRef, type RawWorkItem } from '../ado/workitems'
+import { boardClause, LINKED_FIELDS, mineClause, readFields, textOr, workItemUrl, type BranchRef, type PrRef, type RawWorkItem } from '../ado/workitems'
 import type { StorePort } from '../connections'
 import { fly, inLane, join, type Flight } from '../data/context'
 import type { Entities, OrgEntities, Stamped } from '../data/entities'
@@ -72,6 +72,7 @@ export interface BoardsService {
   details(org: string, id: number, options?: DetailsOptions): Promise<WorkItemDetails>
   cachedItem(org: string, id: number): WorkItemSummary | null
   prRefs(org: string, id: number): PrRef[]
+  branchRefs(org: string, id: number): BranchRef[]
   itemInfo(org: string, id: number, signal: AbortSignal): Promise<ItemInfo | null>
   move(input: { org: string; id: number; rev: number; to: MoveTarget; board?: BoardRef }): Promise<WorkItemSummary>
   comment(org: string, id: number, text: string): Promise<WorkComment>
@@ -596,6 +597,10 @@ export function createBoardsService(deps: BoardsServiceDeps): BoardsService {
 
     prRefs(org, id) {
       return entities.of(org).itemDetails.get(String(id))?.value.prRefs ?? []
+    },
+
+    branchRefs(org, id) {
+      return entities.of(org).itemDetails.get(String(id))?.value.branchRefs ?? []
     },
 
     async itemInfo(org, id, signal) {

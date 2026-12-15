@@ -3,8 +3,6 @@ import {
   filesDraftTitle,
   fromWorkspace,
   HANDBACK_LABELS,
-  linksLine,
-  prDraftTitle,
   publishLabel,
   reviewTitle,
   spotOf,
@@ -13,7 +11,7 @@ import {
   waitingLine
 } from '../../shared/action-flow'
 import type { ActionSource } from '../../shared/actions'
-import { SUMMARY_INDEX, type Handback, type HandbackResult, type HandbackTarget, type ItemTarget, type PrDraft, type PrTarget, type ReviewDraft } from '../../shared/handback'
+import { SUMMARY_INDEX, type Handback, type HandbackResult, type HandbackTarget, type PrTarget, type ReviewDraft } from '../../shared/handback'
 import { OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
 import { MAX_REVIEW_COMMENT, VOTE_BUTTON, type VoteChoice } from '../../shared/reviews'
 import type { ActionFilesDraft, ProjectTarget } from '../../shared/setup'
@@ -23,9 +21,8 @@ import { slotKeyOf } from './slot-key'
 type Listing = { status: 'loading' } | { status: 'ready'; list: Handback[] } | { status: 'failed'; message: string }
 
 interface ReviewEdit { kind: 'review'; hash: string; summaryOn: boolean; summary: string; on: boolean[]; texts: string[] }
-interface PrEdit { kind: 'pr'; hash: string; title: string; description: string; target: string; draft: boolean }
 interface FilesEdit { kind: 'files'; hash: string; files: { name: string; source: ActionSource; text: string }[] }
-type Edit = ReviewEdit | PrEdit | FilesEdit
+type Edit = ReviewEdit | FilesEdit
 
 interface Notice { tone: 'success' | 'warning' | 'danger'; text: string; url?: string }
 
@@ -104,8 +101,6 @@ function editsOf(list: Handback[], kept: Record<string, Edit>): Record<string, E
       }
     } else if (draft.kind === 'actionFiles') {
       edits[handback.id] = { kind: 'files', hash, files: draft.files.map(({ name, source, text }) => ({ name, source, text })) }
-    } else {
-      edits[handback.id] = { kind: 'pr', hash, title: draft.title, description: draft.description, target: draft.targetBranch ?? handback.defaultTarget ?? '', draft: draft.draft }
     }
   }
   return edits
@@ -160,16 +155,6 @@ function publish(target: PrTarget, handback: Handback, edited: ReviewEdit, after
     if (result.status !== 'refused') after?.()
     return result
   })
-}
-
-function createPr(target: ItemTarget, handback: Handback, edited: PrEdit): Promise<void> {
-  return act(target, () =>
-    plugin.request(
-      'actions.createPr',
-      { target, id: handback.id, hash: edited.hash, title: edited.title, description: edited.description, targetBranch: edited.target, draft: edited.draft },
-      LONG_WAIT
-    )
-  )
 }
 
 function writeFile(target: ProjectTarget, handback: Handback, edited: FilesEdit, index: number, after: (() => void) | undefined): Promise<void> {
@@ -265,43 +250,6 @@ function ReviewCard({ target, handback, draft, edited, off, onVote, onPublished 
         <Row gap="sm">
           <Button size="sm" disabled={off || count === 0 || tooLong} onPress={() => publish(target, handback, edited, onPublished)}>
             {publishLabel(count)}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={off} onPress={() => dismiss(target, handback.id)}>
-            {HANDBACK_LABELS.dismiss}
-          </Button>
-        </Row>
-      </Stack>
-    </Callout>
-  )
-}
-
-function PrCard({ target, handback, draft, edited, off }: { target: ItemTarget; handback: Handback; draft: PrDraft; edited: PrEdit; off: boolean }): OrcaNode {
-  const key = slotKeyOf(target)
-  const change = (next: (current: PrEdit) => PrEdit) => edit<PrEdit>(key, handback.id, next)
-  const ready = edited.title.trim() !== '' && edited.target.trim() !== ''
-  return (
-    <Callout tone="accent" title={prDraftTitle(handback.actionTitle)}>
-      <Stack gap="sm">
-        <Text size="sm" muted>
-          {fromWorkspace(handback.workspace.name)}
-        </Text>
-        <Input label={HANDBACK_LABELS.title} value={edited.title} maxLength={400} disabled={off} onChange={value => change(current => ({ ...current, title: value }))} />
-        <Textarea
-          label={HANDBACK_LABELS.description}
-          rows={8}
-          maxLength={4000}
-          value={edited.description}
-          disabled={off}
-          onChange={value => change(current => ({ ...current, description: value }))}
-        />
-        <Input label={HANDBACK_LABELS.target} placeholder="main" value={edited.target} disabled={off} onChange={value => change(current => ({ ...current, target: value }))} />
-        <Checkbox label={HANDBACK_LABELS.draft} checked={edited.draft} disabled={off} onChange={on => change(current => ({ ...current, draft: on }))} />
-        <Text size="sm" muted>
-          {linksLine([...new Set([target.id, ...draft.workItems])])}
-        </Text>
-        <Row gap="sm">
-          <Button size="sm" disabled={off || !ready} onPress={() => createPr(target, handback, edited)}>
-            {HANDBACK_LABELS.create}
           </Button>
           <Button size="sm" variant="ghost" disabled={off} onPress={() => dismiss(target, handback.id)}>
             {HANDBACK_LABELS.dismiss}
@@ -458,9 +406,6 @@ export function HandbackSection({ target, disabled = false, onVote, onPublished 
         const edited = slot.edits[handback.id]
         if (state.draft.kind === 'reviewComments' && target.kind === 'pullRequest' && edited?.kind === 'review') {
           return <ReviewCard key={handback.id} target={target} handback={handback} draft={state.draft} edited={edited} off={off} onVote={onVote} onPublished={onPublished} />
-        }
-        if (state.draft.kind === 'pullRequestDraft' && target.kind === 'workItem' && edited?.kind === 'pr') {
-          return <PrCard key={handback.id} target={target} handback={handback} draft={state.draft} edited={edited} off={off} />
         }
         if (state.draft.kind === 'actionFiles' && target.kind === 'project' && edited?.kind === 'files') {
           return <FilesCard key={handback.id} target={target} handback={handback} draft={state.draft} edited={edited} off={off} onPublished={onPublished} />

@@ -102,6 +102,18 @@ An Orca **folder** project, such as `~/work` holding several clones side by side
 - A checkout that belongs to another user is refused with `<folder> belongs to another user, so the plugin won't add it to Orca.` One that is no longer a git checkout shows the list again with `That repository's folder isn't a git checkout any more. Choose another.`
 - The Orca project the start adds, or a clone adds, is linked to the item's Azure DevOps project and team for you, so the panel works in its worktrees straight away. A project already linked keeps its link, and the plugin stops waiting for the project after 10 minutes.
 
+### Work in more than one repository
+
+One item's work can span several repositories, such as a web app and the API it calls. Each repository gets its own worktree on the same branch. The agent runs in the first one, the primary, and is told where the others are.
+
+- Once a repository is chosen, **Also work in** lists the other repositories in the list, each with a checkbox. Tick up to 8. They come ticked when the item links a pull request or branch in them, or when you last started work in this repository together with them.
+- Start makes the primary worktree as before, then a worktree on the same branch in each ticked repository, without opening them. The notice names them, such as `api has a worktree on the same branch.`
+- A ticked repository that is only in the project folder (see above) is added to Orca in a terminal of its own, with `orca repo add` and `orca worktree create`, and the notice says it is being added.
+- The agent's prompt ends with a **Repositories** section listing each repository with its folder and branch, and asks for each repository's changes to be committed and pushed on their own. Copilot and Claude also get each folder with `--add-dir`, except on Windows.
+- When the details show an item with worktrees in other repositories, they show **Also in:** with a button per repository that opens its worktree.
+- The agent can add a repository by itself. A new worktree on exactly the branch of one item's primary worktree is linked to that item as another of its repositories. Git checks a branch out only once per repository, so the new worktree is in another repository.
+- When the agent hands back a pull request draft, it can hand back one pull request per repository, created together and linked to each other (see [Pull request draft](actions.md#pull-request-draft)).
+
 ### Clone from Azure DevOps
 
 **Clone from Azure DevOps…** clones a repository of the organisation that Orca doesn't have yet, adds it to Orca and starts the workspace and agent in it, in one terminal and in one go.

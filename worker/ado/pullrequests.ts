@@ -152,6 +152,16 @@ export async function createPullRequest(http: AdoHttp, org: string, repo: RepoRe
   return data ?? malformed(MALFORMED.pullRequest)
 }
 
+export async function updatePullRequestDescription(http: AdoHttp, org: string, repo: Pick<RepoRef, 'id' | 'projectId'>, prId: number, description: string): Promise<void> {
+  await http.json({
+    org,
+    project: repo.projectId,
+    method: 'PATCH',
+    path: `/_apis/git/repositories/${encodeURIComponent(repo.id)}/pullrequests/${prId}`,
+    body: { description }
+  })
+}
+
 export async function pullRequestWorkItems(http: AdoHttp, org: string, key: PrKey): Promise<number[]> {
   const { data } = await http.json<{ value: { id: unknown }[] }>({
     org,

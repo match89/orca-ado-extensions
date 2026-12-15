@@ -2,7 +2,7 @@ import type { DetailPr, DetailTask, PrChip, WorkComment, WorkItemDetails, WorkIt
 import type { TypeState } from '../ado/board-config'
 import { bodyOf, linkedIds, linkRows } from '../ado/details'
 import { chipOf, pullRequestNamedUrl } from '../ado/pr-links'
-import { displayName, prRefsOf, textOr, workItemUrl, type PrRef, type RawWorkItem } from '../ado/workitems'
+import { branchRefsOf, displayName, prRefsOf, textOr, workItemUrl, type PrRef, type RawWorkItem } from '../ado/workitems'
 import type { OrgEntities, Stamped } from '../data/entities'
 import { FRESHNESS } from '../data/freshness'
 import { prKey, type DetailsRecord } from '../data/records'
@@ -76,7 +76,8 @@ export function recordOf(input: {
     tasks: rows?.tasks ?? [],
     moreTasks: rows?.more ?? 0,
     tasksRead: rows !== null,
-    prRefs: prRefsOf(raw)
+    prRefs: prRefsOf(raw),
+    branchRefs: branchRefsOf(raw)
   }
 }
 

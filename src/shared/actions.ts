@@ -5,7 +5,8 @@ export type ActionSource = 'project' | 'user'
 export type ActionWorkspace = 'newBranch' | 'prSource' | 'runBranch' | 'current'
 
 export type ActionTarget =
-  | { kind: 'workItem'; org: string; id: number; repo?: string }
+  /** `repo` and `also`: the start picker's choice, used only when the item has no workspace yet. */
+  | { kind: 'workItem'; org: string; id: number; repo?: string; also?: string[] }
   | { kind: 'pullRequest'; org: string; projectId: string; repoId: string; prId: number }
   | { kind: 'run'; org: string; projectId: string; buildId: number }
 
@@ -36,6 +37,8 @@ export interface ActionPreview {
   /** Where the action runs: the workspace it reuses, or the branch it creates. */
   place: string
   context: string[]
+  /** The item's other repositories the agent is told about, made on the same branch where missing. */
+  also?: string[]
   prompt: string
   warning: string | null
 }
@@ -51,7 +54,7 @@ export interface ActionRunInput { target: ActionTarget; key: string; hash: strin
 export function targetKey(target: ActionTarget): string {
   switch (target.kind) {
     case 'workItem':
-      return `workItem:${target.org}:${target.id}:${target.repo ?? ''}`
+      return `workItem:${target.org}:${target.id}:${target.repo ?? ''}:${(target.also ?? []).join(',')}`
     case 'pullRequest':
       return `pullRequest:${target.org}:${target.repoId}:${target.prId}`
     case 'run':

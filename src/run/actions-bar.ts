@@ -96,7 +96,7 @@ export function createActionsBar() {
       return
     }
     const body = el('div', 'action-dialog-body')
-    body.append(el('h2', 'action-dialog-title', shown.title), el('p', '', agentLine(shown.agent, shown.agentName)), el('p', 'muted', placeLine(shown.place)), el('p', 'muted', contextLine(shown.context)))
+    body.append(el('h2', 'action-dialog-title', shown.title), el('p', '', agentLine(shown.agent, shown.agentName)), el('p', 'muted', placeLine(shown.place, shown.also)), el('p', 'muted', contextLine(shown.context)))
     if (shown.warning) body.append(el('p', 'warning-text', shown.warning))
     body.append(el('p', 'muted', ACTION_LABELS.prompt), el('pre', 'action-prompt', shown.prompt))
     if (!shown.trusted) body.append(el('p', 'muted', ACTION_LABELS.trustNote))

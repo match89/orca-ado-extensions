@@ -330,6 +330,7 @@ async function start(): Promise<void> {
   })
   orca.plugin.on('work.workspaceReady', event => panel.workspaceReady(event))
   orca.plugin.on('work.agentWorking', event => panel.agentWorking(event))
+  orca.plugin.on('work.siblingsChanged', event => panel.siblingsChanged(event))
   orca.plugin.on('actions.handbackChanged', target => panel.handbackChanged(target))
   document.addEventListener('visibilitychange', () => {
     reportVisibility()

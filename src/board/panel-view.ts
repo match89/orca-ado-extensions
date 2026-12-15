@@ -91,6 +91,7 @@ export interface PanelHandlers {
   chooseRepo(value: string): void
   chooseProject(projectId: string): void
   chooseCloneRepo(repoId: string): void
+  toggleAlso(value: string): void
   actions: ActionHandlers
   handback: HandbackHandlers
 }
@@ -329,6 +330,7 @@ function paintFoot(slot: HTMLElement, start: StartState, url: string, writing: b
     chooseRepo: (value: string) => handlers.chooseRepo(value),
     chooseProject: (projectId: string) => handlers.chooseProject(projectId),
     chooseCloneRepo: (repoId: string) => handlers.chooseCloneRepo(repoId),
+    toggleAlso: (value: string) => handlers.toggleAlso(value),
     open: (link: string) => handlers.open(link),
   }
   fill(slot, JSON.stringify([url, stateKey(start), writing]), () => [startSection(start, url, actions, writing)])

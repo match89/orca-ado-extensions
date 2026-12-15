@@ -121,7 +121,7 @@ function Preview({ target, shown, disabled, onCreated }: { target: ActionTarget;
       <Stack gap="xs">
         <Text size="sm">{agentLine(shown.agent, shown.agentName)}</Text>
         <Text size="sm" muted>
-          {placeLine(shown.place)}
+          {placeLine(shown.place, shown.also)}
         </Text>
         <Text size="sm" muted>
           {contextLine(shown.context)}

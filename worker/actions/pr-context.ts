@@ -1,3 +1,4 @@
+import type { DetailPr } from '../../src/shared/work'
 import { votePhrase, type PrReview, type ReviewThread } from '../../src/shared/reviews'
 import { fenceFor } from '../ado/html-blocks'
 import type { PrSource } from './definition'
@@ -5,6 +6,10 @@ import { filesOf } from './context'
 
 export const MAX_DIFF_CONTEXT_BYTES = 200 * 1024
 export const MAX_LINKED_ITEMS = 20
+export const MAX_RELATED_ITEMS = 10
+
+/** Another pull request of the same work items, often the same change in another repository. */
+export interface RelatedPr extends DetailPr { repo: string | null; items: number[] }
 
 export interface FileDiffText { path: string; text: string | null; message?: string }
 
@@ -12,13 +17,14 @@ export interface PrContextInput {
   review: PrReview
   diff: { files: FileDiffText[]; omitted: string[] } | null
   linked: { id: number; title: string | null; url: string }[]
+  related: RelatedPr[]
 }
 
 export function prContextFiles(sources: readonly PrSource[], input: PrContextInput): Record<string, string> {
   return filesOf(sources, source => markdownOf(source, input))
 }
 
-function markdownOf(source: PrSource, { review, diff, linked }: PrContextInput): string {
+function markdownOf(source: PrSource, { review, diff, linked, related }: PrContextInput): string {
   switch (source) {
     case 'pr':
       return prMarkdown(review)
@@ -30,6 +36,8 @@ function markdownOf(source: PrSource, { review, diff, linked }: PrContextInput):
       return threadsMarkdown(review)
     case 'linkedItems':
       return linkedMarkdown(review, linked)
+    case 'relatedPrs':
+      return relatedMarkdown(`!${review.pr.prId}`, related)
   }
 }
 
@@ -93,4 +101,17 @@ function linkedMarkdown({ pr }: PrReview, linked: PrContextInput['linked']): str
   const rows = linked.map(item => `- #${item.id}${item.title ? ` ${item.title}` : ''} ${item.url}`)
   if (pr.workItemIds.length > linked.length) rows.push(`- … and ${pr.workItemIds.length - linked.length} more in Azure DevOps`)
   return `# Work items linked to !${pr.prId}\n\n${rows.join('\n')}`
+}
+
+/** `of` names the object, `!12` or `run 20251214.3`; `related` is null when it has no work items to go by. */
+export function relatedMarkdown(of: string, related: RelatedPr[] | null): string {
+  const title = `# Other pull requests for the work items of ${of}`
+  if (related === null) return `${title}\n\nThis run didn't build a pull request, so there are no work items to find them by.`
+  if (related.length === 0) return `${title}\n\nNone.`
+  const rows = related.map(pr => {
+    const facts = [pr.state, pr.target && `into ${pr.target}`, pr.build && pr.build !== 'none' ? `build ${pr.build}` : null].filter(Boolean).join(', ')
+    const items = pr.items.map(id => `#${id}`).join(', ')
+    return `- ${pr.repo ? `${pr.repo} ` : ''}!${pr.prId} ${pr.title ?? ''}${facts ? ` (${facts})` : ''}, for ${items}: ${pr.url}`.replace(/ {2,}/g, ' ')
+  })
+  return `${title}\n\nOften the same change in another repository; review or fix them together.\n\n${rows.join('\n')}`
 }

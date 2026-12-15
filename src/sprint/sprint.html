@@ -132,6 +132,10 @@
       .dialog-work > *, .dialog-work .slot > * { max-width: 100%; }
       .dialog-work [data-start='link'] { display: none; }
       .dialog-work p { margin: 0; }
+      .choice .also { flex-basis: 100%; }
+      .choice .also summary { cursor: pointer; }
+      .choice .also .check { display: flex; align-items: center; gap: 6px; margin-top: 4px; overflow-wrap: anywhere; }
+      .choice .also .also-note { margin: 4px 0; }
       .notice { align-self: stretch; padding: 7px 10px; border-radius: var(--orca-radius); border: 1px solid var(--orca-border); background: var(--orca-muted); overflow-wrap: anywhere; }
       .notice.danger, .notice.warning { border-color: var(--orca-destructive); }
       .notice.danger { background: color-mix(in srgb, var(--orca-destructive) 10%, var(--orca-card)); }
@@ -150,6 +154,7 @@
       .problems-head svg { width: 12px; height: 12px; }
       .problems-head[aria-expanded='false'] svg { transform: rotate(-90deg); }
       .problems { display: flex; flex-direction: column; gap: 4px; }
+      .handback-pr { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--orca-border); padding-top: 6px; }
       .handback-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .dialog-work .field textarea { min-height: 120px; }
       .check { display: inline-flex; align-items: center; gap: 6px; }

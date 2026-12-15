@@ -3,8 +3,8 @@ import { validAgent } from '../workspace/command'
 import { splitFrontMatter, type Yaml, type YamlMap } from './front-matter'
 
 export const WORK_ITEM_SOURCES = ['item', 'comments', 'links', 'tasks', 'parent', 'linkedPrs'] as const
-export const PR_SOURCES = ['pr', 'changes', 'diff', 'threads', 'linkedItems'] as const
-export const RUN_SOURCES = ['run', 'failures', 'failedLogs', 'timeline'] as const
+export const PR_SOURCES = ['pr', 'changes', 'diff', 'threads', 'linkedItems', 'relatedPrs'] as const
+export const RUN_SOURCES = ['run', 'failures', 'failedLogs', 'timeline', 'relatedPrs'] as const
 
 export type WorkItemSource = (typeof WORK_ITEM_SOURCES)[number]
 export type PrSource = (typeof PR_SOURCES)[number]
@@ -32,7 +32,8 @@ interface CommonDef {
   body: string
 }
 
-export type WorkItemActionDef = CommonDef & { on: 'workItem'; when: WorkItemWhen; workspace: 'newBranch' | 'current'; context: WorkItemSource[] }
+/** `repos`: name patterns of the other repositories the work needs, given worktrees on the same branch. */
+export type WorkItemActionDef = CommonDef & { on: 'workItem'; when: WorkItemWhen; workspace: 'newBranch' | 'current'; context: WorkItemSource[]; repos: string[] }
 export type PrActionDef = CommonDef & { on: 'pullRequest'; when: PrWhen; workspace: 'prSource' | 'current'; context: PrSource[] }
 export type RunActionDef = CommonDef & { on: 'run'; when: RunWhen; workspace: 'runBranch' | 'current'; context: RunSource[] }
 export type ActionDef = WorkItemActionDef | PrActionDef | RunActionDef
@@ -61,7 +62,7 @@ const KINDS: Record<ActionOn, Kind> = {
 }
 
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const KEYS = new Set(['title', 'on', 'when', 'workspace', 'agent', 'context', 'output', 'confirm'])
+const KEYS = new Set(['title', 'on', 'when', 'workspace', 'agent', 'context', 'output', 'confirm', 'repos'])
 // Each output is shown and published from one view: a pull request draft from the work item, a review from the pull request.
 const OUTPUT_ON: Record<ActionOutput, ActionOn> = { pullRequestDraft: 'workItem', reviewComments: 'pullRequest' }
 const CLIS: ReadonlySet<string> = new Set<AgentCli>(['copilot', 'claude'])
@@ -124,9 +125,11 @@ function actionOf(id: string, data: YamlMap, body: string): ActionDef {
   const common = { id, title, agent: agentOf(data.agent), confirm, output, body }
   const when = filtersOf(data.when, kind)
   const context = contextOf(data.context, kind)
+  const repos = data.repos === undefined || data.repos === null ? [] : names(data.repos, 'repos')
+  if (repos.length > 0 && on !== 'workItem') throw new Invalid(`repos is for actions on ${KINDS.workItem.noun}.`)
   switch (on as ActionOn) {
     case 'workItem':
-      return { ...common, on: 'workItem', when: workItemWhen(when), workspace: workspace as WorkItemActionDef['workspace'], context: context as WorkItemSource[] }
+      return { ...common, on: 'workItem', when: workItemWhen(when), workspace: workspace as WorkItemActionDef['workspace'], context: context as WorkItemSource[], repos: [...new Set(repos)] }
     case 'pullRequest':
       return { ...common, on: 'pullRequest', when: prWhen(when), workspace: workspace as PrActionDef['workspace'], context: context as PrSource[] }
     case 'run':
@@ -259,7 +262,7 @@ export function formatReference(): string {
 
 An action is a Markdown file named \`<id>.md\` (letters, digits, dots, dashes, underscores). It starts with front matter between --- lines, in a small part of YAML: keys, indented keys, lists as [a, b] or "- a" lines, quoted text, true and false, and # comments. Unknown keys are errors. Everything after the front matter is the prompt.
 
-Keys: title (required, at most ${MAX_TITLE_CHARS} characters, the button's label), on (required: workItem, pullRequest or run), workspace (required), when (filters; all must match), agent (cli: copilot or claude; name: a custom agent of that CLI), context (files written for the agent), output (a draft handed back for the user to publish), confirm (true shows the prompt every time).
+Keys: title (required, at most ${MAX_TITLE_CHARS} characters, the button's label), on (required: workItem, pullRequest or run), workspace (required), when (filters; all must match), agent (cli: copilot or claude; name: a custom agent of that CLI), context (files written for the agent), output (a draft handed back for the user to publish), confirm (true shows the prompt every time), repos (work item actions only: repository name patterns the work also needs; each matching repository in Orca gets a worktree on the same branch, and the agent is told where).
 
 Patterns compare without case; * stands for any text and ? for one character. Workspaces: newBranch makes or reuses the work item's branch; prSource works on the pull request's source branch; runBranch works on the run's branch, or a new fix branch when the run built the default branch; current needs an existing workspace.
 

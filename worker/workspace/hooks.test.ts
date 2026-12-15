@@ -7,6 +7,7 @@ import { createArm } from './arm'
 import { createCreateGuard } from './create-guard'
 import { registerWorkspaceHooks, type WorkspaceHookDeps } from './hooks'
 import { createLinkStore, LINKS_KEY } from './links'
+import type { WorkspaceEntry } from './focused'
 import { createPendingLinks } from './pending'
 
 const T0 = Date.parse('2026-11-04T09:00:00Z')
@@ -22,7 +23,7 @@ const REVIEWING = { ...CREATE, branch: SOURCE, name: SOURCE, base: `origin/${SOU
 const INFO: ItemInfo = { type: 'User Story', title: 'Add vehicle search filters', url: ITEM_URL }
 const HOOKS = ['workspace.create.before', 'workspace.create.after', 'agent.prompt.before', 'agent.launch.before']
 
-async function setup(over: Partial<WorkspaceHookDeps> = {}) {
+async function setup(over: Partial<WorkspaceHookDeps> = {}, listed: WorkspaceEntry[] = []) {
   let now = T0
   const { data, store } = memoryStore()
   const arm = createArm(() => now)
@@ -41,6 +42,7 @@ async function setup(over: Partial<WorkspaceHookDeps> = {}) {
     agentContext: () => state.agentContext,
     agentNames: createAgentNames(() => now),
     creating: createCreateGuard(),
+    listed: async () => listed,
     ...over
   }
   const w = await mountWorker({ default: orca => registerWorkspaceHooks(orca, deps) }, { hooks: HOOKS, events: ['agent.status.changed'] })
@@ -334,7 +336,23 @@ test('an action launch gets its Copilot agent added to the command', async () =>
   const agentNames = createAgentNames(() => T0)
   const { w } = await setup({ agentNames })
   const launch = (agent: string) => ({ agent, workspaceId: 'ws-new', workspaceKind: 'worktree', terminalId: 'term-a', command: `${agent} --yolo`, env: {} }) as const
-  agentNames.expect('ws-new', 'copilot', 'implementer')
+  agentNames.expect('ws-new', 'copilot', { name: 'implementer' })
   assert.deepEqual(await w.hooks.fire('agent.launch.before', launch('copilot')), { kind: 'continue', event: { ...launch('copilot'), command: 'copilot --yolo --agent implementer' } })
   assert.deepEqual(await w.hooks.fire('agent.launch.before', launch('copilot')), { kind: 'continue', event: launch('copilot') }, 'once only')
+})
+
+test('a worktree made on the exact branch of an item\'s own workspace joins the item as a sibling; ambiguous or other branches do not', async () => {
+  const at = (id: string, branch: string): WorkspaceEntry => ({ id, kind: 'worktree', name: id, path: `/repos/${id}`, branch: `refs/heads/${branch}`, hostId: null })
+  const own = at('web-1204', BRANCH)
+  const { w, links } = await setup({}, [own, at('api-1204', BRANCH), at('docs-1204', `${BRANCH}-2`), at('tools-x', 'feature/99-x')])
+  await links.link(own.id, ITEM)
+  await w.hooks.fire('workspace.create.after', { workspaceId: 'api-1204', kind: 'worktree', path: '/repos/api-1204', branch: BRANCH })
+  await w.hooks.fire('workspace.create.after', { workspaceId: 'docs-1204', kind: 'worktree', path: '/repos/docs-1204', branch: `${BRANCH}-2` })
+  await w.hooks.fire('workspace.create.after', { workspaceId: 'tools-x', kind: 'worktree', path: '/repos/tools-x', branch: 'feature/99-x' })
+  await drain()
+  assert.deepEqual(links.siblings('contoso', 1204), ['api-1204'])
+  assert.equal(links.byItem('contoso', 1204), own.id, 'the item keeps its own workspace')
+  assert.equal(links.byWorkspace('docs-1204'), null)
+  assert.equal(links.byWorkspace('tools-x'), null)
+  assert.deepEqual(w.posts, [{ event: 'work.siblingsChanged', payload: ITEM }])
 })

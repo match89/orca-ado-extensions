@@ -7,7 +7,7 @@ import type { Handback, PrDraft } from '../../src/shared/handback'
 import type { ReviewResult } from '../../src/shared/reviews'
 import type { AdoHttp, AdoRequest } from '../ado/http'
 import type { RawPullRequest } from '../ado/pullrequests'
-import { HANDBACK_CHANGED, NOTHING_CHOSEN, prCreated, pushFirst, reviewPartly, reviewPublished } from '../messages'
+import { HANDBACK_CHANGED, NOTHING_CHOSEN, prCreated, prOfRepo, prRepoNotFound, prsCreated, prsPartly, pushFirst, reviewPartly, reviewPublished } from '../messages'
 import { memoryStore } from '../test-support'
 import type { WorkspaceEntry } from '../workspace/focused'
 import { createHandbacks, type NewHandback } from './handback'
@@ -45,6 +45,9 @@ async function setup(run: (desk: Awaited<ReturnType<typeof deskOf>>) => Promise<
 
 async function deskOf(dir: string) {
   const workspace: WorkspaceEntry = { id: 'ws-1', kind: 'worktree', name: BRANCH, path: path.join(dir, 'ws'), branch: `refs/heads/${BRANCH}`, hostId: null }
+  const api: WorkspaceEntry = { id: 'ws-api', kind: 'worktree', name: `api-${BRANCH}`, path: path.join(dir, 'api'), branch: `refs/heads/${BRANCH}`, hostId: null }
+  const linked: string[] = []
+  const failing = new Set<string>()
   await fs.mkdir(path.join(workspace.path, REVIEW_DIR), { recursive: true })
   await fs.mkdir(path.join(workspace.path, IMPLEMENT_DIR), { recursive: true })
   const handbacks = await createHandbacks(memoryStore().store, () => T0)
@@ -63,11 +66,16 @@ async function deskOf(dir: string) {
       requests.push(req)
       const answer = (data: unknown) => ({ data: data as T, headers: new Headers() })
       if (req.path === '/_apis/git/repositories/web-app') return answer({ id: 'repo-1', project: { id: 'proj-1' }, defaultBranch: 'refs/heads/main' })
-      if (req.path === '/_apis/git/repositories/repo-1/refs') {
+      if (req.path === '/_apis/git/repositories/api') return answer({ id: 'repo-2', project: { id: 'proj-1' }, defaultBranch: 'refs/heads/develop' })
+      if (req.path === '/_apis/git/repositories/repo-1/refs' || req.path === '/_apis/git/repositories/repo-2/refs') {
         const names = [...pushed].map(name => `refs/heads/${name}`).filter(name => name.startsWith(`refs/${req.query?.filter}`))
         return answer({ value: [...names, `refs/${req.query?.filter}-old`].map(name => ({ name })) })
       }
+      if (req.method === 'POST' && failing.has(req.path)) throw new Error('Azure DevOps said no.')
       if (req.method === 'POST' && req.path === '/_apis/git/repositories/repo-1/pullrequests') return answer(rawPr({}))
+      if (req.method === 'POST' && req.path === '/_apis/git/repositories/repo-2/pullrequests')
+        return answer(rawPr({ pullRequestId: 89, repository: { id: 'repo-2', name: 'api', project: { id: 'proj-1', name: 'Fabrikam Web' } } }))
+      if (req.method === 'PATCH') return answer({})
       throw new Error(`unexpected ${req.method ?? 'GET'} ${req.path}`)
     }
   }
@@ -75,7 +83,7 @@ async function deskOf(dir: string) {
     handbacks,
     fs,
     call: async method => {
-      if (method === 'workspace.list') return { workspaces: [workspace] }
+      if (method === 'workspace.list') return { workspaces: [workspace, api] }
       throw new Error(`unexpected ${method}`)
     },
     http,
@@ -84,7 +92,8 @@ async function deskOf(dir: string) {
       if (input.text === 'boom') return { ok: false, message: 'Azure DevOps said no.' } satisfies ReviewResult
       return input.path === '/gone.ts' ? { ok: true, message: 'general', warn: true } : { ok: true, message: 'posted' }
     },
-    remoteSets: async () => ({ ado: [{ remote: 'origin', org: 'contoso', project: 'Fabrikam Web', repo: 'web-app' }], other: null }),
+    remoteSets: async folder => ({ ado: [{ remote: 'origin', org: 'contoso', project: 'Fabrikam Web', repo: folder === api.path ? 'api' : 'web-app' }], other: null }),
+    links: { siblings: () => linked },
     notify: async note => void notes.push(note),
     log: () => {}
   }
@@ -93,7 +102,7 @@ async function deskOf(dir: string) {
   const files = (folder: string) => fs.readdir(path.join(workspace.path, folder)).then(names => names.sort())
   const list = (target: ActionTarget): Promise<Handback[]> => w.request('actions.handbacks', { target })
   const done = () => w.emit('agent.status.changed', { workspaceId: workspace.id, paneKey: 'p', state: 'done', receivedAt: T0 })
-  return { w, write, files, list, done, comments, notes, requests, pushed }
+  return { w, write, files, list, done, comments, notes, requests, pushed, linked, failing }
 }
 
 test("a draft is waited for, offered once the agent writes it, and its agent finishing notifies once", () =>
@@ -148,16 +157,13 @@ test('a pull request is created from the pushed branch into the default one, lin
     await write(IMPLEMENT_DIR, { title: 'Add search filters', description: 'Adds filters.', workItems: [9, 1204] })
     const [handback] = await list(ITEM)
     assert.ok(handback.state.status === 'ready')
-    assert.equal(handback.defaultTarget, 'main', "the repository's default branch when the draft names none")
-    const draft = handback.state.draft as PrDraft
+    assert.deepEqual(handback.places, [{ repo: 'web-app', workspace: BRANCH, defaultTarget: 'main', created: null }], "the repository's default branch when the draft names none")
+    const [spec] = (handback.state.draft as PrDraft).pullRequests
     const create = () => w.request('actions.createPr', {
       target: ITEM,
       id: handback.id,
       hash: handback.state.status === 'ready' ? handback.state.hash : '',
-      title: draft.title,
-      description: draft.description,
-      targetBranch: 'main',
-      draft: true
+      pullRequests: [{ index: 0, title: spec.title, description: spec.description, targetBranch: 'main', draft: true }]
     })
 
     assert.deepEqual(await create(), { status: 'refused', message: pushFirst(BRANCH) }, 'a prefix match is not the branch')
@@ -175,6 +181,61 @@ test('a pull request is created from the pushed branch into the default one, lin
       workItemRefs: [{ id: '1204' }, { id: '9' }]
     })
     assert.deepEqual(await files(IMPLEMENT_DIR), ['output.published.json'])
+  }))
+
+test("a draft for several repositories opens each pull request from the item's worktree there, resumes after a failure and links them", () =>
+  setup(async ({ w, write, files, list, requests, pushed, linked, failing }) => {
+    pushed.add(BRANCH).add('develop')
+    await write(IMPLEMENT_DIR, {
+      pullRequests: [
+        { repo: 'web-app', title: 'Web filters', description: 'Web part.' },
+        { repo: 'API', title: 'Api filters', workItems: [9] },
+        { repo: 'docs', title: 'Docs' }
+      ]
+    })
+    let [handback] = await list(ITEM)
+    assert.deepEqual(handback.places?.map(place => [place.repo, place.workspace]), [['web-app', BRANCH], ['API', null], ['docs', null]], 'not linked yet')
+    linked.push('ws-1', 'ws-api')
+    ;[handback] = await list(ITEM)
+    assert.deepEqual(handback.places, [
+      { repo: 'web-app', workspace: BRANCH, defaultTarget: 'main', created: null },
+      { repo: 'api', workspace: `api-${BRANCH}`, defaultTarget: 'develop', created: null },
+      { repo: 'docs', workspace: null, defaultTarget: null, created: null }
+    ])
+    const hash = handback.state.status === 'ready' ? handback.state.hash : ''
+    const choice = (index: number, title: string, targetBranch: string, description = '') => ({ index, title, description, targetBranch, draft: false })
+    const create = (...pullRequests: ReturnType<typeof choice>[]) => w.request('actions.createPr', { target: ITEM, id: handback.id, hash, pullRequests })
+    const posts = () => requests.filter(req => req.method === 'POST').length
+
+    assert.deepEqual(await create(choice(0, 'Web', 'main'), choice(2, 'Docs', 'main')), { status: 'refused', message: prRepoNotFound('docs') })
+    assert.deepEqual(await create(choice(0, 'Web', 'main'), choice(1, 'Api', 'nope')), { status: 'refused', message: prOfRepo('api', 'The target branch nope isn\'t in Azure DevOps.') })
+    assert.equal(posts(), 0, 'nothing is created until every pull request checks out')
+
+    failing.add('/_apis/git/repositories/repo-2/pullrequests')
+    assert.deepEqual(await create(choice(0, 'Web', 'main', 'Web part.'), choice(1, 'Api', 'develop')), {
+      status: 'partial',
+      message: prsPartly([88], 2, prOfRepo('api', 'Azure DevOps said no.'))
+    })
+    ;[handback] = await list(ITEM)
+    assert.deepEqual(handback.places?.map(place => place.created?.prId ?? null), [88, null, null])
+
+    failing.clear()
+    const done = await create(choice(0, 'Web', 'main'), choice(1, 'Api', 'develop'))
+    assert.deepEqual([done.status, done.message], ['done', prsCreated([89])])
+    assert.equal(posts(), 3, 'the created one is not created again')
+    assert.deepEqual(requests.filter(req => req.method === 'POST').at(-1)?.body, {
+      sourceRefName: `refs/heads/${BRANCH}`,
+      targetRefName: 'refs/heads/develop',
+      title: 'Api',
+      description: '',
+      isDraft: false,
+      workItemRefs: [{ id: '1204' }, { id: '9' }]
+    })
+    const patches = requests.filter(req => req.method === 'PATCH').slice(-2)
+    assert.deepEqual(patches.map(req => req.path), ['/_apis/git/repositories/repo-1/pullrequests/88', '/_apis/git/repositories/repo-2/pullrequests/89'])
+    assert.match(String((patches[0].body as { description: string }).description), /^Web part\.\n\nRelated pull requests:\n- api: \[!89\]\(.+\/pullrequest\/89\)$/)
+    assert.match(String((patches[1].body as { description: string }).description), /^Related pull requests:\n- web-app: \[!88\]/)
+    assert.deepEqual(await files(IMPLEMENT_DIR), ['output.json'], 'the docs pull request is still to be made, or dismissed')
   }))
 
 test('a dismissed draft is set aside and no longer offered', () =>

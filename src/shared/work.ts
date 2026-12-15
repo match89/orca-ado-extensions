@@ -135,7 +135,10 @@ export function sameArm(a: ArmIdentity | null, b: ArmIdentity | null): boolean {
 
 export interface WorkspaceRef { id: string; name: string }
 
-export interface ItemWorkspace { workspace: WorkspaceRef | null }
+/** A workspace holding an item's work in another repository, next to the item's own workspace. */
+export interface SiblingRef { workspace: WorkspaceRef; repo: string }
+
+export interface ItemWorkspace { workspace: WorkspaceRef | null; siblings?: SiblingRef[] }
 
 export type RepoSource = 'pr' | 'last' | 'project' | 'org' | 'other'
 
@@ -144,10 +147,14 @@ export interface StartRepo { key: string; name: string; detail: string; source: 
 
 export interface CloneTarget { projectId: string; repoId: string }
 
+export const MAX_SIBLING_REPOS = 8
+
 export interface StartRepos {
   repos: StartRepo[]
   selected: string | null
   clone: { folder: string } | { problem: string }
+  /** For a repository key, the other repositories ticked when it is picked: the item's linked ones and those last started with it. */
+  also?: Record<string, string[]>
 }
 
 export type RepoPick = { kind: 'orca'; key: string } | ({ kind: 'clone' } & CloneTarget)
@@ -159,10 +166,13 @@ export interface CloneTargets { projects: CloneProject[]; readAt: number; more: 
 export type StartRefused = { status: 'refused'; message: string; tone: 'warning' | 'danger' }
 
 export type StartWorkResult =
-  | { status: 'created'; branch: string; repo: string; agent: string; workspace: WorkspaceRef; shortened: boolean }
-  | { status: 'sent'; branch: string; repo: string; agent: string; workspace: WorkspaceRef; shortened: boolean; clone: { folder: string; fresh: boolean; setupSkipped: boolean } }
+  | ({ status: 'created'; branch: string; repo: string; agent: string; workspace: WorkspaceRef; shortened: boolean } & SiblingNames)
+  | ({ status: 'sent'; branch: string; repo: string; agent: string; workspace: WorkspaceRef; shortened: boolean; clone: { folder: string; fresh: boolean; setupSkipped: boolean } } & SiblingNames)
   | { status: 'linked'; branch: string; workspace: WorkspaceRef }
   | { status: 'choose-repo'; repos: StartRepos; message: string | null }
   | StartRefused
+
+/** The other repositories of a start: `siblings` have their worktree, `adding` get theirs from a typed command. */
+export interface SiblingNames { siblings?: string[]; adding?: string[] }
 
 export type StartAgentResult = { status: 'sent'; agent: string; workspace: WorkspaceRef; shortened: boolean } | StartRefused

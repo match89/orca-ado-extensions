@@ -21,7 +21,8 @@ test('an action file becomes a definition with defaults', () => {
       context: ['item', 'comments'],
       confirm: null,
       output: null,
-      body: 'Implement {{item.title}}. Context: {{contextDir}}.'
+      body: 'Implement {{item.title}}. Context: {{contextDir}}.',
+      repos: []
     }
   })
   const plain = readAction('plain.md', file(BASIC))
@@ -88,4 +89,12 @@ test('action ids come from safe file names only', () => {
 test('render fills every variable, with or without spaces in the braces', () => {
   const values = { contextDir: 'C', outputFile: 'O', branch: 'B', org: 'o', project: 'p', 'item.id': '7', 'item.type': 'Bug', 'item.title': 'T', 'item.url': 'U' } satisfies Variables
   assert.equal(render('{{ item.id }}/{{item.title}} in {{contextDir}} on {{branch}}', values), '7/T in C on B')
+})
+
+test('work item actions name the other repositories they need with patterns; other actions cannot', () => {
+  const read = readAction('implement.md', file(`${BASIC}\nrepos: [api, shared-*, api]`))
+  assert.ok('action' in read && read.action.on === 'workItem')
+  assert.deepEqual(read.action.repos, ['api', 'shared-*'])
+  assert.equal(problemOf(file('title: R\non: pullRequest\nworkspace: prSource\nrepos: api', 'Go.')), 'repos is for actions on a work item.')
+  assert.equal(problemOf(file(`${BASIC}\nrepos: []`)), 'repos must be a name or a list of names.')
 })

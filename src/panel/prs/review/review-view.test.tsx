@@ -1407,7 +1407,6 @@ test('an agent review shows its comments to tick and edit, and Publish sends onl
     output: 'reviewComments',
     workspace: { id: 'ws-1', name: 'hotfix' },
     startedAt: NOW,
-    defaultTarget: null,
     state: {
       status: 'ready',
       hash: 'h1',

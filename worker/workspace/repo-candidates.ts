@@ -1,7 +1,7 @@
 import type { RepoSource, StartRepo } from '../../src/shared/work'
 import { CODE_REPOS_KEY } from '../ado/code-projects'
 import { mapLimit } from '../ado/limit'
-import type { PrRef } from '../ado/workitems'
+import type { BranchRef, PrRef } from '../ado/workitems'
 import type { OrgEntities } from '../data/entities'
 import { prKey, type RepoRecord } from '../data/records'
 import { GIT_REMOTES_FAILED } from '../messages'
@@ -50,6 +50,31 @@ export function prRepos(org: string, refs: readonly PrRef[], tables: Pick<OrgEnt
   const listed = new Map((tables.codeRepos.get(CODE_REPOS_KEY)?.value ?? []).map(repo => [repo.id.toLowerCase(), repo]))
   const named = [...refs].sort((a, b) => b.prId - a.prId).flatMap(ref => repoOfRef(org, ref, listed, tables.prs) ?? [])
   return named.filter((repo, index) => named.findIndex(other => adoKey(other) === adoKey(repo)) === index)
+}
+
+/** The repositories of the item's linked branches, as Azure Boards' Development section lists them. */
+export function branchRepos(org: string, refs: readonly BranchRef[], tables: Pick<OrgEntities, 'codeRepos'>): AdoRepo[] {
+  const listed = new Map((tables.codeRepos.get(CODE_REPOS_KEY)?.value ?? []).map(repo => [repo.id.toLowerCase(), repo]))
+  const named = refs.flatMap(ref => {
+    const record = listed.get(ref.repoId.toLowerCase())
+    return record ? [{ org, project: record.projectName, repo: record.name }] : []
+  })
+  return named.filter((repo, index) => named.findIndex(other => adoKey(other) === adoKey(repo)) === index)
+}
+
+/**
+ * For each candidate, the other repositories to tick when it is picked: those the item links
+ * (PRs, branches) and those last started with it, in that order.
+ */
+export function alsoRepos({ local, linked, together, max }: { local: LocalRepo[]; linked: AdoRepo[]; together: (key: string) => string[]; max: number }): Record<string, string[]> {
+  const linkedKeys = linked.flatMap(target => local.filter(repo => repo.ado.some(remote => sameRepo(remote, target))).map(repo => repo.key))
+  const known = new Set(local.map(repo => repo.key))
+  const also: Record<string, string[]> = {}
+  for (const repo of local) {
+    const keys = [...new Set([...linkedKeys, ...together(repo.key)])].filter(key => key !== repo.key && known.has(key)).slice(0, max)
+    if (keys.length > 0) also[repo.key] = keys
+  }
+  return also
 }
 
 export function rankRepos({ org, project = null, local, prs, remembered }: { org: string; project?: string | null; local: LocalRepo[]; prs: AdoRepo[]; remembered: string[] }): StartRepo[] {

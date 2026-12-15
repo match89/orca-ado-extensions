@@ -331,6 +331,10 @@
       .choice { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
       .choice .repo { align-self: center; overflow-wrap: anywhere; }
       .choice .field, .choice .field select { max-width: 100%; }
+      .choice .also { flex-basis: 100%; }
+      .choice .also summary { cursor: pointer; }
+      .choice .also .check { display: flex; align-items: center; gap: 6px; margin-top: 4px; overflow-wrap: anywhere; }
+      .choice .also .also-note { margin: 4px 0; }
       .panel-foot { max-height: 55%; overflow: auto; }
       .panel-foot .item-actions, .panel-foot .item-handbacks { flex-basis: 100%; min-width: 0; }
 
@@ -361,6 +365,7 @@
       .problems-head svg { width: 12px; height: 12px; }
       .problems-head[aria-expanded='false'] svg { transform: rotate(-90deg); }
       .problems { display: flex; flex-direction: column; gap: 4px; }
+      .handback-pr { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--orca-border); padding-top: 6px; }
       .handback-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .handback .field input, .handback .field textarea { max-width: none; width: 100%; box-sizing: border-box; background: var(--orca-background); color: var(--orca-foreground); border: 1px solid var(--orca-input); border-radius: var(--orca-radius); padding: 4px 6px; }
       .handback textarea { resize: vertical; }

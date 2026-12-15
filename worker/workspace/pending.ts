@@ -9,7 +9,8 @@ const CAP = 20
 type Release = () => void
 
 export interface PendingLinks {
-  expect(link: ItemRef & { branch: string; release?: Release; claimMs?: number }): void
+  /** `claimed` runs once the item's worktree is created and claimed. */
+  expect(link: ItemRef & { branch: string; release?: Release; claimMs?: number; claimed?: () => void }): void
   awaits(branch: string): boolean
   expecting(ref: ItemRef): boolean
   forget(ref: ItemRef): void
@@ -20,7 +21,7 @@ export interface PendingLinks {
   working(terminalId: string): ItemRef | null
 }
 
-interface Waiting { ref: ItemRef; branch: string; at: number; claimMs: number; release?: Release }
+interface Waiting { ref: ItemRef; branch: string; at: number; claimMs: number; release?: Release; claimed?: () => void }
 
 export function onItemBranch(actual: string | null, wanted: string): boolean {
   const branch = branchName(actual ?? '')
@@ -57,10 +58,10 @@ export function createPendingLinks(now: () => number): PendingLinks {
   }
 
   return {
-    expect({ org, itemId, branch, release, claimMs = PENDING_MS }) {
+    expect({ org, itemId, branch, release, claimMs = PENDING_MS, claimed }) {
       const same = waiting.findIndex(entry => sameItem(entry.ref, { org, itemId }))
       if (same >= 0) take(same)
-      waiting.push({ ref: { org, itemId }, branch, at: now(), claimMs, release })
+      waiting.push({ ref: { org, itemId }, branch, at: now(), claimMs, release, claimed })
       if (waiting.length > CAP) take(0)
     },
     awaits: branch => waitingFor(branch) >= 0,
@@ -72,7 +73,8 @@ export function createPendingLinks(now: () => number): PendingLinks {
     claim(branch) {
       const at = waitingFor(branch)
       if (at < 0) return null
-      const { ref } = take(at)
+      const { ref, claimed } = take(at)
+      claimed?.()
       const agent = agents.find(entry => sameItem(entry.ref, ref))
       if (agent) agent.at = now()
       return ref

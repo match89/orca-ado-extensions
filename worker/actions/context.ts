@@ -19,6 +19,7 @@ const FILE_OF: Record<ContextSource, string> = {
   diff: 'diff.md',
   threads: 'threads.md',
   linkedItems: 'linked-items.md',
+  relatedPrs: 'related-prs.md',
   run: 'run.md',
   failures: 'failures.md',
   failedLogs: 'failed-logs.md',

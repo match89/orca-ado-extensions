@@ -193,7 +193,7 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
     return refuse(contextNotWritten(messageOf(error)), 'danger')
   }
 
-  if (agent.cli === 'copilot' && agent.name) deps.agentNames.expect(checkout.id, 'copilot', agent.name)
+  if (agent.cli === 'copilot' && agent.name) deps.agentNames.expect(checkout.id, 'copilot', { name: agent.name })
   let terminalId: string
   try {
     ;({ terminalId } = await deps.call('agent.launch', { workspaceId: checkout.id, agent: agent.cli, prompt }))

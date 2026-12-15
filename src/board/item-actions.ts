@@ -1,7 +1,7 @@
 import { ACTION_LABELS, actionNotice, agentLine, blockedLines, contextLine, placeLine, problemLines, problemsTitle } from '../shared/action-flow'
 import { targetKey, type ActionButton, type ActionList, type ActionPreview, type ActionResult, type ActionRunInput, type ActionTarget } from '../shared/actions'
 import { messageOf } from '../shared/messages'
-import { pickOf, START_LABELS, type StartNotice } from '../shared/start-flow'
+import { alsoOf, pickOf, START_LABELS, type StartNotice } from '../shared/start-flow'
 import type { StartRefused, WorkspaceRef } from '../shared/work'
 import { icon } from './icons'
 import { marked } from './item-paint'
@@ -63,7 +63,9 @@ export interface ActionHandlers {
 export function actionTargetOf(org: string, id: number, start: Pick<StartState, 'lookup' | 'picker'>): ActionTarget | null {
   if (start.lookup.status !== 'ready') return null
   const pick = start.lookup.workspace || !start.picker ? null : pickOf(start.picker)
-  return { kind: 'workItem', org, id, ...(pick?.kind === 'orca' ? { repo: pick.key } : {}) }
+  if (pick?.kind !== 'orca') return { kind: 'workItem', org, id }
+  const also = start.picker ? alsoOf(start.picker) : []
+  return { kind: 'workItem', org, id, repo: pick.key, ...(also.length > 0 ? { also } : {}) }
 }
 
 export function createItemActions(deps: ActionsDeps): ItemActions {
@@ -188,7 +190,7 @@ export function actionsSection(state: ActionsState, handlers: ActionHandlers, di
 
 function previewOf(shown: ActionPreview, off: boolean, handlers: ActionHandlers): HTMLElement {
   const box = el('div', `notice action-preview${shown.trusted ? '' : ' warning'}`)
-  box.append(el('strong', '', shown.title), el('p', '', agentLine(shown.agent, shown.agentName)), el('p', 'muted', placeLine(shown.place)), el('p', 'muted', contextLine(shown.context)))
+  box.append(el('strong', '', shown.title), el('p', '', agentLine(shown.agent, shown.agentName)), el('p', 'muted', placeLine(shown.place, shown.also)), el('p', 'muted', contextLine(shown.context)))
   if (shown.warning) box.append(el('p', 'warning-text', shown.warning))
   const prompt = el('pre', 'action-prompt', shown.prompt)
   prompt.setAttribute('aria-label', ACTION_LABELS.prompt)

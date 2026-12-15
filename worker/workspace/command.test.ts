@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import { branchFor, DEFAULT_BRANCH_TEMPLATE } from './arm'
-import { cloneCommand, MAX_COMMAND_BYTES, MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, promptFor, START_FILES_FOLDER, validAgent, type StartCommand } from './command'
+import { cloneCommand, MAX_COMMAND_BYTES, MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, promptFor, siblingCommand, START_FILES_FOLDER, validAgent, type StartCommand } from './command'
 
 const FAKE_ORCA = '#!/bin/sh\nfor arg in "$@"; do printf \'%s\\0\' "$arg"; done > "$ORCA_ARGV_OUT"\n'
 const ID = '0123456789abcdef01234567'
@@ -224,4 +224,16 @@ test('a clone line with the longest default-template branch and a 64-character a
   const room = MAX_COMMAND_BYTES - Buffer.byteLength(longest.command)
   assert.ok(clone({ branch: `${branch}${'x'.repeat(Math.floor(room / 2))}`, agent }))
   assert.equal(clone({ branch: `${branch}${'x'.repeat(Math.floor(room / 2) + 1)}`, agent }), null)
+})
+
+test('a sibling command adds the repo and creates its worktree on the branch, with no agent, whatever the folder name', () => {
+  const folder = "/repos/it's $(touch PWNED) `x` web"
+  const built = siblingCommand({ fileId: ID, folder, branch: 'feature/12-x' })
+  assert.ok(built)
+  assert.ok(!built.command.includes('PWNED'))
+  for (const shell of POSIX_SHELLS) {
+    const { argv, pwned } = inShell(shell.argv, built, { typed: shell.typed })
+    assert.equal(pwned, false, shell.name)
+    assert.deepEqual(argv, ['worktree', 'create', '--repo', `path:${folder}`, '--name', 'feature/12-x', '--branch', 'feature/12-x', '--setup', 'skip', '--no-parent'], shell.name)
+  }
 })

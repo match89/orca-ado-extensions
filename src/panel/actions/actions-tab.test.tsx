@@ -26,7 +26,6 @@ const DRAFT: Handback = {
   workspace: { id: 'ws-main', name: 'web' },
   startedAt: 1,
   state: { status: 'ready', hash: 'd-1', posted: [], draft: { kind: 'actionFiles', notes: 'One button.', files: [{ name: 'review.md', source: 'project', reason: 'Uses reviewer.', text: TEXT }] } },
-  defaultTarget: null
 }
 
 let panel: TestPanel

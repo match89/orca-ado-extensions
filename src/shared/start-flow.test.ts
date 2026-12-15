@@ -1,5 +1,7 @@
 import { assert, test } from 'orca/testing'
 import {
+  alsoOf,
+  alsoOptions,
   changeRepo,
   chooseCloneRepo,
   chooseProject,
@@ -23,6 +25,7 @@ import {
   START_LABELS,
   startAgentOutcome,
   startWorkOutcome,
+  toggleAlso,
   withTargets,
   workingNotice
 } from './start-flow'
@@ -150,15 +153,15 @@ const TARGETS: CloneTargets = {
   more: 0
 }
 
-const reposOf = (over: Partial<StartRepos> = {}): StartRepos => ({ repos: ROWS, selected: null, clone: { folder: '~/orca/repos' }, ...over })
+const reposOf = (over: Partial<StartRepos> = {}): StartRepos => ({ repos: ROWS, selected: null, clone: { folder: '~/orca/repos' }, also: {}, ...over })
 const cloning = (repos: StartRepos = reposOf()) => chooseRepo(pickerOf(repos), CLONE_VALUE)
 const listed = (targets: CloneTargets = TARGETS) => withTargets(cloning(), targets)
 
 test('choose-repo opens the picker on the list with its message', () => {
   const gone = "That repository isn't in Orca any more. Choose another."
-  assert.deepEqual(startWorkOutcome({ status: 'choose-repo', repos: reposOf(), message: gone }), { kind: 'choose', picker: { mode: 'list', repos: reposOf(), key: null }, message: gone })
+  assert.deepEqual(startWorkOutcome({ status: 'choose-repo', repos: reposOf(), message: gone }), { kind: 'choose', picker: { mode: 'list', repos: reposOf(), key: null, also: [] }, message: gone })
   const selected = reposOf({ selected: WEB_APP })
-  assert.deepEqual(startWorkOutcome({ status: 'choose-repo', repos: selected, message: null }), { kind: 'choose', picker: { mode: 'list', repos: selected, key: WEB_APP }, message: null })
+  assert.deepEqual(startWorkOutcome({ status: 'choose-repo', repos: selected, message: null }), { kind: 'choose', picker: { mode: 'list', repos: selected, key: WEB_APP, also: [] }, message: null })
   const empty = reposOf({ repos: [] })
   assert.deepEqual(startWorkOutcome({ status: 'choose-repo', repos: empty, message: null }), {
     kind: 'choose',
@@ -169,9 +172,9 @@ test('choose-repo opens the picker on the list with its message', () => {
 
 test('pickerOf shows a selected repo as known, no selection as a list, and no repos as clone', () => {
   const selected = reposOf({ selected: WEB_APP })
-  assert.deepEqual(pickerOf(selected), { mode: 'known', repos: selected, key: WEB_APP })
-  assert.deepEqual(pickerOf(reposOf()), { mode: 'list', repos: reposOf(), key: null })
-  assert.deepEqual(pickerOf(reposOf({ selected: 'contoso/tools/api' })), { mode: 'list', repos: reposOf({ selected: 'contoso/tools/api' }), key: null })
+  assert.deepEqual(pickerOf(selected), { mode: 'known', repos: selected, key: WEB_APP, also: [] })
+  assert.deepEqual(pickerOf(reposOf()), { mode: 'list', repos: reposOf(), key: null, also: [] })
+  assert.deepEqual(pickerOf(reposOf({ selected: 'contoso/tools/api' })), { mode: 'list', repos: reposOf({ selected: 'contoso/tools/api' }), key: null, also: [] })
   const empty = reposOf({ repos: [] })
   assert.deepEqual(pickerOf(empty), { mode: 'clone', repos: empty, targets: 'loading', projectId: null, repoId: null })
 })
@@ -200,7 +203,7 @@ test('labels drop format and control characters', () => {
   assert.equal(shownText('a\u200Bb\nc\u202Ed\u009Fe\u00ADf\u2066g'), 'abcdefg')
   const hostile: StartRepo = { key: 'contoso/fabrikam/web-app', name: 'web\u202E-app\u200B', detail: 'Fab\u0007rikam', source: 'org' }
   assert.equal(repoOptions(reposOf({ repos: [hostile] }))[0]?.label, 'web-app · Fabrikam')
-  assert.equal(repoSummary({ mode: 'known', repos: reposOf({ repos: [hostile] }), key: hostile.key }), 'web-app · Fabrikam')
+  assert.equal(repoSummary({ mode: 'known', repos: reposOf({ repos: [hostile] }), key: hostile.key, also: [] }), 'web-app · Fabrikam')
   const picker = chooseCloneRepo(chooseProject(listed({ ...TARGETS, projects: [{ id: 'p', name: 'Fab\u0007rikam', repos: [{ id: 'r', name: 'web\u202E-app\u200B' }] }] }), 'p'), 'r')
   assert.deepEqual(projectOptions(picker), [{ value: 'p', label: 'Fabrikam' }])
   assert.deepEqual(cloneRepoOptions(picker), [{ value: 'r', label: 'web-app' }])
@@ -208,19 +211,19 @@ test('labels drop format and control characters', () => {
 })
 
 test('repoSummary shows the known repo as its row', () => {
-  assert.equal(repoSummary({ mode: 'known', repos: reposOf({ selected: WEB_APP }), key: WEB_APP }), 'web-app · Fabrikam Web (linked pull request)')
+  assert.equal(repoSummary({ mode: 'known', repos: reposOf({ selected: WEB_APP }), key: WEB_APP, also: [] }), 'web-app · Fabrikam Web (linked pull request)')
 })
 
 test('changeRepo opens the list on the current repo; chooseRepo with CLONE_VALUE switches to clone and loads', () => {
   const repos = reposOf({ selected: WEB_APP })
   const list = changeRepo(pickerOf(repos))
-  assert.deepEqual(list, { mode: 'list', repos, key: WEB_APP })
+  assert.deepEqual(list, { mode: 'list', repos, key: WEB_APP, also: [] })
   assert.equal(changeRepo(list), list)
-  assert.deepEqual(chooseRepo(list, TOOLS), { mode: 'list', repos, key: TOOLS })
+  assert.deepEqual(chooseRepo(list, TOOLS), { mode: 'list', repos, key: TOOLS, also: [] })
   assert.equal(chooseRepo(list, 'contoso/tools/api'), list)
   const clone = chooseRepo(list, CLONE_VALUE)
   assert.deepEqual(clone, { mode: 'clone', repos, targets: 'loading', projectId: null, repoId: null })
-  assert.deepEqual(chooseRepo(clone, TOOLS), { mode: 'list', repos, key: TOOLS })
+  assert.deepEqual(chooseRepo(clone, TOOLS), { mode: 'list', repos, key: TOOLS, also: [] })
   const chosen = chooseCloneRepo(chooseProject(withTargets(clone, TARGETS), 'p-web'), 'r-api')
   assert.equal(chooseRepo(chosen, CLONE_VALUE), chosen)
 })
@@ -321,6 +324,34 @@ test('the sidebar and the board label the repo picker alike', () => {
     noRepos: 'No repositories are in Orca on this computer yet. Clone one from Azure DevOps.',
     emptyProject: 'This project has no repositories to clone.',
     hints: { pr: 'linked pull request', last: 'last used' },
-    notInOrca: 'in the project folder, added to Orca on start'
+    notInOrca: 'in the project folder, added to Orca on start',
+    also: 'Also work in',
+    alsoNote: 'Each gets a worktree on the same branch, and the agent is told where they are.',
   })
+})
+
+test('the picked repo ticks its linked and remembered repos, which can be toggled, and changing the repo starts from its own', () => {
+  const API = 'contoso/fabrikam api/api'
+  const repos = reposOf({ selected: WEB_APP, also: { [WEB_APP]: [API, 'gone/repo', WEB_APP], [TOOLS]: [] } })
+  const known = pickerOf(repos)
+  assert.deepEqual(alsoOf(known), [API])
+  assert.deepEqual(alsoOptions(known).map(option => [option.value, option.checked]), [[API, true], [TOOLS, false], ['git:github.com/fabrikam/notes', false]])
+  const both = toggleAlso(known, TOOLS)
+  assert.deepEqual(alsoOf(both), [API, TOOLS])
+  assert.deepEqual(alsoOf(toggleAlso(both, API)), [TOOLS])
+  assert.equal(toggleAlso(both, WEB_APP), both, 'the picked repo is never its own sibling')
+  assert.equal(toggleAlso(both, 'gone/repo'), both)
+  assert.deepEqual(alsoOf(changeRepo(both)), [API, TOOLS], 'Change repo keeps the ticks')
+  assert.deepEqual(alsoOf(chooseRepo(changeRepo(both), TOOLS)), [])
+  assert.deepEqual(alsoOptions(chooseRepo(known, CLONE_VALUE)), [])
+  assert.deepEqual(alsoOptions(pickerOf(reposOf())), [], 'nothing to tick before a repo is picked')
+})
+
+test('a start in several repositories says which have their worktree and which are being added', () => {
+  const workspace = { id: 'w1', name: 'feature/1-x' }
+  const created = startWorkOutcome({ status: 'created', branch: 'feature/1-x', repo: 'web-app', agent: 'claude', workspace, shortened: false, siblings: ['api', 'tools'], adding: ['docs'] })
+  assert.equal(
+    created.kind === 'notice' && created.notice.text,
+    "feature/1-x is open, and claude is starting with the item's details. api and tools have a worktree on the same branch. docs is being added to Orca in its own terminal."
+  )
 })

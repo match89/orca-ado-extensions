@@ -79,8 +79,7 @@ test('a handed-back pull request draft shows once the worker says it arrived', a
         output: 'pullRequestDraft',
         workspace: WORKSPACE,
         startedAt: 0,
-        state: { status: 'ready', hash: 'h1', posted: [], draft: { kind: 'pullRequestDraft', title: 'Add filters', description: '', targetBranch: 'main', draft: false, workItems: [] } },
-        defaultTarget: null,
+        state: { status: 'ready', hash: 'h1', posted: [], draft: { kind: 'pullRequestDraft', pullRequests: [{ repo: null, title: 'Add filters', description: '', targetBranch: 'main', draft: false, workItems: [] }] } },
       },
     ])
     t.section.work.handback.changed({ kind: 'workItem', org: ORG, id: STORY })

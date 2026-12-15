@@ -1,4 +1,4 @@
-import type { CloneProject, CloneTargets, RepoPick, RepoSource, StartAgentResult, StartRefused, StartRepo, StartRepos, StartWorkResult, WorkspaceRef } from './work'
+import { MAX_SIBLING_REPOS, type CloneProject, type CloneTargets, type RepoPick, type RepoSource, type SiblingNames, type StartAgentResult, type StartRefused, type StartRepo, type StartRepos, type StartWorkResult, type WorkspaceRef } from './work'
 
 export const LATE_MS = 60_000
 export const CLONE_LATE_MS = 600_000
@@ -47,9 +47,22 @@ const refusedOutcome = (result: StartRefused): StartOutcome => noticeOnly({ tone
 
 type Sent = Extract<StartWorkResult, { status: 'sent' }>
 
-function sentNotice({ branch, repo, workspace, clone }: Sent): StartNotice {
+function sentNotice({ branch, repo, workspace, clone, ...names }: Sent): StartNotice {
   const doing = clone.fresh ? `Cloning ${repo} into ${clone.folder}` : `Adding ${clone.folder} to Orca`
-  return { tone: 'accent', text: shownText(`${doing}, then creating ${branch}. Orca opens it when it's ready.`), show: workspace }
+  return { tone: 'accent', text: shownText(`${doing}, then creating ${branch}. Orca opens it when it's ready.${siblingsText(names)}`), show: workspace }
+}
+
+function listed(names: readonly string[]): string {
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** What a start says about the item's other repositories. */
+export function siblingsText({ siblings = [], adding = [] }: SiblingNames): string {
+  const parts = [
+    siblings.length > 0 ? ` ${listed(siblings)} ${siblings.length === 1 ? 'has' : 'have'} a worktree on the same branch.` : '',
+    adding.length > 0 ? ` ${listed(adding)} ${adding.length === 1 ? 'is' : 'are'} being added to Orca in ${adding.length === 1 ? 'its own terminal' : 'terminals of their own'}.` : ''
+  ]
+  return shownText(parts.join(''))
 }
 
 export function startWorkOutcome(result: StartWorkResult): StartOutcome {
@@ -57,7 +70,7 @@ export function startWorkOutcome(result: StartWorkResult): StartOutcome {
     case 'created':
       return {
         kind: 'notice',
-        notice: readyNotice(result.branch, result.agent),
+        notice: { ...readyNotice(result.branch, result.agent), text: readyNotice(result.branch, result.agent).text + siblingsText(result) },
         shortened: result.shortened,
         setupSkipped: false,
         waitFor: agentWait(result.agent, result.workspace),
@@ -122,14 +135,17 @@ export const REPO_LABELS = {
   noRepos: 'No repositories are in Orca on this computer yet. Clone one from Azure DevOps.',
   emptyProject: 'This project has no repositories to clone.',
   hints: { pr: 'linked pull request', last: 'last used' },
-  notInOrca: 'in the project folder, added to Orca on start'
+  notInOrca: 'in the project folder, added to Orca on start',
+  also: 'Also work in',
+  alsoNote: 'Each gets a worktree on the same branch, and the agent is told where they are.'
 } as const
 
 export const CLONE_VALUE = 'clone'
 
+/** `also`: the other repositories ticked to work in, each in a worktree on the same branch. */
 export type Picker =
-  | { mode: 'known'; repos: StartRepos; key: string }
-  | { mode: 'list'; repos: StartRepos; key: string | null }
+  | { mode: 'known'; repos: StartRepos; key: string; also: string[] }
+  | { mode: 'list'; repos: StartRepos; key: string | null; also: string[] }
   | { mode: 'clone'; repos: StartRepos; targets: CloneTargets | 'loading' | { error: string }; projectId: string | null; repoId: string | null }
 
 type ClonePicker = Extract<Picker, { mode: 'clone' }>
@@ -164,8 +180,12 @@ function projectIn(picker: ClonePicker, projectId: string | null): CloneProject 
 
 export function pickerOf(repos: StartRepos): Picker {
   const selected = repos.repos.find(repo => repo.key === repos.selected)
-  if (selected) return { mode: 'known', repos, key: selected.key }
-  return repos.repos.length === 0 ? cloning(repos) : { mode: 'list', repos, key: null }
+  if (selected) return { mode: 'known', repos, key: selected.key, also: ticked(repos, selected.key) }
+  return repos.repos.length === 0 ? cloning(repos) : { mode: 'list', repos, key: null, also: [] }
+}
+
+function ticked(repos: StartRepos, key: string): string[] {
+  return (repos.also?.[key] ?? []).filter(other => other !== key && repos.repos.some(repo => repo.key === other)).slice(0, MAX_SIBLING_REPOS)
 }
 
 export function repoOptions(repos: StartRepos): Option[] {
@@ -178,13 +198,31 @@ export function repoSummary(picker: Extract<Picker, { mode: 'known' }>): string 
 }
 
 export function changeRepo(picker: Picker): Picker {
-  return picker.mode === 'known' ? { mode: 'list', repos: picker.repos, key: picker.key } : picker
+  return picker.mode === 'known' ? { mode: 'list', repos: picker.repos, key: picker.key, also: picker.also } : picker
 }
 
 export function chooseRepo(picker: Picker, value: string): Picker {
   if (value === CLONE_VALUE) return picker.mode === 'clone' ? picker : cloning(picker.repos)
   if (!picker.repos.repos.some(repo => repo.key === value)) return picker
-  return { mode: 'list', repos: picker.repos, key: value }
+  if (picker.mode === 'list' && picker.key === value) return picker
+  const also = picker.mode !== 'clone' && picker.key === value ? picker.also : ticked(picker.repos, value)
+  return { mode: 'list', repos: picker.repos, key: value, also }
+}
+
+export function toggleAlso(picker: Picker, value: string): Picker {
+  if (picker.mode === 'clone' || picker.key === null || value === picker.key || !picker.repos.repos.some(repo => repo.key === value)) return picker
+  if (picker.also.includes(value)) return { ...picker, also: picker.also.filter(key => key !== value) }
+  return picker.also.length >= MAX_SIBLING_REPOS ? picker : { ...picker, also: [...picker.also, value] }
+}
+
+/** The other repositories that can be ticked, with whether each is. Empty until a repository is picked. */
+export function alsoOptions(picker: Picker): (Option & { checked: boolean })[] {
+  if (picker.mode === 'clone' || picker.key === null) return []
+  return picker.repos.repos.filter(repo => repo.key !== picker.key).map(repo => ({ value: repo.key, label: rowLabel(repo), checked: picker.also.includes(repo.key) }))
+}
+
+export function alsoOf(picker: Picker): string[] {
+  return picker.mode === 'clone' ? [] : picker.also.filter(key => key !== picker.key)
 }
 
 export function withTargets(picker: Picker, targets: CloneTargets | { error: string }): Picker {

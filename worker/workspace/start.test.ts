@@ -4,14 +4,14 @@ import type { StartRepo, WorkItemDetails, WorkItemSummary } from '../../src/shar
 import { fakeAdo, json, type AdoCall } from '../boards/fake-ado'
 import { cachedCodeRepos, CODE_REPOS_KEY, type CodeRepos } from '../ado/code-projects'
 import { createAdoHttp } from '../ado/http'
-import type { PrRef } from '../ado/workitems'
+import type { BranchRef, PrRef } from '../ado/workitems'
 import { createEntities } from '../data/entities'
 import type { RepoRecord } from '../data/records'
 import { CHECKOUT_GONE, checkoutFolderNotYours, CLONE_GONE, CREATE_REFUSED, NO_PROJECT, NOT_ON_WINDOWS, CLONE_NAME_UNSAFE, CLONE_RELOAD, CLONE_URL_UNSAFE, cloneFolderNotYours, cloneFolderTaken, cloneRootFailed, cloneRootUnsafe, REPOS_UNLISTED, stillCloning } from '../messages'
 import { drain, memoryStore } from '../test-support'
 import { itemPrompt, shortPrompt } from './agents'
 import type { FolderDeps, RootDeps } from './clone'
-import { cloneCommand, MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES } from './command'
+import { cloneCommand, MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, siblingCommand } from './command'
 import type { WorkspaceEntry } from './focused'
 import { createLinkStore, LINKS_KEY } from './links'
 import { createPendingLinks } from './pending'
@@ -94,6 +94,7 @@ interface Desk {
   details: WorkItemDetails
   detailsCached: boolean
   prRefs: PrRef[]
+  branchRefs: BranchRef[]
   repos: RepoRecord[]
   team: string | null
   cloneFolder: string
@@ -128,6 +129,7 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
     details: detailsOf(),
     detailsCached: true,
     prRefs: [],
+    branchRefs: [],
     repos: [],
     team: null,
     cloneFolder: '~/orca/repos',
@@ -160,6 +162,9 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
   const made: string[] = []
   const logs: string[] = []
   const expected: { folder: string; link: Link }[] = []
+  const held: string[] = []
+  const released: string[] = []
+  const named: ({ workspaceId: string; cli: string; dirs: readonly string[] } | { workspaceId: string; forgot: true })[] = []
   const { data, store } = memoryStore(stored)
   const links = await createLinkStore(store, () => T0)
   const clock = { now: T0 }
@@ -230,6 +235,7 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
       return desk.details
     },
     prRefs: () => (desk.detailsCached ? desk.prRefs : []),
+    branchRefs: () => (desk.detailsCached ? desk.branchRefs : []),
     tables: org => entities.of(org),
     team: async () => desk.team,
     cloneFolder: () => desk.cloneFolder,
@@ -272,11 +278,16 @@ async function setup(over: Partial<Desk> = {}, stored: Record<string, unknown> =
       linkOf: async (org, project) => (desk.link && org === desk.link.org && project === desk.link.projectName ? desk.link : null),
       foldersOf: async () => desk.projectFolders,
       expectProject: (folder, link) => void expected.push({ folder, link })
+    },
+    creating: { hold: name => (held.push(name), () => void released.push(name)) },
+    agentNames: {
+      expect: (workspaceId, cli, extras) => void named.push({ workspaceId, cli, dirs: extras.dirs ?? [] }),
+      forget: workspaceId => void named.push({ workspaceId, forgot: true })
     }
   }
   const w = await mountWorker({ default: orca => registerStartHandlers(orca, deps) }, { events: ['agent.status.changed'], hooks: ['agent.prompt.before'] })
   const terminals = () => calls.filter(call => call.method === 'terminal.create').map(call => call.params)
-  return { w, desk, calls, disarms, loads, requests, made, logs, data, links, pending, terminals, files, timers, ado, expected, advance: (ms: number) => void (clock.now += ms) }
+  return { w, desk, calls, disarms, loads, requests, made, logs, data, links, pending, terminals, files, timers, ado, expected, held, released, named, advance: (ms: number) => void (clock.now += ms) }
 }
 
 const isRepositories = (call: AdoCall) => call.path.endsWith('/_apis/git/repositories')
@@ -497,7 +508,8 @@ test("startRepos ranks linked pull requests, the team's last choice, this organi
       row('fabrikam/platform/portal', 'portal', 'fabrikam/Platform', 'other')
     ],
     selected: TOOLS_KEY,
-    clone: CLONE_HERE
+    clone: CLONE_HERE,
+    also: { [WEB_KEY]: [TOOLS_KEY], [API_KEY]: [TOOLS_KEY], [NOTES.key]: [TOOLS_KEY], 'fabrikam/platform/portal': [TOOLS_KEY] }
   })
   assert.deepEqual(creates(calls), [])
 
@@ -1241,4 +1253,67 @@ test("a disk checkout that isn't yours is refused, and one that's no longer a ch
   const answer = await gone.w.request('work.startWork', { org: 'contoso', id: 1204, repo: { kind: 'orca', key: API_KEY } })
   assert.deepEqual(answer.status === 'choose-repo' && answer.message, CHECKOUT_GONE)
   assert.deepEqual(gone.terminals(), [])
+})
+
+test('a start with another repo in Orca creates its worktree first, then launches the agent with it as an extra folder and section', async () => {
+  const sibling = workspace('api-1204', { projectId: API_PROJECT, branch: `refs/heads/${BRANCH}` })
+  const t = await setup({ listed: [MAIN, API_MAIN] })
+  t.desk.remotes[sibling.path] = [API]
+  t.desk.create = params => {
+    if ((params as Created).projectId !== API_PROJECT) return CREATED()
+    t.desk.listed = [...t.desk.listed, sibling]
+    return { workspaceId: sibling.id }
+  }
+  const created = await t.w.request('work.startWork', { ...WORK, also: [API_KEY, WEB_KEY] })
+  assert.deepEqual(creates(t.calls), [
+    { projectId: API_PROJECT, name: BRANCH, open: false },
+    { projectId: WEB_PROJECT, name: BRANCH, open: true }
+  ])
+  assert.deepEqual(t.held, [BRANCH])
+  assert.deepEqual(t.released, [BRANCH])
+  assert.deepEqual(t.links.siblings('contoso', 1204), [sibling.id])
+  assert.equal(t.links.byItem('contoso', 1204), NEW_ID)
+  assert.deepEqual(t.named, [{ workspaceId: NEW_ID, cli: 'claude', dirs: [sibling.path] }])
+  const [launch] = launches(t.calls)
+  assert.ok(launch.prompt.startsWith(PROMPTS.full))
+  assert.ok(launch.prompt.includes('## Repositories'))
+  assert.ok(launch.prompt.includes(`- api: \`${sibling.path}\`, on branch \`${BRANCH}\``))
+  assert.deepEqual(created.status === 'created' && { siblings: created.siblings, adding: created.adding }, { siblings: ['api'], adding: undefined })
+
+  const shown = await t.w.request('work.itemWorkspace', { org: 'contoso', id: 1204 })
+  assert.deepEqual(shown.siblings, [{ workspace: { id: sibling.id, name: sibling.name }, repo: 'api' }])
+  const again = await t.w.request('work.startRepos', { org: 'contoso', id: 1204 })
+  assert.deepEqual(again.also, { [WEB_KEY]: [API_KEY] }, 'the set is remembered for the next start from web-app')
+})
+
+test('a retry reuses the sibling already made, and a picked repo that went away answers choose-repo', async () => {
+  const sibling = workspace('api-1204', { projectId: API_PROJECT, branch: BRANCH })
+  const t = await setup({ listed: [MAIN, API_MAIN, sibling] })
+  t.desk.remotes[sibling.path] = [API]
+  await t.links.link(sibling.id, ITEM, { sibling: true })
+  await t.w.request('work.startWork', { ...WORK, also: [API_KEY] })
+  assert.deepEqual(creates(t.calls).map(each => each.projectId), [WEB_PROJECT])
+  assert.deepEqual(t.named, [{ workspaceId: NEW_ID, cli: 'claude', dirs: [sibling.path] }])
+
+  const gone = await setup()
+  const answer = await gone.w.request('work.startWork', { ...WORK, also: [API_KEY] })
+  assert.deepEqual(answer.status === 'choose-repo' && answer.message, REPO_GONE)
+  assert.deepEqual(creates(gone.calls), [])
+})
+
+test('a repo only on disk is typed in its own terminal once the item workspace exists, and the agent is told it is coming', async () => {
+  const t = await setup(onDisk())
+  const created = await t.w.request('work.startWork', { ...WORK, also: [API_KEY] })
+  assert.deepEqual(creates(t.calls).map(each => each.projectId), [WEB_PROJECT])
+  const [terminal] = t.terminals() as { title: string; command: string }[]
+  assert.equal(terminal.title, 'ADO #1204 · api')
+  assert.equal(terminal.command, siblingCommand({ fileId: fileId(1), folder: `${WORK_DIR}/api`, branch: BRANCH })?.command)
+  assert.ok(launches(t.calls)[0].prompt.includes(`git -C '${WORK_DIR}/api' worktree list`))
+  assert.deepEqual(created.status === 'created' && created.adding, ['api'])
+})
+
+test("the item's linked PRs and branches in other repos are ticked for each repo", async () => {
+  const t = await setup({ listed: [MAIN, API_MAIN, TOOLS_MAIN], repos: [WEB_RECORD, API_RECORD, TOOLS_RECORD], prRefs: [TOOLS_PR], branchRefs: [{ projectId: API_RECORD.projectId, repoId: API_RECORD.id, branch: BRANCH }] })
+  const { also } = await t.w.request('work.startRepos', { org: 'contoso', id: 1204 })
+  assert.deepEqual(also, { [WEB_KEY]: [TOOLS_KEY, API_KEY], [API_KEY]: [TOOLS_KEY], [TOOLS_KEY]: [API_KEY] })
 })

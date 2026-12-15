@@ -168,6 +168,30 @@ export function prRefsOf(raw: RawWorkItem): PrRef[] {
   return (raw.relations ?? []).filter(link => link.rel === 'ArtifactLink').flatMap(link => parsePrRef(link.url) ?? [])
 }
 
+export const BRANCH_ARTIFACT_PREFIX = 'vstfs:///Git/Ref/'
+
+/** A branch linked to a work item, as Azure Boards' Development section shows it. */
+export interface BranchRef { projectId: string; repoId: string; branch: string }
+
+export function branchRefsOf(raw: RawWorkItem): BranchRef[] {
+  return (raw.relations ?? []).filter(link => link.rel === 'ArtifactLink').flatMap(link => parseBranchRef(link.url) ?? [])
+}
+
+export function parseBranchRef(artifactUrl: string): BranchRef | null {
+  if (!artifactUrl.startsWith(BRANCH_ARTIFACT_PREFIX)) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(artifactUrl.slice(BRANCH_ARTIFACT_PREFIX.length))
+  } catch {
+    return null
+  }
+  const [projectId, repoId, ...rest] = decoded.split('/')
+  const ref = rest.join('/')
+  // GB names a branch; GT a tag and GC a commit.
+  if (!projectId || !repoId || !ref.startsWith('GB') || ref.length < 3) return null
+  return { projectId, repoId, branch: ref.slice(2) }
+}
+
 export function parsePrRef(artifactUrl: string): PrRef | null {
   if (!artifactUrl.startsWith(PR_ARTIFACT_PREFIX)) return null
   let decoded: string

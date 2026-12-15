@@ -170,6 +170,7 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
   const listening = [
     orca.plugin.on('work.workspaceReady', event => work?.work.start.workspaceReady(event)),
     orca.plugin.on('work.agentWorking', event => work?.work.start.agentWorking(event)),
+    orca.plugin.on('work.siblingsChanged', event => work?.work.start.siblingsChanged(event)),
     orca.plugin.on('actions.handbackChanged', target => work?.work.handback.changed(target)),
   ]
   const close = () => {

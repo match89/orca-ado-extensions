@@ -112,15 +112,29 @@ test('a Copilot agent name is added once, to the expected workspace, within a mi
   let now = 0
   const names = createAgentNames(() => now)
   const launch = (workspaceId: string | null, agent = 'copilot') => ({ agent, workspaceId, command: 'copilot --yolo' })
-  names.expect('ws-1', 'copilot', 'implementer')
+  names.expect('ws-1', 'copilot', { name: 'implementer' })
   assert.equal(names.commandFor(launch('ws-2')), null)
   assert.equal(names.commandFor(launch('ws-1', 'claude')), null, 'another CLI keeps waiting')
   assert.equal(names.commandFor(launch('ws-1')), 'copilot --yolo --agent implementer')
   assert.equal(names.commandFor(launch('ws-1')), null, 'only the action launch gets it')
 
-  names.expect('ws-1', 'copilot', 'implementer')
+  names.expect('ws-1', 'copilot', { name: 'implementer' })
   now += 60_001
   assert.equal(names.commandFor(launch('ws-1')), null, 'a launch that never came does not leak into a later one')
-  assert.throws(() => names.expect('ws-1', 'copilot', 'x; rm'))
+  assert.throws(() => names.expect('ws-1', 'copilot', { name: 'x; rm' }))
   assert.equal(claudeAgentLine('reviewer'), 'Use the reviewer subagent for this task.')
+})
+
+test('sibling folders are added with --add-dir for Copilot and Claude, quoted, and never on Windows', () => {
+  const names = createAgentNames(() => 0, 'darwin')
+  const launch = (agent: string) => ({ agent, workspaceId: 'ws-1', command: `${agent} --yolo` })
+  names.expect('ws-1', 'copilot', { name: 'implementer', dirs: ['/w/api', "/w/it's web", '/w/bad\u0007'] })
+  assert.equal(names.commandFor(launch('copilot')), `copilot --yolo --agent implementer --add-dir '/w/api' --add-dir '/w/it'\\''s web'`)
+  names.expect('ws-1', 'claude', { name: 'reviewer', dirs: ['/w/api'] })
+  assert.equal(names.commandFor(launch('claude')), "claude --yolo --add-dir '/w/api'", 'Claude picks its agent from the prompt')
+  names.expect('ws-1', 'codex', { dirs: ['/w/api'] })
+  assert.equal(names.commandFor(launch('codex')), null, 'other CLIs get nothing')
+  const windows = createAgentNames(() => 0, 'win32')
+  windows.expect('ws-1', 'copilot', { dirs: ['C:\\w\\api'] })
+  assert.equal(windows.commandFor(launch('copilot')), null)
 })

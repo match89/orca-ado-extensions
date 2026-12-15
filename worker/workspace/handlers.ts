@@ -17,9 +17,9 @@ import { createContextCache } from './agents'
 import type { Arm } from './arm'
 import { createCreateGuard } from './create-guard'
 import type { FolderDeps, RootDeps } from './clone'
-import type { HostCall } from './focused'
+import { listWorkspaces, type HostCall } from './focused'
 import { registerWorkspaceHooks } from './hooks'
-import { createLinkStore } from './links'
+import { createLinkStore, type LinkStore } from './links'
 import { createPendingLinks } from './pending'
 import type { RemoteSets } from './remotes'
 import { createRepoChoices } from './repo-for-item'
@@ -56,7 +56,7 @@ export interface WorkspaceHandlerDeps {
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
   { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http, projects }: WorkspaceHandlerDeps
-): Promise<void> {
+): Promise<{ links: LinkStore }> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
   const context = createContextCache()
@@ -75,6 +75,7 @@ export async function registerWorkspaceHandlers(
     agentContext: settings.agentContext,
     agentNames,
     creating,
+    listed: () => listWorkspaces(call),
     projectAdded: () => projects.focusChanged()
   })
 
@@ -93,6 +94,7 @@ export async function registerWorkspaceHandlers(
     item: async (org, id) => boards.cachedItem(org, id) ?? (await boards.details(org, id, { comments: false })).item,
     details: (org, id, board) => boards.details(org, id, { comments: false, board }),
     prRefs: (org, id) => boards.prRefs(org, id),
+    branchRefs: (org, id) => boards.branchRefs(org, id),
     tables: org => entities.of(org),
     team,
     cloneFolder: settings.cloneFolder,
@@ -107,7 +109,9 @@ export async function registerWorkspaceHandlers(
     disarm: () => arm.disarm(),
     files,
     later,
-    projects
+    projects,
+    creating,
+    agentNames
   }, starting)
   registerActionHandlers(orca, {
     call,
@@ -148,4 +152,5 @@ export async function registerWorkspaceHandlers(
     now: Date.now,
     log
   })
+  return { links }
 }
