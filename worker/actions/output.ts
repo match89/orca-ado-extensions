@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
-import type { ActionOutput, DraftComment, PrDraft, ReviewDraft } from '../../src/shared/handback'
+import type { DraftComment, HandbackDraft, HandbackOutput, PrDraft, ReviewDraft } from '../../src/shared/handback'
 import { MAX_REVIEW_COMMENT, type VoteChoice } from '../../src/shared/reviews'
+import type { ActionFilesDraft, ProposedFile } from '../../src/shared/setup'
+import { MAX_ACTION_BYTES, SETUP_INSTRUCTIONS_FILE } from './catalog'
+import { actionIdOf } from './definition'
 
 export const OUTPUT_FILE = 'output.json'
 export const PUBLISHED_FILE = 'output.published.json'
@@ -10,6 +13,7 @@ export const MAX_DRAFT_COMMENTS = 50
 export const MAX_PR_TITLE = 400
 export const MAX_PR_DESCRIPTION = 4000
 export const MAX_DRAFT_ITEMS = 20
+export const MAX_PROPOSED_FILES = 20
 
 const VOTES: Record<string, VoteChoice> = {
   approve: 'approve',
@@ -50,8 +54,24 @@ Don't create the pull request yourself. When you are done, write a draft as JSON
 
 \`draft\` and \`workItems\` are optional. The work item this action started from is always linked.`
 
+const FILES_CONTRACT = `## Hand back the action files
+
+Don't create or change files in .github/ado-actions or ~/.orca-azure-devops/actions yourself. When you are done, write your proposals as JSON to \`{{outputFile}}\` (relative to the workspace root); the user reads each one in Orca, may edit it, and writes the ones they want.
+
+\`\`\`json
+{
+  "notes": "Optional: what you found and why you propose these, in Markdown",
+  "files": [
+    { "name": "implement-story.md", "where": "project", "reason": "Why this action helps", "text": "---\\ntitle: ...\\n---\\nThe prompt" }
+  ]
+}
+\`\`\`
+
+\`where\` is "project" for the repository's .github/ado-actions, shared with the team, or "user" for the user's own folder. \`name\` is the file name: letters, digits, dots, dashes or underscores, ending in .md. Using the name of an existing file proposes a new version of it. At most ${MAX_PROPOSED_FILES} files of up to ${MAX_ACTION_BYTES / 1024} KB each.`
+
 /** Appended to the action's prompt; `{{outputFile}}` is filled in like the prompt's own variables. */
-export function outputContract(output: ActionOutput): string {
+export function outputContract(output: HandbackOutput): string {
+  if (output === 'actionFiles') return FILES_CONTRACT
   return output === 'reviewComments' ? REVIEW_CONTRACT : PR_CONTRACT
 }
 
@@ -59,9 +79,9 @@ export function hashOf(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16)
 }
 
-export type ParsedOutput = { draft: ReviewDraft | PrDraft } | { problem: string }
+export type ParsedOutput = { draft: HandbackDraft } | { problem: string }
 
-export function parseOutput(output: ActionOutput, text: string): ParsedOutput {
+export function parseOutput(output: HandbackOutput, text: string): ParsedOutput {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -70,6 +90,7 @@ export function parseOutput(output: ActionOutput, text: string): ParsedOutput {
   }
   if (!isObject(data)) return { problem: `${OUTPUT_FILE} must hold a JSON object.` }
   try {
+    if (output === 'actionFiles') return { draft: filesDraft(data) }
     return { draft: output === 'reviewComments' ? reviewDraft(data) : prDraft(data) }
   } catch (error) {
     if (error instanceof Invalid) return { problem: error.message }
@@ -117,6 +138,34 @@ function prDraft(data: Record<string, unknown>): PrDraft {
   }
   if (list.length > MAX_DRAFT_ITEMS) throw new Invalid(`List at most ${MAX_DRAFT_ITEMS} work items.`)
   return { kind: 'pullRequestDraft', title, description, targetBranch: target?.replace(/^refs\/heads\//, '') ?? null, draft, workItems: [...new Set(list as number[])] }
+}
+
+function filesDraft(data: Record<string, unknown>): ActionFilesDraft {
+  const notes = optionalText(data.notes, 'notes', MAX_PR_DESCRIPTION)
+  const list = data.files === undefined || data.files === null ? [] : data.files
+  if (!Array.isArray(list)) throw new Invalid('files must be a list.')
+  if (list.length > MAX_PROPOSED_FILES) throw new Invalid(`There are ${list.length} files; at most ${MAX_PROPOSED_FILES} can be handed back.`)
+  const files = list.map((each, index) => proposedFile(each, index + 1))
+  const names = files.map(file => `${file.source}:${file.name.toLowerCase()}`)
+  const twice = names.find((name, index) => names.indexOf(name) !== index)
+  if (twice !== undefined) throw new Invalid(`${twice.slice(twice.indexOf(':') + 1)} is proposed twice for the same folder.`)
+  if (files.length === 0 && notes === null) throw new Invalid('The draft has no files and no notes.')
+  return { kind: 'actionFiles', notes, files }
+}
+
+function proposedFile(value: unknown, number: number): ProposedFile {
+  const where = `File ${number}`
+  if (!isObject(value)) throw new Invalid(`${where} must be an object.`)
+  const name = requiredText(value.name, `${where}: name`, 120)
+  if (actionIdOf(name) === null || name === SETUP_INSTRUCTIONS_FILE) {
+    throw new Invalid(`${where}: name the file with letters, digits, dots, dashes or underscores, ending in .md.`)
+  }
+  const source = value.where === undefined || value.where === null ? 'project' : value.where
+  if (source !== 'project' && source !== 'user') throw new Invalid(`${where}: where must be project or user.`)
+  const reason = optionalText(value.reason, `${where}: reason`, 1000)
+  if (typeof value.text !== 'string' || value.text.trim() === '') throw new Invalid(`${where}: text is required.`)
+  if (Buffer.byteLength(value.text) > MAX_ACTION_BYTES) throw new Invalid(`${where}: text is larger than ${MAX_ACTION_BYTES / 1024} KB.`)
+  return { name, source, reason, text: value.text.endsWith('\n') ? value.text : `${value.text}\n` }
 }
 
 function requiredText(value: unknown, key: string, max: number): string {

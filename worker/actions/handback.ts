@@ -1,5 +1,4 @@
-import type { ActionTarget } from '../../src/shared/actions'
-import { sameTarget, type ActionOutput, type HandbackState } from '../../src/shared/handback'
+import { sameTarget, type HandbackOutput, type HandbackState, type HandbackTarget } from '../../src/shared/handback'
 import { messageOf } from '../../src/shared/messages'
 import type { StorePort } from '../connections'
 import { CONTEXT_OUTSIDE, outputTooLarge } from '../messages'
@@ -18,9 +17,9 @@ export type HandbackFs = ActionFs & DraftFs & Pick<typeof import('node:fs/promis
 /** An action run whose agent is to hand a draft back. */
 export interface HandbackRecord {
   id: string
-  target: ActionTarget
+  target: HandbackTarget
   actionTitle: string
-  output: ActionOutput
+  output: HandbackOutput
   workspaceId: string
   workspaceName: string
   workspacePath: string
@@ -37,7 +36,7 @@ export type NewHandback = Omit<HandbackRecord, 'id' | 'seen' | 'posted'>
 
 export interface Handbacks {
   record(record: NewHandback): Promise<void>
-  of(target: ActionTarget): HandbackRecord[]
+  of(target: HandbackTarget): HandbackRecord[]
   inWorkspace(workspaceId: string): HandbackRecord[]
   get(id: string): HandbackRecord | null
   update(id: string, patch: Partial<Pick<HandbackRecord, 'seen' | 'posted'>>): Promise<void>
@@ -122,5 +121,5 @@ function isRecord(value: unknown): value is HandbackRecord {
   const record = value as Partial<HandbackRecord>
   return typeof record.id === 'string' && typeof record.workspaceId === 'string' && typeof record.workspacePath === 'string' &&
     typeof record.contextDir === 'string' && record.contextDir.startsWith(`${TAB_FOLDER}/`) && typeof record.startedAt === 'number' &&
-    (record.output === 'reviewComments' || record.output === 'pullRequestDraft') && typeof record.target === 'object' && record.target !== null
+    (record.output === 'reviewComments' || record.output === 'pullRequestDraft' || record.output === 'actionFiles') && typeof record.target === 'object' && record.target !== null
 }

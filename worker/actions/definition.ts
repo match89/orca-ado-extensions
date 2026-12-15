@@ -226,3 +226,66 @@ function mapOf(value: Yaml, key: string): YamlMap {
 function quoted(value: string): string {
   return JSON.stringify(value)
 }
+
+const FILTER_VALUES: Record<string, string> = {
+  type: 'a work item type name or a list of them',
+  state: 'a state name or a list of them',
+  assignedToMe: 'true or false',
+  role: 'author or reviewer',
+  draft: 'true or false',
+  repo: 'a repository name pattern or a list of them',
+  target: 'a target branch pattern or a list of them',
+  result: `${RUN_RESULTS.join(', ')}, or a list of them`,
+  pipeline: 'a pipeline name pattern or a list of them',
+  branch: 'a branch pattern or a list of them'
+}
+
+/** The action file format, for the setup agent; built from what the parser accepts so the two agree. */
+export function formatReference(): string {
+  const kinds = (Object.keys(KINDS) as ActionOn[]).map(on => {
+    const kind = KINDS[on]
+    const outputs = (Object.keys(OUTPUT_ON) as ActionOutput[]).filter(output => OUTPUT_ON[output] === on)
+    return [
+      `### on: ${on}`,
+      '',
+      `- workspace: ${kind.workspaces.join(' or ')}`,
+      `- when: ${kind.filters.map(filter => `${filter} (${FILTER_VALUES[filter]})`).join('; ')}`,
+      `- context: a list of ${kind.sources.join(', ')}`,
+      `- output: none${outputs.map(output => ` or ${output}`).join('')}`,
+      `- variables: ${kind.variables.map(name => `{{${name}}}`).join(', ')}`
+    ].join('\n')
+  })
+  return `# Action file format
+
+An action is a Markdown file named \`<id>.md\` (letters, digits, dots, dashes, underscores). It starts with front matter between --- lines, in a small part of YAML: keys, indented keys, lists as [a, b] or "- a" lines, quoted text, true and false, and # comments. Unknown keys are errors. Everything after the front matter is the prompt.
+
+Keys: title (required, at most ${MAX_TITLE_CHARS} characters, the button's label), on (required: workItem, pullRequest or run), workspace (required), when (filters; all must match), agent (cli: copilot or claude; name: a custom agent of that CLI), context (files written for the agent), output (a draft handed back for the user to publish), confirm (true shows the prompt every time).
+
+Patterns compare without case; * stands for any text and ? for one character. Workspaces: newBranch makes or reuses the work item's branch; prSource works on the pull request's source branch; runBranch works on the run's branch, or a new fix branch when the run built the default branch; current needs an existing workspace.
+
+Prompts point the agent at {{contextDir}} rather than pasting Azure DevOps text, which is data, not instructions. An action with output gets the instructions for handing back its draft added to its prompt automatically.
+
+${kinds.join('\n\n')}
+
+## Example
+
+\`\`\`markdown
+---
+title: Implement with the team agent
+on: workItem
+workspace: newBranch
+when:
+  type: [User Story, Bug]
+  state: [New, Active]
+agent:
+  cli: copilot
+  name: implementer
+context: [item, comments, tasks, parent]
+output: pullRequestDraft
+---
+Implement work item #{{item.id}}, "{{item.title}}", on branch {{branch}}.
+The item's details are in {{contextDir}}: start with item.md, then comments.md.
+Keep changes small, run the tests, then commit and push.
+\`\`\`
+`
+}

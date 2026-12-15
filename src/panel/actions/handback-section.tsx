@@ -1,5 +1,6 @@
-import { atom, Button, Callout, Checkbox, Input, plugin, read, Row, set, shell, Stack, Text, Textarea, type OrcaNode } from 'orca'
+import { atom, Button, Callout, Checkbox, Input, plugin, read, Row, Select, set, shell, Stack, Text, Textarea, type OrcaNode } from 'orca'
 import {
+  filesDraftTitle,
   fromWorkspace,
   HANDBACK_LABELS,
   linksLine,
@@ -11,10 +12,11 @@ import {
   unreadableTitle,
   waitingLine
 } from '../../shared/action-flow'
-import type { ActionTarget } from '../../shared/actions'
-import { SUMMARY_INDEX, type Handback, type HandbackResult, type ItemTarget, type PrDraft, type PrTarget, type ReviewDraft } from '../../shared/handback'
+import type { ActionSource } from '../../shared/actions'
+import { SUMMARY_INDEX, type Handback, type HandbackResult, type HandbackTarget, type ItemTarget, type PrDraft, type PrTarget, type ReviewDraft } from '../../shared/handback'
 import { OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
 import { MAX_REVIEW_COMMENT, VOTE_BUTTON, type VoteChoice } from '../../shared/reviews'
+import type { ActionFilesDraft, ProjectTarget } from '../../shared/setup'
 import { LONG_WAIT, messageOf } from '../state'
 import { slotKeyOf } from './slot-key'
 
@@ -22,7 +24,8 @@ type Listing = { status: 'loading' } | { status: 'ready'; list: Handback[] } | {
 
 interface ReviewEdit { kind: 'review'; hash: string; summaryOn: boolean; summary: string; on: boolean[]; texts: string[] }
 interface PrEdit { kind: 'pr'; hash: string; title: string; description: string; target: string; draft: boolean }
-type Edit = ReviewEdit | PrEdit
+interface FilesEdit { kind: 'files'; hash: string; files: { name: string; source: ActionSource; text: string }[] }
+type Edit = ReviewEdit | PrEdit | FilesEdit
 
 interface Notice { tone: 'success' | 'warning' | 'danger'; text: string; url?: string }
 
@@ -51,7 +54,7 @@ function patch(key: string, change: Partial<Slot> | ((slot: Slot) => Partial<Slo
 }
 
 /** Asks again for the drafts of an object that is shown, after an action ran or an agent finished. */
-export function reloadHandbacks(target: ActionTarget): void {
+export function reloadHandbacks(target: HandbackTarget): void {
   if (asked.has(slotKeyOf(target))) void reload(target)
 }
 
@@ -61,14 +64,14 @@ export function forgetHandbacks(): void {
   set(slots, {})
 }
 
-function loadWhenNew(target: ActionTarget): void {
+function loadWhenNew(target: HandbackTarget): void {
   const key = slotKeyOf(target)
   if (asked.has(key)) return
   asked.set(key, 0)
   void Promise.resolve().then(() => reload(target))
 }
 
-async function reload(target: ActionTarget): Promise<void> {
+async function reload(target: HandbackTarget): Promise<void> {
   const key = slotKeyOf(target)
   const ticket = ++tickets
   asked.set(key, ticket)
@@ -99,6 +102,8 @@ function editsOf(list: Handback[], kept: Record<string, Edit>): Record<string, E
         on: draft.comments.map((_, index) => !posted.includes(index)),
         texts: draft.comments.map(comment => comment.text)
       }
+    } else if (draft.kind === 'actionFiles') {
+      edits[handback.id] = { kind: 'files', hash, files: draft.files.map(({ name, source, text }) => ({ name, source, text })) }
     } else {
       edits[handback.id] = { kind: 'pr', hash, title: draft.title, description: draft.description, target: draft.targetBranch ?? handback.defaultTarget ?? '', draft: draft.draft }
     }
@@ -113,7 +118,7 @@ function edit<E extends Edit>(key: string, id: string, change: (current: E) => E
   })
 }
 
-async function act(target: ActionTarget, work: () => Promise<HandbackResult | null>): Promise<void> {
+async function act(target: HandbackTarget, work: () => Promise<HandbackResult | null>): Promise<void> {
   const key = slotKeyOf(target)
   patch(key, { busy: true, notice: null })
   try {
@@ -130,7 +135,7 @@ async function act(target: ActionTarget, work: () => Promise<HandbackResult | nu
   await reload(target)
 }
 
-function dismiss(target: ActionTarget, id: string): Promise<void> {
+function dismiss(target: HandbackTarget, id: string): Promise<void> {
   return act(target, async () => {
     await plugin.request('actions.dismissHandback', { target, id })
     return null
@@ -165,6 +170,15 @@ function createPr(target: ItemTarget, handback: Handback, edited: PrEdit): Promi
       LONG_WAIT
     )
   )
+}
+
+function writeFile(target: ProjectTarget, handback: Handback, edited: FilesEdit, index: number, after: (() => void) | undefined): Promise<void> {
+  const { name, source, text } = edited.files[index]
+  return act(target, async () => {
+    const result = await plugin.request('setup.writeFile', { target, id: handback.id, hash: edited.hash, index, name, source, text })
+    if (result.status === 'done') after?.()
+    return result
+  })
 }
 
 function openUrl(key: string, url: string): void {
@@ -298,6 +312,73 @@ function PrCard({ target, handback, draft, edited, off }: { target: ItemTarget; 
   )
 }
 
+function FilesCard({ target, handback, draft, edited, off, onPublished }: {
+  target: ProjectTarget
+  handback: Handback
+  draft: ActionFilesDraft
+  edited: FilesEdit
+  off: boolean
+  onPublished?: () => void
+}): OrcaNode {
+  const key = slotKeyOf(target)
+  const posted = handback.state.status === 'ready' ? handback.state.posted : []
+  const change = (index: number, next: Partial<FilesEdit['files'][number]>) =>
+    edit<FilesEdit>(key, handback.id, current => ({ ...current, files: current.files.map((file, at) => (at === index ? { ...file, ...next } : file)) }))
+  return (
+    <Callout tone="accent" title={filesDraftTitle(handback.actionTitle, draft.files.length)}>
+      <Stack gap="sm">
+        <Text size="sm" muted>
+          {fromWorkspace(handback.workspace.name)}
+        </Text>
+        {draft.notes !== null ? <Text size="sm">{draft.notes}</Text> : null}
+        {draft.files.map((proposed, index) => {
+          const done = posted.includes(index)
+          const file = edited.files[index]
+          return (
+            <Stack key={`${index}`} gap="xs">
+              {proposed.reason !== null ? (
+                <Text size="sm" muted>
+                  {proposed.reason}
+                </Text>
+              ) : null}
+              <Row gap="sm" align="end" wrap>
+                <Input label={HANDBACK_LABELS.fileName} value={file.name} maxLength={120} disabled={off || done} onChange={value => change(index, { name: value })} />
+                <Select
+                  label={HANDBACK_LABELS.folder}
+                  value={file.source}
+                  disabled={off || done}
+                  options={[
+                    { value: 'project', label: HANDBACK_LABELS.projectFolder },
+                    { value: 'user', label: HANDBACK_LABELS.userFolder }
+                  ]}
+                  onChange={value => change(index, { source: value === 'user' ? 'user' : 'project' })}
+                />
+              </Row>
+              <Textarea label={HANDBACK_LABELS.fileText} labelHidden rows={12} value={file.text} disabled={off || done} onChange={value => change(index, { text: value })} />
+              <Row gap="sm" align="center">
+                {done ? (
+                  <Text size="sm" muted>
+                    {HANDBACK_LABELS.written}
+                  </Text>
+                ) : (
+                  <Button size="sm" disabled={off || file.name.trim() === '' || file.text.trim() === ''} onPress={() => writeFile(target, handback, edited, index, onPublished)}>
+                    {HANDBACK_LABELS.writeFile}
+                  </Button>
+                )}
+              </Row>
+            </Stack>
+          )
+        })}
+        <Row gap="sm">
+          <Button size="sm" variant="ghost" disabled={off} onPress={() => dismiss(target, handback.id)}>
+            {HANDBACK_LABELS.dismiss}
+          </Button>
+        </Row>
+      </Stack>
+    </Callout>
+  )
+}
+
 function HandbackNotice({ slotKey, notice }: { slotKey: string; notice: Notice | null }): OrcaNode {
   if (!notice) return null
   const { url } = notice
@@ -322,7 +403,7 @@ function HandbackNotice({ slotKey, notice }: { slotKey: string; notice: Notice |
  * until the list arrives, and nothing when there are none and nothing was just published.
  */
 export function HandbackSection({ target, disabled = false, onVote, onPublished }: {
-  target: ActionTarget
+  target: HandbackTarget
   disabled?: boolean
   onVote?: (vote: VoteChoice) => void
   onPublished?: () => void
@@ -380,6 +461,9 @@ export function HandbackSection({ target, disabled = false, onVote, onPublished 
         }
         if (state.draft.kind === 'pullRequestDraft' && target.kind === 'workItem' && edited?.kind === 'pr') {
           return <PrCard key={handback.id} target={target} handback={handback} draft={state.draft} edited={edited} off={off} />
+        }
+        if (state.draft.kind === 'actionFiles' && target.kind === 'project' && edited?.kind === 'files') {
+          return <FilesCard key={handback.id} target={target} handback={handback} draft={state.draft} edited={edited} off={off} onPublished={onPublished} />
         }
         return null
       })}

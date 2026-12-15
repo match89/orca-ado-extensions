@@ -3,7 +3,7 @@ import type { OrgStatus } from '../shared/types'
 
 export { messageOf } from '../shared/messages'
 
-export type TabId = 'work' | 'sprint' | 'pipelines' | 'prs' | 'wiki'
+export type TabId = 'work' | 'sprint' | 'pipelines' | 'prs' | 'wiki' | 'actions'
 export type View = 'hub' | 'setup' | 'settings'
 export type Busy = 'sign-out' | 'remove' | 'cancel' | null
 export type Listing = { status: 'loading' | 'ready' } | { status: 'failed'; message: string }
@@ -15,7 +15,8 @@ export const TABS: readonly { id: TabId; label: string }[] = [
   { id: 'sprint', label: 'Sprint' },
   { id: 'pipelines', label: 'Pipelines' },
   { id: 'prs', label: 'PRs' },
-  { id: 'wiki', label: 'Wiki' }
+  { id: 'wiki', label: 'Wiki' },
+  { id: 'actions', label: 'Actions' }
 ]
 
 export const orgs = atom<OrgStatus[]>([])

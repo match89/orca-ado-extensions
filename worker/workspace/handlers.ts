@@ -1,5 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { CodeRepos } from '../ado/code-projects'
+import type { AdoHttp } from '../ado/http'
 import type { BoardsService } from '../boards/service'
 import type { StorePort } from '../connections'
 import type { Entities } from '../data/entities'
@@ -8,6 +9,8 @@ import { createActionTrust, type ActionFs } from '../actions/catalog'
 import type { HandbackFs, Handbacks } from '../actions/handback'
 import { registerActionHandlers } from '../actions/runner'
 import type { ObjectSources } from '../actions/subjects'
+import { createBaselines } from '../setup/baseline'
+import { registerSetupHandlers } from '../setup/handlers'
 import type { DraftFs } from '../wiki/draft-files'
 import { createContextCache } from './agents'
 import type { Arm } from './arm'
@@ -45,11 +48,12 @@ export interface WorkspaceHandlerDeps {
   handbacks: Handbacks
   me: (org: string) => Promise<string | null>
   objects: ObjectSources
+  http: AdoHttp
 }
 
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
-  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects }: WorkspaceHandlerDeps
+  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http }: WorkspaceHandlerDeps
 ): Promise<void> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
@@ -58,6 +62,7 @@ export async function registerWorkspaceHandlers(
   const agentNames = createAgentNames(Date.now)
   const starting: Starting = new Map()
   const creating = createCreateGuard()
+  const trust = await createActionTrust(store)
   registerWorkspaceHooks(orca, {
     arm,
     links,
@@ -112,7 +117,7 @@ export async function registerWorkspaceHandlers(
     now: Date.now,
     home,
     platform: shell.platform,
-    trust: await createActionTrust(store),
+    trust,
     agentNames,
     item: async (org, id) => boards.cachedItem(org, id) ?? (await boards.details(org, id, { comments: false })).item,
     details: (org, id, comments) => boards.details(org, id, { comments }),
@@ -123,4 +128,20 @@ export async function registerWorkspaceHandlers(
     creating,
     ...objects
   }, starting)
+  registerSetupHandlers(orca, {
+    call,
+    fs,
+    http,
+    remoteSets,
+    handbacks,
+    trust,
+    baselines: await createBaselines(store, Date.now),
+    agentNames,
+    defaultAgent: settings.defaultAgent,
+    setupAgent: settings.setupAgent,
+    home,
+    platform: shell.platform,
+    now: Date.now,
+    log
+  })
 }

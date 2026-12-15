@@ -352,7 +352,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       runView: input => runViews.view(input),
       runLog: input => runViews.log(input),
       defaultBranch: (org, projectId, repoId) => repositoryDefaultBranch(http, org, projectId, repoId)
-    }
+    },
+    http
   })
   host.panels.handle('plugin.ping', () => ({ version: manifest.version }))
   registerOrgHandlers(host, connections, http)

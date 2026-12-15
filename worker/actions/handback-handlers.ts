@@ -1,11 +1,12 @@
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { ActionTarget } from '../../src/shared/actions'
 import {
   SUMMARY_INDEX,
   sameTarget,
   type CreatePrInput,
   type Handback,
+  type HandbackDraft,
   type HandbackResult,
+  type HandbackTarget,
   type PrDraft,
   type PublishReviewInput,
   type ReviewDraft
@@ -90,7 +91,7 @@ async function detect(orca: OrcaWorkerApi, deps: HandbackDeps, workspaceId: stri
   }
 }
 
-async function listHandbacks(deps: HandbackDeps, target: ActionTarget): Promise<Handback[]> {
+async function listHandbacks(deps: HandbackDeps, target: HandbackTarget): Promise<Handback[]> {
   const records = deps.handbacks.of(target)
   if (records.length === 0) return []
   const listed = new Map((await listWorkspaces(deps.call)).map(entry => [entry.id, entry]))
@@ -116,9 +117,13 @@ async function listHandbacks(deps: HandbackDeps, target: ActionTarget): Promise<
   return shown.sort((a, b) => b.startedAt - a.startedAt)
 }
 
-interface Ready<D> { record: HandbackRecord; workspace: WorkspaceEntry; hash: string; draft: D; posted: number[] }
+export interface Ready<D> { record: HandbackRecord; workspace: WorkspaceEntry; hash: string; draft: D; posted: number[] }
 
-async function readyDraft<D extends ReviewDraft | PrDraft>(deps: HandbackDeps, input: { target: ActionTarget; id: string; hash: string }, kind: D['kind']): Promise<Ready<D> | HandbackResult> {
+export async function readyDraft<D extends HandbackDraft>(
+  deps: Pick<HandbackDeps, 'handbacks' | 'call' | 'fs'>,
+  input: { target: HandbackTarget; id: string; hash: string },
+  kind: D['kind']
+): Promise<Ready<D> | HandbackResult> {
   const stored = deps.handbacks.get(input.id)
   if (!stored || stored.output !== kind || !sameTarget(stored.target, input.target)) return refused(HANDBACK_GONE)
   const workspace = (await listWorkspaces(deps.call)).find(entry => entry.id === stored.workspaceId)
@@ -182,7 +187,7 @@ async function createPr(deps: HandbackDeps, input: CreatePrInput): Promise<Handb
   return { status: 'done', message: prCreated(created.prId), url: created.url }
 }
 
-async function finish(deps: HandbackDeps, record: HandbackRecord, name: string): Promise<void> {
+export async function finish(deps: Pick<HandbackDeps, 'handbacks' | 'fs' | 'log'>, record: HandbackRecord, name: string): Promise<void> {
   await deps.handbacks.drop([record.id])
   await setOutputAside(deps.fs, record, name).catch(error => deps.log(`Couldn't set a published draft aside: ${messageOf(error)}`))
 }
@@ -201,12 +206,13 @@ async function repoOf(deps: HandbackDeps, workspacePath: string, org: string): P
   return remote ? repositoryOf(deps.http, org, remote.project, remote.repo) : null
 }
 
-function placeOf(target: ActionTarget): string {
+function placeOf(target: HandbackTarget): string {
+  if (target.kind === 'project') return 'the Actions tab'
   if (target.kind === 'workItem') return `#${target.id}`
   if (target.kind === 'pullRequest') return `!${target.prId}`
   return `run ${target.buildId}`
 }
 
-function refused(message: string): HandbackResult {
+export function refused(message: string): HandbackResult {
   return { status: 'refused', message }
 }

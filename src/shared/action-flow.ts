@@ -65,8 +65,19 @@ export const HANDBACK_LABELS = {
   draft: 'Create as a draft',
   create: 'Create pull request',
   openPr: 'Open pull request',
-  invalidHint: 'Ask the agent to fix output.json, or dismiss the draft.'
+  invalidHint: 'Ask the agent to fix output.json, or dismiss the draft.',
+  fileName: 'File name',
+  folder: 'Folder',
+  fileText: 'Action file',
+  writeFile: 'Write file',
+  written: 'Written',
+  projectFolder: 'This project (.github/ado-actions)',
+  userFolder: 'Yours, for all projects (~/.orca-azure-devops/actions)'
 } as const
+
+export function filesDraftTitle(actionTitle: string, count: number): string {
+  return `${actionTitle}: ${count === 1 ? '1 action file' : `${count} action files`} proposed`
+}
 
 export function reviewTitle(actionTitle: string): string {
   return `Agent review: ${actionTitle}`
@@ -103,4 +114,44 @@ export function publishLabel(count: number): string {
 
 export function linksLine(ids: number[]): string {
   return `Links ${ids.map(id => `#${id}`).join(', ')}`
+}
+
+export const SETUP_LABELS = {
+  tab: 'Actions',
+  project: 'Project',
+  run: 'Set up actions',
+  update: 'Update setup with these changes',
+  markSeen: 'Mark as seen',
+  reviewTrust: 'Review and trust',
+  trust: 'Trust',
+  cancel: 'Cancel',
+  files: 'Action files',
+  noFiles: 'No action files yet. Set up actions to have an agent propose some.',
+  loading: 'Reading the project…',
+  noProjects: "No Orca project here has an Azure DevOps remote in this organization. Add the repository to Orca as a project, then set up its actions.",
+  runHint: 'An agent looks at the project, its agents and skills, and this organization, then proposes action files for you to check and write.',
+  trustNote: "Trusting remembers this file's exact content. If the file changes, you'll be asked again.",
+  instructions: 'Instructions files'
+} as const
+
+export function setupTabLabel(changes: number): string {
+  return changes > 0 ? `${SETUP_LABELS.tab} · ${changes}` : SETUP_LABELS.tab
+}
+
+export function changesTitle(count: number): string {
+  return count === 1 ? '1 change since the last setup' : `${count} changes since the last setup`
+}
+
+export function foundTitle(count: number): string {
+  return `Agents, skills and prompts found (${count})`
+}
+
+export function trustLabel(trust: 'trusted' | 'changed' | 'new' | null): string | null {
+  if (trust === 'changed') return 'Changed since trusted'
+  if (trust === 'new') return 'Not trusted yet'
+  return null
+}
+
+export function lastSetupLine(at: number | null): string {
+  return at === null ? "Setup hasn't run for this project yet." : `Last set up or marked seen ${new Date(at).toLocaleString()}.`
 }

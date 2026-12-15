@@ -226,6 +226,54 @@ An action can start an agent with all the tools you allowed in Orca, so the plug
 
 Files the plugin can't use are listed under **N action files have problems** below the buttons, with the file and the first problem found, such as `Unknown key "extra"` or `Line 4: indent with spaces, not tabs.` Fixing the file and pressing reload, or reopening the object, clears it.
 
+## Set up actions
+
+The **Actions** tab helps you write action files and keeps them current. It lists the Orca projects whose Azure DevOps remote is in this organization, along with each project's action files and their trust, the agents, skills and prompts found for the project, and the changes since the last setup.
+
+**Set up actions** starts an agent in the project's main checkout. The plugin first writes what it knows to `.orca-ado/context/setup`:
+
+| File | Holds |
+| --- | --- |
+| `format.md` | The action file format: keys, filters, context sources and outputs |
+| `inventory.md` | The agents, skills and prompts found in the repository and your home folder |
+| `ado.md` | The project's work item types and their states, and its pipelines (at most 300) |
+| `actions.md` | The action files that exist now, with their text (at most 200 KB) |
+| `changes.md` | Only when updating: the changes since the last setup |
+| `setup-instructions.md` | A copy of `.github/ado-actions/setup-instructions.md`, if the repository has one |
+
+The agent doesn't write action files itself. It hands back a draft in `output.json`:
+
+```json
+{
+  "notes": "Optional: what the agent suggests and why, in Markdown",
+  "files": [
+    { "name": "implement.md", "where": "project", "reason": "Why this action helps", "text": "The whole action file" }
+  ]
+}
+```
+
+- `where` is `project` for `.github/ado-actions` or `user` for `~/.orca-azure-devops/actions`. You can change it, the name and the text before **Write file**.
+- A file is checked as an action file before it's written, and an existing file is never written through a symbolic link. A written file is trusted at its exact content.
+- At most 20 files; the draft may be at most 512 KB.
+
+The setup agent is your default agent. To use a custom one, set **Agent for setting up actions** in the plugin's settings to `copilot:<name>` or `claude:<name>`, or just `copilot` or `claude`.
+
+Put the project's own wishes, such as which agents to use for which work, in `.github/ado-actions/setup-instructions.md`. The agent is told to follow it, and it is never read as an action.
+
+### Changes
+
+The tab checks the project whenever you open it; nothing runs in the background. Its label shows the number of changes, for example **Actions · 3**. A change is:
+
+- an agent or skill added, removed or edited since the last setup (prompts are listed but not followed);
+- an action naming an agent that the plugin can't find;
+- a filter naming a work item type, state or pipeline the Azure DevOps project no longer has;
+- an action file that isn't trusted yet, or has changed since you trusted it;
+- an action file with a problem.
+
+**Update setup with these changes** starts the setup agent with only the changes as its task. **Mark as seen** remembers the current agents and skills without running anything. Running setup also does this. Before the first setup, agents and skills aren't reported as changes.
+
+**Review and trust** shows an untrusted file's text, and **Trust** remembers it, as **Trust and run** does.
+
 ## More examples
 
 Review a pull request you were asked to review:

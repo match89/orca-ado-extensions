@@ -1,4 +1,5 @@
 import type { VoteChoice } from '../src/shared/reviews'
+import type { FoundRef } from '../src/shared/setup'
 import { MAX_DRAFTS } from '../src/shared/wiki'
 import { AdoError } from './ado/http'
 
@@ -330,7 +331,8 @@ export function handbackReadyTitle(actionTitle: string): string {
   return `${actionTitle}: draft ready`
 }
 
-export function handbackReadyBody(output: 'reviewComments' | 'pullRequestDraft', place: string): string {
+export function handbackReadyBody(output: 'reviewComments' | 'pullRequestDraft' | 'actionFiles', place: string): string {
+  if (output === 'actionFiles') return `The setup agent's proposed action files are ready. Open ${place} in Azure DevOps to check them and write the ones you want.`
   return output === 'reviewComments'
     ? `The agent's review of ${place} is ready. Open the pull request in Azure DevOps to check it and publish.`
     : `The agent's pull request draft for ${place} is ready. Open the work item in Azure DevOps to check it and create the pull request.`
@@ -535,4 +537,45 @@ export function badRequest(message: string): AdoError {
 
 export function failureMessage(error: unknown, fallback = LOAD_FAILED): string {
   return error instanceof AdoError ? error.message : fallback
+}
+
+function foundLabel({ kind, cli, name, where }: FoundRef): string {
+  const owner = cli === 'copilot' ? 'Copilot' : 'Claude'
+  return `${owner} ${kind} ${name}${where === 'home' ? ' (yours)' : ''}`
+}
+
+export function foundChanged(change: 'added' | 'removed' | 'changed', found: FoundRef): string {
+  return `${foundLabel(found)} was ${change} since the last setup.`
+}
+
+export function missingAgentText(file: string, name: string, cli: 'copilot' | 'claude'): string {
+  return `${file} runs the ${cli === 'copilot' ? 'Copilot' : 'Claude'} agent ${name}, which isn't there.`
+}
+
+export function staleFilterText(file: string, filter: string): string {
+  return `${file} filters on ${filter}, which the Azure DevOps project doesn't have.`
+}
+
+export function untrustedText(file: string, trust: 'changed' | 'new'): string {
+  return trust === 'changed' ? `${file} changed since you trusted it.` : `${file} isn't trusted yet.`
+}
+
+export const SETUP_NO_PROJECT = "That Orca project isn't open in Orca anymore."
+export const SETUP_NOT_LOCAL = 'Setup runs only for projects on this machine.'
+export const SETUP_NO_CHECKOUT = "The project's main checkout isn't open in Orca. Open the project, then set up actions."
+export const SETUP_RUNNING = 'Setup is already starting for this project.'
+export const SETUP_NO_CHANGES = 'Nothing changed since the last setup.'
+export const ACTION_FILE_OUTSIDE = "The action folder leads outside its project or home folder, so the file wasn't written."
+export const ACTION_FILE_NOT_FOUND = "That action file isn't there anymore."
+
+export function adoNotRead(problem: string): string {
+  return `Filters weren't checked against Azure DevOps: ${problem}`
+}
+
+export function actionFileProblem(problem: string): string {
+  return `The file wasn't written: ${problem}`
+}
+
+export function actionFileWritten(file: string): string {
+  return `Wrote ${file}. Its button shows on matching objects now.`
 }

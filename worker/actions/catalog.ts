@@ -9,6 +9,8 @@ export const USER_ACTIONS_FOLDER = '.orca-azure-devops/actions'
 export const MAX_ACTION_FILES = 50
 export const MAX_ACTION_BYTES = 64 * 1024
 export const ACTION_TRUST_KEY = 'actionTrust'
+/** Extra instructions for the setup agent; never an action itself. */
+export const SETUP_INSTRUCTIONS_FILE = 'setup-instructions.md'
 
 const TRUST_CAP = 500
 
@@ -20,6 +22,8 @@ export interface ActionCatalog { actions: LoadedAction[]; problems: ActionProble
 
 export interface ActionTrust {
   trusted(scope: string, file: string, hash: string): boolean
+  /** Whether some version of the file was trusted before. */
+  known(scope: string, file: string): boolean
   trust(scope: string, file: string, hash: string): Promise<void>
 }
 
@@ -62,6 +66,7 @@ export async function createActionTrust(store: StorePort): Promise<ActionTrust> 
   const keyOf = (scope: string, file: string) => `${scope}\u0000${file}`
   return {
     trusted: (scope, file, hash) => hashes.get(keyOf(scope, file)) === hash,
+    known: (scope, file) => hashes.has(keyOf(scope, file)),
     trust(scope, file, hash) {
       const key = keyOf(scope, file)
       hashes.delete(key)
@@ -82,7 +87,7 @@ async function readFolder(fs: ActionFs, folder: string): Promise<{ file: string;
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT' || (error as NodeJS.ErrnoException)?.code === 'ENOTDIR') return []
     throw error
   }
-  const files = names.filter(name => name.endsWith('.md') && !name.startsWith('.')).sort()
+  const files = names.filter(name => name.endsWith('.md') && !name.startsWith('.') && name !== SETUP_INSTRUCTIONS_FILE).sort()
   const read: { file: string; text: string; problem?: string }[] = []
   for (const file of files.slice(0, MAX_ACTION_FILES)) {
     const target = path.join(folder, file)

@@ -54,3 +54,26 @@ test('the contract names the output file and tells the agent not to write to Azu
   assert.equal(hashOf('a'), hashOf('a'))
   assert.notEqual(hashOf('a'), hashOf('b'))
 })
+
+test('proposed action files are read with their folder, and bad names or duplicates are refused', () => {
+  const parsed = parseOutput('actionFiles', JSON.stringify({ notes: 'Two buttons.', files: [{ name: 'review.md', reason: 'Uses reviewer.', text: '---\ntitle: R\n---\nGo' }, { name: 'mine.md', where: 'user', text: 'x\n' }] }))
+  assert.deepEqual(parsed, {
+    draft: {
+      kind: 'actionFiles',
+      notes: 'Two buttons.',
+      files: [
+        { name: 'review.md', source: 'project', reason: 'Uses reviewer.', text: '---\ntitle: R\n---\nGo\n' },
+        { name: 'mine.md', source: 'user', reason: null, text: 'x\n' }
+      ]
+    }
+  })
+  const problem = (data: unknown) => {
+    const read = parseOutput('actionFiles', JSON.stringify(data))
+    return 'problem' in read ? read.problem : null
+  }
+  assert.match(problem({ files: [{ name: '../x.md', text: 'x' }] }) ?? '', /^File 1: name the file/)
+  assert.match(problem({ files: [{ name: 'setup-instructions.md', text: 'x' }] }) ?? '', /^File 1: name the file/)
+  assert.equal(problem({ files: [{ name: 'a.md', text: 'x' }, { name: 'A.md', text: 'y' }] }), 'a.md is proposed twice for the same folder.')
+  assert.equal(problem({ files: [] }), 'The draft has no files and no notes.')
+  assert.deepEqual(parseOutput('actionFiles', JSON.stringify({ notes: 'Nothing to add.' })), { draft: { kind: 'actionFiles', notes: 'Nothing to add.', files: [] } })
+})

@@ -10,6 +10,8 @@ export interface WorkspaceSettings {
   defaultAgent(): string
   branchTemplate(): string
   runBranchTemplate(): string
+  /** The agent setup runs, as cli:name or just a CLI; empty for the Default agent. */
+  setupAgent(): string
   cloneFolder(): string
 }
 
@@ -28,6 +30,10 @@ export async function watchWorkspaceSettings(settings: OrcaWorkerApi['settings']
     runBranchTemplate: () => {
       const template = values().runBranchTemplate
       return typeof template === 'string' ? template : DEFAULT_RUN_BRANCH_TEMPLATE
+    },
+    setupAgent: () => {
+      const agent = values().setupAgent
+      return typeof agent === 'string' ? agent.trim() : ''
     },
     cloneFolder: () => {
       const folder = values().cloneFolder

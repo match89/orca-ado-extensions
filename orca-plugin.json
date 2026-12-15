@@ -156,6 +156,15 @@
         "default": "fix/{pipeline}-{runNumber}"
       },
       {
+        "key": "setupAgent",
+        "title": "Agent for setting up actions",
+        "description": "A custom agent that writes action files, as cli:name, such as copilot:action-setup. Leave empty to use the Default agent.",
+        "type": "string",
+        "default": "",
+        "placeholder": "copilot:action-setup",
+        "maxLength": 80
+      },
+      {
         "key": "cloneFolder",
         "title": "Folder for new clones",
         "description": "Repositories cloned from Azure DevOps go here, each in a folder named after the repository.",

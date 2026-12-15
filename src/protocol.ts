@@ -1,7 +1,8 @@
 import type { ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from './shared/actions'
-import type { CreatePrInput, Handback, HandbackResult, PublishReviewInput } from './shared/handback'
+import type { CreatePrInput, Handback, HandbackResult, HandbackTarget, PublishReviewInput } from './shared/handback'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
+import type { ActionFileText, SetupOverview, SetupProject, SetupRunInput, WriteActionFileInput } from './shared/setup'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
 import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates } from './shared/sprints'
@@ -68,10 +69,17 @@ declare module 'orca' {
     'actions.list': { input: { target: ActionTarget }; output: ActionList }
     'actions.preview': { input: { target: ActionTarget; key: string }; output: ActionPreview | StartRefused }
     'actions.run': { input: ActionRunInput; output: ActionResult }
-    'actions.handbacks': { input: { target: ActionTarget }; output: Handback[] }
+    'actions.handbacks': { input: { target: HandbackTarget }; output: Handback[] }
     'actions.publishReview': { input: PublishReviewInput; output: HandbackResult }
     'actions.createPr': { input: CreatePrInput; output: HandbackResult }
-    'actions.dismissHandback': { input: { target: ActionTarget; id: string }; output: { ok: true } }
+    'actions.dismissHandback': { input: { target: HandbackTarget; id: string }; output: { ok: true } }
+    'setup.projects': { input: { org: string }; output: SetupProject[] }
+    'setup.overview': { input: { org: string; projectId: string }; output: SetupOverview }
+    'setup.run': { input: SetupRunInput; output: ActionResult }
+    'setup.markSeen': { input: { org: string; projectId: string }; output: { ok: true } }
+    'setup.fileText': { input: { org: string; projectId: string; source: 'project' | 'user'; file: string }; output: ActionFileText }
+    'setup.trust': { input: { org: string; projectId: string; source: 'project' | 'user'; file: string; hash: string }; output: { ok: true } | StartRefused }
+    'setup.writeFile': { input: WriteActionFileInput; output: HandbackResult }
     'work.cancelWorkspace': { input: ArmIdentity | { org?: undefined }; output: { ok: true } }
     'ui.visibility': {
       input: {
@@ -140,6 +148,6 @@ declare module 'orca' {
     'workspace.armChanged': ArmIdentity | null
     'work.workspaceReady': { org: string; itemId: number; workspaceId: string; branch: string }
     'work.agentWorking': { org: string; itemId: number }
-    'actions.handbackChanged': ActionTarget
+    'actions.handbackChanged': HandbackTarget
   }
 }

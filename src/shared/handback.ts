@@ -1,8 +1,14 @@
 import type { ActionTarget } from './actions'
 import type { VoteChoice } from './reviews'
+import type { ActionFilesDraft, ProjectTarget } from './setup'
 
-/** What an action's agent hands back, in `output.json` of its context folder. */
+/** What an action file's agent hands back, in `output.json` of its context folder. */
 export type ActionOutput = 'pullRequestDraft' | 'reviewComments'
+
+/** Action files' outputs, and the setup agent's proposed action files. */
+export type HandbackOutput = ActionOutput | 'actionFiles'
+
+export type HandbackTarget = ActionTarget | ProjectTarget
 
 export type PrTarget = Extract<ActionTarget, { kind: 'pullRequest' }>
 export type ItemTarget = Extract<ActionTarget, { kind: 'workItem' }>
@@ -30,18 +36,20 @@ export interface PrDraft {
   workItems: number[]
 }
 
+export type HandbackDraft = ReviewDraft | PrDraft | ActionFilesDraft
+
 /** The index of the summary among `posted`; comments count from 0. */
 export const SUMMARY_INDEX = -1
 
 export type HandbackState =
   | { status: 'waiting' }
   | { status: 'invalid'; message: string }
-  | { status: 'ready'; hash: string; draft: ReviewDraft | PrDraft; posted: number[] }
+  | { status: 'ready'; hash: string; draft: HandbackDraft; posted: number[] }
 
 export interface Handback {
   id: string
   actionTitle: string
-  output: ActionOutput
+  output: HandbackOutput
   workspace: { id: string; name: string }
   startedAt: number
   state: HandbackState
@@ -72,7 +80,8 @@ export type HandbackResult =
   | { status: 'partial'; message: string }
   | { status: 'refused'; message: string }
 
-export function sameTarget(a: ActionTarget, b: ActionTarget): boolean {
+export function sameTarget(a: HandbackTarget, b: HandbackTarget): boolean {
+  if (a.kind === 'project' && b.kind === 'project') return a.org === b.org && a.projectId === b.projectId
   if (a.kind === 'workItem' && b.kind === 'workItem') return a.org === b.org && a.id === b.id
   if (a.kind === 'pullRequest' && b.kind === 'pullRequest') return a.org === b.org && a.repoId === b.repoId && a.prId === b.prId
   if (a.kind === 'run' && b.kind === 'run') return a.org === b.org && a.projectId === b.projectId && a.buildId === b.buildId

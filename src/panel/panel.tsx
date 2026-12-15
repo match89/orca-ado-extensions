@@ -1,5 +1,7 @@
 import { forgetAsked } from './actions/actions-section'
+import { ActionsTab } from './actions/actions-tab'
 import { forgetHandbacks, reloadHandbacks } from './actions/handback-section'
+import { changeCount, forgetSetup } from './actions/setup-state'
 import {
   Badge,
   Box,
@@ -20,6 +22,7 @@ import {
   type OrcaNode,
   type PanelContext
 } from 'orca'
+import { setupTabLabel } from '../shared/action-flow'
 import type { OrgState, OrgStatus } from '../shared/types'
 import { acceptArm } from './arm'
 import { OrgSettings, cancelSignIn, openSettings, settingsOrg, signOut, syncSettings } from './org-settings'
@@ -108,6 +111,7 @@ export function setup(ctx: PanelContext): () => void {
     hidePipelines()
     forgetAsked()
     forgetHandbacks()
+    forgetSetup()
   }
 }
 
@@ -118,7 +122,13 @@ export function TabBody(props: { tab: string }): OrcaNode {
   if (org && props.tab === 'sprint') return <SprintTab org={org} />
   if (org && props.tab === 'pipelines') return <PipelinesTab org={org} />
   if (org && props.tab === 'prs') return <PrsTab org={org} />
+  if (org && props.tab === 'actions') return <ActionsTab org={org.org} />
   return null
+}
+
+function actionsLabel(): string {
+  const org = currentOrg(read(orgs), read(activeOrg))
+  return setupTabLabel(org ? changeCount(org.org) : 0)
 }
 
 function Workspace(): OrcaNode {
@@ -131,7 +141,7 @@ function Workspace(): OrcaNode {
       }}
     >
       {TABS.map(item => (
-        <Tab key={item.id} value={item.id} label={item.label}>
+        <Tab key={item.id} value={item.id} label={item.id === 'actions' ? actionsLabel() : item.label}>
           <TabBody tab={item.id} />
         </Tab>
       ))}
