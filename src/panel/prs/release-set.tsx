@@ -6,13 +6,14 @@ import type { Identity } from '../../shared/types'
 import type { PlaceChip } from '../grouping'
 import { cutLabel } from '../label'
 import { openComposer } from '../share/state'
+import { showReview } from './review/state'
 import { branchPattern, MERGED_SHOWN, needsApprove, needsAutoComplete, placeChip, statusChip, waitingOn } from './rows'
 import { act, isActing, isMergedShown, outcomeOf, toggleMerged, type Outcome } from './state'
 
 const optionsLine = (options: AutoCompleteOptions): string =>
   `Auto-complete uses ${MERGE_STRATEGY_LABELS[options.mergeStrategy]}, ${options.deleteSourceBranch ? 'deletes' : 'keeps'} the source branch, ${options.transitionWorkItems ? 'completes linked work items' : 'leaves work items alone'}. Change this in Settings → Azure DevOps.`
 
-function PrRow({ pr, place }: { pr: PrSummary; place: PlaceChip }): OrcaNode {
+function PrRow({ org, pr, place }: { org: string; pr: PrSummary; place: PlaceChip }): OrcaNode {
   const where = placeChip(pr, place)
   const status = statusChip(pr)
   const waiting = waitingOn(pr)
@@ -24,11 +25,12 @@ function PrRow({ pr, place }: { pr: PrSummary; place: PlaceChip }): OrcaNode {
           <Text size="sm">{`→ ${pr.target}`}</Text>
           {where ? <Badge tone={where.tone}>{where.text}</Badge> : null}
         </Box>
-        {status ? (
-          <Box direction="row" shrink={false}>
-            <Badge tone={status.tone}>{status.text}</Badge>
-          </Box>
-        ) : null}
+        <Box direction="row" gap="xs" align="center" shrink={false}>
+          {status ? <Badge tone={status.tone}>{status.text}</Badge> : null}
+          <Button size="xs" variant="ghost" tooltip="Open the review, with its actions" onPress={() => showReview(org, pr)}>
+            Open
+          </Button>
+        </Box>
       </Row>
       {waiting ? (
         <Text size="xs" muted>
@@ -124,7 +126,7 @@ export function ReleaseSetCard({ org, me, options, set, limit = set.prs.length, 
         </Text>
       ) : null}
       {(showMerged ? shown : rows).map(pr => (
-        <PrRow key={pr.prId} pr={pr} place={place} />
+        <PrRow key={pr.prId} org={org} pr={pr} place={place} />
       ))}
       {folded > 0 ? (
         <Row>

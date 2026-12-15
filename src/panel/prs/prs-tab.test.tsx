@@ -70,15 +70,16 @@ const rowOf = (prId: number) => panel.find({ type: 'Row', text: new RegExp(`^!${
 const rowText = (prId: number) => {
   const row = rowOf(prId)
   if (!row) return undefined
+  const text = row.text.replace(/ Open$/, '')
   const waiting = panel.findAll({ type: 'Text', text: /^waiting for / }).find(line => line.path === nextPath(row.path))
-  return waiting ? `${row.text} ${waiting.text}` : row.text
+  return waiting ? `${text} ${waiting.text}` : text
 }
 
 const badgesIn = (title: string) => inside(cardOf(title), { type: 'Badge' }).map(badge => [badge.text, badge.props.tone])
 
 const linksIn = (title: string) => inside(cardOf(title), { type: 'Link' }).map(link => link.text)
 
-const buttonsIn = (title: string) => inside(cardOf(title), { type: 'Button' }).map(button => [button.text, button.props.variant, button.props.tone, button.props.size])
+const buttonsIn = (title: string) => inside(cardOf(title), { type: 'Button' }).filter(button => button.text !== 'Open').map(button => [button.text, button.props.variant, button.props.tone, button.props.size])
 
 const mineButton = () => panel.find({ type: 'Button', text: 'Mine' })
 
@@ -255,7 +256,7 @@ test('a pull request row keeps its id, target and place chip together and its st
   }
   assert.deepEqual(parts(70), [
     ['!70 → release/2026.11-hotfix Fabrikam Web / web-app', 'row', false],
-    ['✗ build', 'row', false]
+    ['✗ build Open', 'row', false]
   ])
   const [left] = inside(row, { type: 'Box' })
   assert.deepEqual([left?.props.wrap, left?.props.maxWidth], [true, '100%'])
@@ -263,7 +264,10 @@ test('a pull request row keeps its id, target and place chip together and its st
     inside(row, { type: 'Text' }).map(text => [text.text, text.props.size]),
     [['→ release/2026.11-hotfix', 'sm']]
   )
-  assert.deepEqual(parts(71), [['!71 → develop Contoso Tools / web-app', 'row', false]])
+  assert.deepEqual(parts(71), [
+    ['!71 → develop Contoso Tools / web-app', 'row', false],
+    ['Open', 'row', false]
+  ])
   assert.equal(rowText(71), '!71 → develop Contoso Tools / web-app waiting for Grace Hopper')
 })
 
@@ -548,6 +552,15 @@ test('To review opens the review in the panel on press', async () => {
     panel.findAll({ type: 'RelativeTime' }).map(time => time.props.at),
     [NOW - 3_600_000, NOW]
   )
+  assert.deepEqual(panel.persisted.workspace.openReview, { ...REVIEW_KEY, title: 'Harden the login redirect' })
+})
+
+test('Open on a pull request of my own set opens its review', async () => {
+  const mine = prOf(4110, { title: 'Harden the login redirect' })
+  const host = await open(snapshotOf({ sets: [setOf([mine], { title: 'Harden the login redirect' })] }), { 'reviews.open': input => reviewOf({ key: input, pr: mine }) })
+  await panel.press({ type: 'Button', text: 'Open' })
+  assert.deepEqual(inputsTo(host, 'reviews.open'), [REVIEW_KEY])
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Harden the login redirect')
   assert.deepEqual(panel.persisted.workspace.openReview, { ...REVIEW_KEY, title: 'Harden the login redirect' })
 })
 
