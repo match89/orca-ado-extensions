@@ -8,7 +8,7 @@ import { BOARDS, fixture, json, type AdoCall, type FakeAdo } from '../boards/fak
 import * as worker from '../main'
 import { fakePipelines, type FakePipelines } from '../pipelines/fake-pipelines'
 import { fakePrs, isOnePr, isPrList, isPrWorkItems, isReviewList, isThreads, ME, PLATFORM, projectOf } from '../prs/fake-prs'
-import { drain } from '../test-support'
+import { drain, storedLinks } from '../test-support'
 
 export const T0 = Date.parse('2026-11-05T10:00:00Z')
 const PAT = 'pat-sim-1'
@@ -59,7 +59,11 @@ export async function simulate(settings: Record<string, unknown>, run: (sim: Sim
           boards: BOARDS,
           codeProjects: 'all'
         }
-      ]
+      ],
+      links: storedLinks({
+        'orca-web': { org: 'contoso', target: BOARDS },
+        'orca-platform': { org: 'contoso', target: { projectId: PLATFORM, projectName: 'Fabrikam Platform', teamId: 'team-platform', teamName: 'Platform Team' } }
+      })
     },
     secrets: { 'pat:contoso': PAT },
     settings: settings as never,

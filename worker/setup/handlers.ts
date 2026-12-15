@@ -4,7 +4,7 @@ import type { ActionSource } from '../../src/shared/actions'
 import type { ActionResult } from '../../src/shared/actions'
 import type { HandbackResult } from '../../src/shared/handback'
 import { messageOf } from '../../src/shared/messages'
-import type { ActionFileRow, ActionFileText, ActionFilesDraft, ProjectTarget, SetupOverview, SetupProject, SetupRunInput, WriteActionFileInput } from '../../src/shared/setup'
+import type { ActionFileRow, ActionFileText, ActionFilesDraft, ProjectTarget, SetupOverview, SetupRunInput, WriteActionFileInput } from '../../src/shared/setup'
 import type { StartRefused } from '../../src/shared/work'
 import type { AdoHttp } from '../ado/http'
 import { claudeAgentLine, type AgentNames } from '../actions/agent-name'
@@ -88,7 +88,6 @@ interface Survey {
 
 export function registerSetupHandlers(orca: OrcaWorkerApi, deps: SetupDeps): void {
   const running = new Set<string>()
-  orca.panels.handle('setup.projects', ({ org }) => listProjects(deps, org))
   orca.panels.handle('setup.overview', ({ org, projectId }) => overview(deps, org, projectId))
   orca.panels.handle('setup.run', async input => {
     if (running.has(input.projectId)) return refuse(SETUP_RUNNING, 'warning')
@@ -118,15 +117,6 @@ export function registerSetupHandlers(orca: OrcaWorkerApi, deps: SetupDeps): voi
       writing.delete(input.id)
     }
   })
-}
-
-async function listProjects(deps: SetupDeps, org: string): Promise<SetupProject[]> {
-  const projects = (await hostProjects(deps)).filter(project => !project.hidden && isLocal(project))
-  const listed = await Promise.all(projects.map(async project => ({ project, repos: await reposOf(deps, project.path, org) })))
-  return listed
-    .filter(({ repos }) => repos.length > 0)
-    .map(({ project, repos }) => ({ projectId: project.id, name: project.name, repos: [...new Set(repos.map(each => `${each.project}/${each.repo}`))] }))
-    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 async function overview(deps: SetupDeps, org: string, projectId: string): Promise<SetupOverview> {

@@ -10,7 +10,7 @@ import { boardFilePath, openBoard, writeBoardFile } from './board-file'
 const TEAM = '6a7b8c9d-2222-4b3c-8d4e-1f2a3b4c5d6e'
 const BOARD = { projectId: '4f1a2c3d-1111-4a2b-9c3d-0e1f2a3b4c5d', teamId: TEAM, boardId: 'e2c3d4e5-5555-4e6f-9a7b-4c5d6e7f8091' }
 const NO_WORKSPACE = 'Open a local workspace first, or use + → Azure DevOps board.'
-const NO_BOARDS = "Pick a boards project and team in this org's settings."
+const NO_BOARDS = 'Link an Orca project to a project in this organization first.'
 const CONTEXT = { branch: 'feature/1204-search', displayName: 'web-app', terminals: [] }
 
 async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {

@@ -1,6 +1,8 @@
 import { connect } from 'node:net'
 import { mock } from 'node:test'
 import { mountWorker, type MountWorkerOptions, type TestWorker, type WorkerModule } from 'orca/testing'
+import type { Link } from '../src/shared/links'
+import type { BoardsTarget } from '../src/shared/types'
 import type { Timeout } from './auth/entra'
 import type { Listen, Redirect } from './auth/loopback'
 import type { SecretsPort } from './auth/pat'
@@ -8,6 +10,11 @@ import type { StorePort } from './connections'
 import type { CachePort } from './data/persist'
 import { createPressure, paceOf, type Pressure } from './data/rate-limit'
 import { createScheduler, type Scheduler } from './poll/scheduler'
+
+/** The stored links: each Orca project id to the org and boards target it is linked to. */
+export function storedLinks(links: Record<string, { org: string; target: BoardsTarget }>): { version: 1; byProject: Record<string, { [K in keyof Link]: Link[K] }> } {
+  return { version: 1, byProject: Object.fromEntries(Object.entries(links).map(([id, { org, target }]) => [id, { org, ...target }])) }
+}
 
 export async function drain(turns = 100): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) await new Promise(resolve => setImmediate(resolve))

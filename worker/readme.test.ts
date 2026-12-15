@@ -315,8 +315,8 @@ test('the pending Microsoft checks name the sign-in details, Reconnect and the c
 test('the README describes the grouped tabs, Columns and Lanes, tasks under their parent and Open in tab', async () => {
   const text = await readme()
   const expected: Record<string, string[]> = {
-    'The PRs tab': ['Across repos', 'Across projects', '**Mine**', '**To review**', '`To review · 3 of 12`', '`+ N merged · show`', '\n### Approve\n', '\n### Auto-complete\n'],
-    'The Pipelines tab': ['**All projects**'],
+    'The PRs tab': ['Across repos', 'Across projects', '**Mine**', '**To review**', '`To review · 12`', '`+ N merged · show`', '\n### Approve\n', '\n### Auto-complete\n'],
+    'The Pipelines tab': ['**All repos**'],
     'The Work tab': ['**Columns**', '**Lanes**', '**Not on this board**', '**No parent**', 'Collapse all', 'Expand all', '`+ N more`'],
     'The Wiki tab': ['**Open in tab**']
   }

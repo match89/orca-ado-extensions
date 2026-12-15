@@ -1,4 +1,5 @@
 import { Callout, read, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { linkedProject } from '../state'
 import type { RunFilter, RunsSnapshot, RunSummary } from '../../shared/pipelines'
 import { failedRuns, isActive, needsMe, runCounts, runsFor } from '../../shared/runs'
 import type { OrgStatus } from '../../shared/types'
@@ -39,8 +40,8 @@ interface View {
   failed: ReadonlySet<number>
 }
 
-function Filters({ filter, current, now }: { filter: RunFilter; current: RunsSnapshot; now: number }): OrcaNode {
-  const counts = runCounts(current.runs, now)
+function Filters({ filter, current, choices, now }: { filter: RunFilter; current: RunsSnapshot; choices: Choices; now: number }): OrcaNode {
+  const counts = runCounts(inScope(current.runs, runPlaces, choices.scope), now)
   const numbers: Partial<Record<RunFilter, number>> = { needsMe: counts.approvals, failed: counts.failedRuns }
   return (
     <Segmented<RunFilter>
@@ -63,7 +64,7 @@ function Toolbar({ org, filter, current, choices, now }: { org: string; filter: 
       left={
         <>
           <ScopePickers org={org} choices={choices} prefs={runsPrefs} />
-          <Filters filter={filter} current={current} now={now} />
+          <Filters filter={filter} current={current} choices={choices} now={now} />
         </>
       }
       actions={actions}
@@ -128,7 +129,7 @@ export function PipelinesTab({ org }: { org: OrgStatus }): OrcaNode {
   const failure = read(notice)
   const filter = filterOf(read(runFilter))
   const now = Date.now()
-  const choices = choicesOf(current.runs, runPlaces, scopeIn(read(runsPrefs) ?? {}, org.org))
+  const choices = choicesOf(current.runs, runPlaces, scopeIn(read(runsPrefs) ?? {}, org.org), linkedProject(org))
   const failed = new Set(failedRuns(current.runs, now).map(run => run.buildId))
   return (
     <Stack gap="md">

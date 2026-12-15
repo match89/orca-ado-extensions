@@ -38,7 +38,6 @@ test('the Actions tab counts changes, runs setup, writes an edited proposal and 
   let handbacks: Handback[] = []
   const mounted = await mountPanel([org('contoso')], {
     'actions.handbacks': () => handbacks,
-    'setup.projects': [{ projectId: 'p1', name: 'Web', repos: ['Fabrikam/web'] }],
     'setup.overview': () => OVERVIEW,
     'setup.run': input => {
       sent.run.push(input)
@@ -83,11 +82,4 @@ test('the Actions tab counts changes, runs setup, writes an edited proposal and 
   await panel.press({ text: 'Trust' })
   assert.deepEqual(sent.trust, [{ org: 'contoso', projectId: 'p1', source: 'project', file: 'implement.md', hash: 'h-impl' }])
   assert.equal(panel.find({ type: 'CodeView' }), null)
-})
-
-test('the Actions tab explains when no project has a remote in the org', async () => {
-  const mounted = await mountPanel([org('contoso')], { 'setup.projects': [] })
-  panel = mounted.panel
-  await panel.select({ type: 'Tabs' }, 'actions')
-  assert.ok(panel.summary().join('\n').includes('No Orca project here has an Azure DevOps remote'))
 })

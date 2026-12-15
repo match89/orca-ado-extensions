@@ -10,7 +10,6 @@ export type Load = { status: 'idle' | 'loading' | 'ready' } | { status: 'failed'
 
 // The remembered team for each organization; absent until the user picks one, when the organization's board team applies.
 export const sprintTargets = atom<Record<string, SprintTarget>>('sprintTargets', {}, { persist: 'plugin', version: 1 })
-export const projects = atom<Named[]>([])
 export const teams = atom<Named[]>([])
 export const sprints = atom<Sprint[]>([])
 export const chosenSprint = atom<string | null>(null)
@@ -19,15 +18,16 @@ export const sprintsLoad = atom<Load>({ status: 'idle' })
 export const itemsLoad = atom<Load>({ status: 'idle' })
 export const notice = atom<string | null>(null)
 const loadedKey = atom<string | null>(null)
-const projectsOrg = atom<string | null>(null)
 const teamsKey = atom<string | null>(null)
 
 let epoch = 0
 
 export function targetOf(org: OrgStatus): SprintTarget | null {
+  if (!org.boards) return null
+  // Another team of the linked project may be remembered; other projects stay out of reach.
   const saved = read(sprintTargets)[org.org]
-  if (saved && typeof saved.projectId === 'string' && typeof saved.teamId === 'string') return saved
-  return org.boards ? { projectId: org.boards.projectId, teamId: org.boards.teamId } : null
+  if (saved && saved.projectId === org.boards.projectId && typeof saved.teamId === 'string') return saved
+  return { projectId: org.boards.projectId, teamId: org.boards.teamId }
 }
 
 export function currentSprint(): Sprint | null {
@@ -73,16 +73,6 @@ function start(org: string, target: SprintTarget, keepSprint = false): void {
   void loadSprints(org, target, epoch)
 }
 
-async function loadProjects(org: string): Promise<void> {
-  set(projectsOrg, org)
-  try {
-    const list = await plugin.request('ado.projects', { org })
-    if (read(projectsOrg) === org) set(projects, list)
-  } catch {
-    if (read(projectsOrg) === org) set(projectsOrg, null)
-  }
-}
-
 async function loadTeams(org: string, projectId: string): Promise<Named[]> {
   const key = `${org}/${projectId}`
   set(teamsKey, key)
@@ -102,10 +92,6 @@ export function syncSprint(org: OrgStatus | null, onScreen: boolean): void {
     if (!org || org.state !== 'connected' || !onScreen || read(tab) !== 'sprint') return
     const target = targetOf(org)
     if (!target) return
-    if (read(projectsOrg) !== org.org) {
-      set(projects, [])
-      void loadProjects(org.org)
-    }
     if (read(teamsKey) !== `${org.org}/${target.projectId}`) {
       set(teams, [])
       void loadTeams(org.org, target.projectId)
@@ -121,11 +107,6 @@ function remember(org: OrgStatus, target: SprintTarget): void {
 export function chooseTeam(org: OrgStatus, teamId: string): void {
   const target = targetOf(org)
   if (target) remember(org, { projectId: target.projectId, teamId })
-}
-
-export async function chooseProject(org: OrgStatus, projectId: string): Promise<void> {
-  const list = await loadTeams(org.org, projectId)
-  if (list.length > 0) remember(org, { projectId, teamId: list[0].id })
 }
 
 export function resetTarget(org: OrgStatus): void {

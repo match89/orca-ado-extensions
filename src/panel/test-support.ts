@@ -1,19 +1,44 @@
 import { assert, mockHost, mount, type MockRequests, type TestPanel, type TreeSnapshot } from 'orca/testing'
 import { APPROVAL_TEMPLATE } from '../shared/share/approval-items'
 import { PR_TEMPLATE } from '../shared/share/template'
-import type { OrgStatus } from '../shared/types'
+import type { Link, LinkState } from '../shared/links'
+import type { BoardsTarget, OrgStatus } from '../shared/types'
 import { NO_FAMILIES } from '../shared/work'
 import * as panelModule from './panel'
 import { runsSnapshotOf } from './pipelines/fixtures'
 import { snapshotOf } from './prs/fixtures'
 import { reviewOf } from './prs/review/fixtures'
 
-export const SETTINGS = { label: 'Organization settings' }
+export const SETTINGS = { label: 'Azure DevOps settings' }
 
 export const PROJECTS = [
   { id: 'proj-web', name: 'Web' },
   { id: 'proj-boards', name: 'Boards' }
 ]
+
+export const ORCA_PROJECT = { id: 'orca-web', name: 'web', path: '/repos/web' }
+export const LINKED_TARGET: BoardsTarget = { projectId: 'proj-web', projectName: 'Fabrikam Web', teamId: 'team-web', teamName: 'Web Team' }
+
+export function linkTo(orgName: string, target: BoardsTarget = LINKED_TARGET): Link {
+  return { org: orgName, ...target }
+}
+
+export function linkedState(orgName: string, target?: BoardsTarget): LinkState {
+  return { status: 'linked', project: ORCA_PROJECT, link: linkTo(orgName, target) }
+}
+
+export const UNLINKED: LinkState = { status: 'unlinked', project: ORCA_PROJECT, suggestion: null }
+
+// The focused Orca project is linked to the first org, at its boards target when it has one.
+export function defaultLinkState(orgs: readonly OrgStatus[]): LinkState {
+  const first = orgs[0]
+  return first ? linkedState(first.org, first.boards ?? undefined) : UNLINKED
+}
+
+// The focused workspace moves to an Orca project linked to another org.
+export function switchOrg(panel: TestPanel, orgName: string, target?: BoardsTarget): Promise<void> {
+  return panel.post('links.changed', linkedState(orgName, target))
+}
 
 export type TestHost = ReturnType<typeof mockHost>
 
@@ -41,6 +66,7 @@ export async function mountPanel(orgs: OrgStatus[], requests: MockRequests = {},
   const host = mockHost({
     requests: {
       'orgs.list': orgs,
+      'links.state': defaultLinkState(orgs),
       'ui.visibility': { ok: true },
       'work.snapshot': input => ({ org: input.org, board: null, mine: [], other: [], nudges: [], families: NO_FAMILIES, updatedAt: 0, stale: false }),
       'work.itemWorkspace': { workspace: null },

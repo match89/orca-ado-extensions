@@ -12,7 +12,7 @@ import {
   type ReviewThread
 } from '../../../shared/reviews'
 import type { OrgStatus } from '../../../shared/types'
-import { closeCleanly, countNodes, mountPanel, org, requestsTo, type TestHost } from '../../test-support'
+import { closeCleanly, countNodes, mountPanel, org, requestsTo, type TestHost, switchOrg } from '../../test-support'
 import { NOW, prOf, reviewerOf, snapshotOf } from '../fixtures'
 import { diffOf, OPEN_REVIEW, REDIRECT_DIFF, REVIEW_KEY, REVIEW_THREADS, REVIEW_TITLE, reviewOf, threadOf } from './fixtures'
 import { ReviewView } from './review-view'
@@ -625,7 +625,7 @@ test('switching org closes the review', async () => {
     { orgs: [org('contoso'), org('fabrikam')] }
   )
   assert.equal(heading(), REVIEW_TITLE)
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.equal(heading(), undefined)
   assert.ok(panel.find({ type: 'Button', text: 'To review · 1' }))
   assert.equal(panel.persisted.workspace.openReview ?? null, null)

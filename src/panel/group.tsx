@@ -78,7 +78,7 @@ export function Groups<T>({ org, tab, grouped, layout }: { org: string; tab: Fol
 }
 
 export function ScopedEmpty({ choices, title, description }: { choices: Choices; title: string; description: string }): OrcaNode {
-  const project = choices.projects.find(each => each.id === choices.scope.project)
-  if (project) return <EmptyState title={cutLabel(nothingIn(project.name))} description={CHOOSE_ALL} />
+  const repo = choices.repos.find(each => each.id === choices.scope.repo)
+  if (repo) return <EmptyState title={cutLabel(nothingIn(repo.name))} description={CHOOSE_ALL} />
   return <EmptyState title={title} description={description} />
 }

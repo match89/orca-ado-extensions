@@ -1,8 +1,9 @@
 import type { ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from './shared/actions'
 import type { CreatePrInput, Handback, HandbackResult, HandbackTarget, PublishReviewInput } from './shared/handback'
+import type { LinkInput, LinkState } from './shared/links'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
-import type { ActionFileText, SetupOverview, SetupProject, SetupRunInput, WriteActionFileInput } from './shared/setup'
+import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
 import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates } from './shared/sprints'
@@ -19,8 +20,9 @@ declare module 'orca' {
     'orgs.remove': { input: { org: string }; output: { ok: true } }
     'ado.projects': { input: { org: string }; output: { id: string; name: string }[] }
     'ado.teams': { input: { org: string; projectId: string }; output: { id: string; name: string }[] }
-    'orgs.setBoards': { input: { org: string; projectId: string; teamId: string }; output: OrgStatus }
-    'orgs.setCodeProjects': { input: { org: string; projects: 'all' | string[] }; output: OrgStatus }
+    'links.state': { input: {}; output: LinkState }
+    'links.set': { input: LinkInput; output: LinkState }
+    'links.remove': { input: { orcaProjectId: string }; output: LinkState }
     'sprint.list': { input: { org: string; projectId: string; teamId: string }; output: Sprint[] }
     'sprint.items': { input: { org: string; projectId: string; teamId: string; sprintId: string }; output: SprintItems }
     'sprint.states': { input: { org: string; projectId: string; types: string[] }; output: TypeStates }
@@ -73,7 +75,6 @@ declare module 'orca' {
     'actions.publishReview': { input: PublishReviewInput; output: HandbackResult }
     'actions.createPr': { input: CreatePrInput; output: HandbackResult }
     'actions.dismissHandback': { input: { target: HandbackTarget; id: string }; output: { ok: true } }
-    'setup.projects': { input: { org: string }; output: SetupProject[] }
     'setup.overview': { input: { org: string; projectId: string }; output: SetupOverview }
     'setup.run': { input: SetupRunInput; output: ActionResult }
     'setup.markSeen': { input: { org: string; projectId: string }; output: { ok: true } }
@@ -139,6 +140,7 @@ declare module 'orca' {
   }
   interface PluginPanelEvents {
     'orgs.changed': { orgs: OrgStatus[] }
+    'links.changed': LinkState
     'orgs.connectFailed': ConnectFailure
     'work.changed': WorkSnapshot
     'work.boardChanged': { org: string; teamId: string; boardId: string }

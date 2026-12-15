@@ -7,10 +7,13 @@ export interface StatusBarState {
   text: string
   tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
   tooltip: string
+  visible?: boolean
 }
 
 export interface StatusBar {
   setOrgs(orgs: OrgStatus[]): void
+  /** The item shows only while some Orca project is linked to Azure DevOps. */
+  setLinked(linked: boolean): void
   setCount(org: string, kind: CountKind, count: number | null): void
   counts(): OrgCounts
 }
@@ -73,9 +76,10 @@ export function createStatusBar(update: (state: StatusBarState) => void): Status
   let orgs: OrgStatus[] = []
   const counts = new Map<string, Partial<Record<CountKind, number>>>()
   let shown = ''
+  let linked = false
 
   const repaint = () => {
-    const state = statusBarFor(orgs, counts)
+    const state = { ...statusBarFor(orgs, counts), visible: linked }
     const json = JSON.stringify(state)
     if (json === shown) return
     shown = json
@@ -87,6 +91,10 @@ export function createStatusBar(update: (state: StatusBarState) => void): Status
       orgs = next
       const names = new Set(next.map(status => status.org))
       for (const name of [...counts.keys()]) if (!names.has(name)) counts.delete(name)
+      repaint()
+    },
+    setLinked(next) {
+      linked = next
       repaint()
     },
     setCount(org, kind, count) {

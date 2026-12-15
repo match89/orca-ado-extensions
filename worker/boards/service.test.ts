@@ -48,7 +48,7 @@ import { createItemSource, loadMine } from './snapshot'
 const T0 = Date.parse('2026-11-04T09:00:00Z')
 const MINUTE = 60_000
 const CONFLICT = "Someone else changed this item. It's been refreshed; try again."
-const NO_BOARDS = "Pick a boards project and team in this org's settings."
+const NO_BOARDS = 'Link an Orca project to a project in this organization first.'
 const NEEDS_CODE_READ = 'Linked PR status needs Code (Read) access.'
 const NOT_CONNECTED = 'Connect this organization first.'
 const SHOWING_SAVED = 'Showing what was saved last time. Refreshing…'

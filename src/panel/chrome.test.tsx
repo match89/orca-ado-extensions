@@ -346,7 +346,11 @@ test('Groups draws Across projects first, then each project with its loose items
   }
 })
 
-const CHOICES: Choices = { projects: [{ id: 'p1', name: 'Contoso Tools' }], repos: [], scope: { project: null, repo: null } }
+const CHOICES: Choices = {
+  projects: [{ id: 'p1', name: 'Fabrikam Web' }],
+  repos: [{ id: 'r1', name: 'web-app' }],
+  scope: { project: 'p1', repo: null }
+}
 
 const emptyOf = async (choices: Choices) => {
   const Probe = () => <ScopedEmpty choices={choices} title="Nothing yet" description="Things show up here." />
@@ -357,15 +361,15 @@ const emptyOf = async (choices: Choices) => {
   return shown
 }
 
-test('a scoped empty state names the chosen project and points to All projects, else shows its own copy', async () => {
+test('a scoped empty state names the chosen repo and points to All repos, else shows its own copy', async () => {
   assert.deepEqual(await emptyOf(CHOICES), ['Nothing yet', 'Things show up here.'])
-  assert.deepEqual(await emptyOf({ ...CHOICES, scope: { project: 'p1', repo: null } }), ['Nothing here for Contoso Tools', CHOOSE_ALL])
-  assert.deepEqual(await emptyOf({ ...CHOICES, scope: { project: 'gone', repo: null } }), ['Nothing yet', 'Things show up here.'])
+  assert.deepEqual(await emptyOf({ ...CHOICES, scope: { project: 'p1', repo: 'r1' } }), ['Nothing here for web-app', CHOOSE_ALL])
+  assert.deepEqual(await emptyOf({ ...CHOICES, scope: { project: 'p1', repo: 'gone' } }), ['Nothing yet', 'Things show up here.'])
 })
 
-test('a scoped empty state cuts a long project name to the label limit', async () => {
+test('a scoped empty state cuts a long repo name to the label limit', async () => {
   const long = 'é'.repeat(2_000)
-  const title = (await emptyOf({ projects: [{ id: 'p1', name: long }], repos: [], scope: { project: 'p1', repo: null } }))[0] as string
+  const title = (await emptyOf({ ...CHOICES, repos: [{ id: 'r1', name: long }], scope: { project: 'p1', repo: 'r1' } }))[0] as string
   assert.ok(utf8Length(title) <= MAX_LABEL_BYTES)
   assert.ok(title.startsWith('Nothing here for é') && title.endsWith('…'))
 })

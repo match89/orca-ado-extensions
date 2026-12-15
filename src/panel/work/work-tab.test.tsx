@@ -3,10 +3,9 @@ import type { ActionTarget } from '../../shared/actions'
 import type { OrgStatus } from '../../shared/types'
 import type { CloneTargets, StartRepo, StartRepos, WorkItemDetails, WorkItemSummary, WorkSnapshot } from '../../shared/work'
 import { MAX_LABEL_BYTES, utf8Length } from '../label'
-import { closeCleanly, countNodes, mountPanel, org as orgStatus, reloadPanel, requestsTo, type TestHost } from '../test-support'
+import { closeCleanly, countNodes, mountPanel, org as orgStatus, reloadPanel, requestsTo, type TestHost, switchOrg, linkedState } from '../test-support'
 import { board, BOARDS, item, LANES, largeWork, listOf, NOW, parentOf, pr, snapshotOf, task, workTask } from './fixtures'
 
-const NO_BOARDS = "Pick a boards project and team in this org's settings."
 const CONFLICT = "Someone else changed this item. It's been refreshed; try again."
 const SOME_HIDDEN = 'Some items are hidden. Collapse a group to see others.'
 const NO_SWIMLANES = 'This board has no swimlanes, so Lanes shows the columns.'
@@ -2261,14 +2260,6 @@ test('nothing assigned shows the empty state under the header', async () => {
   assert.ok(panel.find({ label: 'Refresh' }))
 })
 
-test('an org without a board shows the settings message and opens the settings', async () => {
-  const host = await open(snapshotOf(), { 'ado.projects': [], 'ado.teams': [] }, { orgs: [org('contoso', { boards: null })] })
-  assert.equal(panel.find({ type: 'EmptyState' })?.label, NO_BOARDS)
-  assert.deepEqual(requestsTo(host, 'work.snapshot'), [])
-  await panel.press({ type: 'Button', text: 'Open settings' })
-  assert.ok(panel.find({ type: 'Heading', text: 'contoso settings' }))
-})
-
 test('a snapshot that cannot load shows the message and Try again loads it', async () => {
   let failing = true
   const host = await open(() => {
@@ -2295,7 +2286,7 @@ test('switching organization loads that org and drops the old list', async () =>
   assert.equal(column(), true)
   await panel.toggle({ type: 'Collapsible', label: named('Active') })
   assert.equal(column(), false)
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.deepEqual(titles(), ['fabrikam story'])
   assert.equal(column(), true)
   assert.deepEqual(inputsTo(host, 'work.snapshot'), [{ org: 'contoso' }, { org: 'fabrikam' }])
@@ -2322,13 +2313,13 @@ test('a slow snapshot for the org that was left never replaces the new list', as
       later(input.org === 'contoso' ? 120 : 5, () =>
         snapshotOf({ org: input.org, mine: [item(input.org === 'contoso' ? 101 : 301, { title: `${input.org} story` })] })
       ),
-    {},
-    { orgs: [org('contoso'), org('fabrikam')], persisted: { plugin: { activeOrg: 'fabrikam' } } }
+    { 'links.state': linkedState('fabrikam') },
+    { orgs: [org('contoso'), org('fabrikam')] }
   )
   assert.deepEqual(titles(), ['fabrikam story'])
-  const toContoso = panel.select({ label: 'Organization' }, 'contoso')
+  const toContoso = switchOrg(panel, 'contoso')
   await pause(20)
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   await toContoso
   assert.deepEqual(titles(), ['fabrikam story'])
   assert.equal(panel.find({ type: 'Skeleton' }), null)
@@ -2343,13 +2334,13 @@ test('a slow failure for the org that was left does not replace the message for 
       if (fabrikamLoads === 1) return snapshotOf({ org: 'fabrikam', mine: [item(301, { title: 'fabrikam story' })] })
       return later<WorkSnapshot>(30, () => Promise.reject(hostError('action_failed', 'Fabrikam is unreachable.')) as never)
     },
-    {},
-    { orgs: [org('contoso'), org('fabrikam')], persisted: { plugin: { activeOrg: 'fabrikam' } } }
+    { 'links.state': linkedState('fabrikam') },
+    { orgs: [org('contoso'), org('fabrikam')] }
   )
   assert.deepEqual(titles(), ['fabrikam story'])
-  const toContoso = panel.select({ label: 'Organization' }, 'contoso')
+  const toContoso = switchOrg(panel, 'contoso')
   await pause(10)
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   await toContoso
   assert.equal(panel.find({ type: 'Callout' })?.props.tone, 'danger')
   assert.equal(panel.find({ type: 'Callout' })?.text, 'Fabrikam is unreachable.')
@@ -2374,7 +2365,7 @@ test('switching organization closes an open details view', async () => {
   await open(input => snapshotOf({ org: input.org, mine: [item(101)] }), { 'work.details': detailsOf() }, { orgs: [org('contoso'), org('fabrikam')] })
   await openCard()
   assert.ok(panel.find({ type: 'Heading' }))
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.deepEqual(titles(), ['Story 101'])
 })
@@ -2435,7 +2426,7 @@ test('visibility changes call ui.visibility', async () => {
     { surface: 'work', org: 'contoso', visible: true }
   ])
 
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.deepEqual(calls().slice(5), [
     { surface: 'work', org: 'contoso', visible: false },
     { surface: 'work', org: 'fabrikam', visible: true }
@@ -2451,7 +2442,7 @@ test('a panel that starts hidden reports nothing until it is shown', async () =>
 
 test('settings and the setup view hide the Work surface', async () => {
   const host = await open(snapshotOf(), { 'ado.projects': [], 'ado.teams': [] })
-  await panel.press({ label: 'Organization settings' })
+  await panel.press({ label: 'Azure DevOps settings' })
   assert.deepEqual(inputsTo(host, 'ui.visibility'), [
     { surface: 'work', org: 'contoso', visible: true },
     { surface: 'work', org: 'contoso', visible: false }

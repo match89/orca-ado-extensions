@@ -7,7 +7,7 @@ import type { OrgConfig } from '../../src/shared/types'
 import { basicAuth } from '../auth/pat'
 import { BOARDS, fakeAdo, ORG_URL, type FakeAdo } from '../boards/fake-ado'
 import * as worker from '../main'
-import { drain, withWorker } from '../test-support'
+import { drain, storedLinks, withWorker } from '../test-support'
 import { START_FILES_FOLDER } from './command'
 
 const PAT = 'pat-workspace-test-8a41'
@@ -63,7 +63,7 @@ async function withDesk(options: Options, run: (desk: Run) => Promise<void>): Pr
   process.env.HOME = home
   const desk: Desk = { focused: web, workspaces: [web] }
   const host = mockHost({
-    storage: { orgs: [ORG] },
+    storage: { orgs: [ORG], links: storedLinks({ 'repo-web': { org: 'contoso', target: BOARDS } }) },
     secrets: { 'pat:contoso': PAT },
     settings: options.settings,
     results: {

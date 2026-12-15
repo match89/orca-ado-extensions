@@ -2,7 +2,7 @@ import { afterEach, assert, hostError, test, type MockRequests, type TestElement
 import type { PrSnapshot, PrSummary, RowResult } from '../../shared/prs'
 import type { OrgStatus } from '../../shared/types'
 import { CHOOSE_ALL } from '../copy'
-import { closeCleanly, countNodes, mountPanel, org, reloadPanel, requestsTo, type TestHost } from '../test-support'
+import { closeCleanly, countNodes, mountPanel, org, reloadPanel, requestsTo, type TestHost, switchOrg } from '../test-support'
 import { largeSets, NOW, OPTIONS, prOf, reviewerOf, setOf, snapshotOf } from './fixtures'
 import { REVIEW_KEY, reviewOf } from './review/fixtures'
 
@@ -484,9 +484,11 @@ test('the header shows when the list was updated', async () => {
   assert.ok(panel.find({ type: 'RelativeTime' }))
 })
 
-test('the toolbar holds the pickers, Mine and To review, then Collapse all, Expand all, Refresh and Teams channels', async () => {
-  const host = await open(snapshotOf({ sets: [setOf([prOf(55, { title: 'Back again' })])] }), { 'share.channels': [] })
-  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Add organization', 'Organization settings'].includes(button.label ?? ''))
+test('the toolbar holds the repository picker, Mine and To review, then Collapse all, Expand all, Refresh and Teams channels', async () => {
+  const host = await open(snapshotOf({ sets: [setOf([prOf(55, { title: 'Back again' })])], toReview: [prIn(80, WEB, WEB_API)], toReviewCount: 1 }), {
+    'share.channels': []
+  })
+  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Azure DevOps settings'].includes(button.label ?? ''))
   assert.deepEqual(
     toolbar.map(button => [button.label, button.props.icon, button.props.variant, button.props.size]),
     [
@@ -496,12 +498,13 @@ test('the toolbar holds the pickers, Mine and To review, then Collapse all, Expa
       ['Teams channels', 'settings', 'ghost', 'xs']
     ]
   )
-  assert.equal(projectSelect()?.props.labelHidden, true)
+  assert.equal(projectSelect(), null)
+  assert.equal(repoSelect()?.props.labelHidden, true)
   assert.deepEqual(
     [mineButton(), reviewButton()].map(button => [button?.text, button?.props.size, button?.props.variant]),
     [
       ['Mine', 'xs', 'outline'],
-      ['To review', 'xs', 'ghost']
+      ['To review · 1', 'xs', 'ghost']
     ]
   )
   await panel.press({ label: 'Teams channels' })
@@ -564,13 +567,14 @@ test('Open on a pull request of my own set opens its review', async () => {
   assert.deepEqual(panel.persisted.workspace.openReview, { ...REVIEW_KEY, title: 'Harden the login redirect' })
 })
 
-test('Reviewed by you lists the PRs I voted on with my vote', async () => {
+test('Reviewed by you lists the PRs I voted on in the linked project with my vote', async () => {
   const grace = { id: 'u-grace', name: 'Grace Hopper' }
   const reviewed = [
     prIn(90, WEB, WEB_API, { title: 'Add the health endpoint', createdBy: grace, reviewers: [myVote(5)] }),
     prOf(91, { title: 'Rework the cache', createdBy: grace, reviewers: [reviewerOf('Dennis Ritchie', 10), myVote(-5)] }),
     prOf(92, { title: 'Drop the legacy route', createdBy: grace, reviewers: [myVote(-10)] }),
-    prIn(93, TOOLS, TOOLS_APP, { title: 'Pin the base image', createdBy: grace, reviewers: [myVote(10)] })
+    prOf(93, { title: 'Pin the base image', createdBy: grace, reviewers: [myVote(10)] }),
+    prIn(94, TOOLS, TOOLS_APP, { title: 'Elsewhere', createdBy: grace, reviewers: [myVote(10)] })
   ]
   const host = await open(snapshotOf({ reviewed, toReview: [prOf(80, { title: 'Cache the lookups' })], toReviewCount: 1 }), {
     'reviews.open': input => reviewOf({ key: input, pr: reviewed[0] })
@@ -587,7 +591,7 @@ test('Reviewed by you lists the PRs I voted on with my vote', async () => {
     ['Add the health endpoint', '!90 · Fabrikam Web / fabrikam-api · Grace Hopper · you: Approved with suggestions'],
     ['Rework the cache', '!91 · Fabrikam Web / web-app · Grace Hopper · you: Waiting for author'],
     ['Drop the legacy route', '!92 · Fabrikam Web / web-app · Grace Hopper · you: Rejected'],
-    ['Pin the base image', '!93 · Contoso Tools / web-app · Grace Hopper · you: Approved']
+    ['Pin the base image', '!93 · Fabrikam Web / web-app · Grace Hopper · you: Approved']
   ])
   await panel.press({ type: 'ListItem', label: 'Add the health endpoint' })
   assert.deepEqual(inputsTo(host, 'reviews.open'), [{ ...REVIEW_KEY, repoId: 'repo-api', prId: 90 }])
@@ -626,7 +630,7 @@ test('a long title and a long name are cut to the label limit', async () => {
   assert.ok(list.label?.startsWith('To review in PPP') && list.label.endsWith('…') && new TextEncoder().encode(list.label).length <= 1024)
 })
 
-test("each To review group's list is named after its project and repository, and Reviewed by you keeps its name", async () => {
+test("each To review group's list is named after its project and repository, Reviewed by you keeps its name, and other projects are left out", async () => {
   await open(
     snapshotOf({
       toReview: [
@@ -643,7 +647,6 @@ test("each To review group's list is named after its project and repository, and
   assert.deepEqual(
     panel.findAll({ type: 'List' }).map(list => [list.label, inside(list, { type: 'ListItem' }).map(item => item.label)]),
     [
-      ['To review in Contoso Tools · web-app', ['Tools review', 'Tools follow-up']],
       ['To review in Fabrikam Web · fabrikam-api', ['Api review']],
       ['To review in Fabrikam Web · web-app', ['Web review']],
       ['Reviewed by you', ['Voted']]
@@ -660,13 +663,16 @@ test('a To review row asked of my team names the team', async () => {
   assert.deepEqual(panel.findAll({ type: 'ListItem' }).map(item => item.props.description), ['!4110 · Grace Hopper · for Web Team'])
 })
 
-test('To review shows at most 50 pull requests and says how many there are', async () => {
-  const toReview = Array.from({ length: 60 }, (_, index) => prOf(100 + index, { title: `Review ${index}` }))
+test('To review shows at most 50 pull requests and says how many there are in the linked project', async () => {
+  const toReview = [
+    ...Array.from({ length: 60 }, (_, index) => prOf(100 + index, { title: `Review ${index}` })),
+    ...Array.from({ length: 15 }, (_, index) => prIn(200 + index, TOOLS, TOOLS_APP, { title: `Tools review ${index}` }))
+  ]
   await open(snapshotOf({ toReview, toReviewCount: 75 }))
-  assert.equal(reviewButton()?.text, 'To review · 75')
+  assert.equal(reviewButton()?.text, 'To review · 60')
   await showToReview()
   assert.equal(panel.findAll({ type: 'ListItem' }).length, 50)
-  assert.equal(panel.find({ type: 'Text', text: 'Showing 50 of 75 pull requests.' })?.props.muted, true)
+  assert.equal(panel.find({ type: 'Text', text: 'Showing 50 of 60 pull requests.' })?.props.muted, true)
 })
 
 test('To review with nothing waiting shows its empty state', async () => {
@@ -691,20 +697,21 @@ test('no sets shows the empty state', async () => {
   assert.equal(panel.find({ type: 'Text', text: /^Auto-complete uses/ }), null)
 })
 
-test('a chosen project with nothing in the shown view says Nothing here and points to All projects', async () => {
-  await open(snapshotOf({ sets: [setOf([prIn(55, WEB, WEB_APP)])], toReview: [prIn(80, TOOLS, TOOLS_APP, { title: 'Tools review' })], toReviewCount: 1 }))
+test('a chosen repository with nothing in the shown view says Nothing here and points to All repos', async () => {
+  await open(snapshotOf({ sets: [setOf([prIn(55, WEB, WEB_APP)])], toReview: [prIn(80, WEB, WEB_API, { title: 'Api review' })], toReviewCount: 1 }))
   const empty = () => [panel.find({ type: 'EmptyState' })?.label, panel.find({ type: 'EmptyState' })?.props.description]
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
-  assert.deepEqual(empty(), ['Nothing here for Contoso Tools', CHOOSE_ALL])
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
+  assert.deepEqual(empty(), ['Nothing here for fabrikam-api', CHOOSE_ALL])
   assert.deepEqual(cards(), [])
 
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web')
   await showToReview()
-  assert.equal(reviewButton()?.text, 'To review · 0 of 1')
-  assert.deepEqual(empty(), ['Nothing here for Fabrikam Web', CHOOSE_ALL])
+  assert.equal(reviewButton()?.text, 'To review')
+  assert.deepEqual(empty(), ['Nothing here for web-app', CHOOSE_ALL])
 
-  await panel.select({ type: 'Select', label: 'Project' }, '*')
-  assert.deepEqual(outline(), ['Contoso Tools · web-app · 1 pull request', '  - Tools review'])
+  await panel.select({ type: 'Select', label: 'Repository' }, '*')
+  assert.equal(reviewButton()?.text, 'To review · 1')
+  assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 pull request', '  - Api review'])
 })
 
 test('more than 30 sets shows the cap note', async () => {
@@ -724,11 +731,13 @@ test('thirty sets show no cap note', async () => {
 test('cut lists keep their notes: Showing n of N sets. and Showing n of N pull requests.', async () => {
   const sets = [
     ...Array.from({ length: 40 }, (_, index) => setOf([prIn(200 + index, WEB, WEB_APP)], { title: `Web ${index}` })),
-    ...Array.from({ length: 5 }, (_, index) => setOf([prIn(300 + index, TOOLS, TOOLS_APP)], { title: `Tools ${index}` }))
+    ...Array.from({ length: 5 }, (_, index) => setOf([prIn(300 + index, WEB, WEB_API)], { title: `Api ${index}` })),
+    ...Array.from({ length: 5 }, (_, index) => setOf([prIn(350 + index, TOOLS, TOOLS_APP)], { title: `Tools ${index}` }))
   ]
   const toReview = [
     ...Array.from({ length: 55 }, (_, index) => prIn(400 + index, WEB, WEB_APP, { title: `Web review ${index}` })),
-    ...Array.from({ length: 5 }, (_, index) => prIn(500 + index, TOOLS, TOOLS_APP, { title: `Tools review ${index}` }))
+    ...Array.from({ length: 5 }, (_, index) => prIn(500 + index, WEB, WEB_API, { title: `Api review ${index}` })),
+    ...Array.from({ length: 5 }, (_, index) => prIn(600 + index, TOOLS, TOOLS_APP, { title: `Tools review ${index}` }))
   ]
   await open(snapshotOf({ sets, toReview, toReviewCount: 75 }))
   const note = () => panel.find({ type: 'Text', text: /^Showing/ })
@@ -739,18 +748,19 @@ test('cut lists keep their notes: Showing n of N sets. and Showing n of N pull r
     return [found.text, found.props.muted]
   }
   assert.deepEqual(underTheGroups(), ['Showing 30 of 45 sets.', true])
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web')
   assert.deepEqual(underTheGroups(), ['Showing 30 of 40 sets.', true])
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
   assert.equal(note(), null)
 
-  await panel.select({ type: 'Select', label: 'Project' }, '*')
+  await panel.select({ type: 'Select', label: 'Repository' }, '*')
   await showToReview()
-  assert.deepEqual(underTheGroups(), ['Showing 50 of 75 pull requests.', true])
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
-  assert.equal(reviewButton()?.text, 'To review · 55 of 75')
+  assert.equal(reviewButton()?.text, 'To review · 60')
+  assert.deepEqual(underTheGroups(), ['Showing 50 of 60 pull requests.', true])
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web')
+  assert.equal(reviewButton()?.text, 'To review · 55')
   assert.deepEqual(underTheGroups(), ['Showing 50 of 55 pull requests.', true])
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
   assert.equal(note(), null)
 })
 
@@ -908,7 +918,7 @@ test('visibility changes call ui.visibility with surface prs', async () => {
     { surface: 'prs', org: 'contoso', visible: true }
   ])
 
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.deepEqual(calls().slice(5), [
     { surface: 'prs', org: 'contoso', visible: false },
     { surface: 'prs', org: 'fabrikam', visible: true }
@@ -937,7 +947,7 @@ test('the snapshot waits for the PRs tab and is asked for once', async () => {
 
 test('settings hide the PRs surface and closing the panel does too', async () => {
   const host = await open(snapshotOf(), { 'ado.projects': [], 'ado.teams': [] })
-  await panel.press({ label: 'Organization settings' })
+  await panel.press({ label: 'Azure DevOps settings' })
   assert.deepEqual(inputsTo(host, 'ui.visibility'), [
     { surface: 'prs', org: 'contoso', visible: true },
     { surface: 'prs', org: 'contoso', visible: false }
@@ -964,19 +974,19 @@ test("switching organization loads that org and drops the other one's results", 
   assert.equal(resultLines().length, 1)
   await showToReview()
   assert.deepEqual(views(), ['ghost', 'outline'])
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.deepEqual(views(), ['outline', 'ghost'])
   assert.deepEqual(titles(), ['fabrikam change'])
   assert.equal(panel.find({ type: 'Callout' }), null)
   assert.deepEqual(inputsTo(host, 'prs.snapshot'), [{ org: 'contoso' }, { org: 'fabrikam' }])
-  await panel.select({ label: 'Organization' }, 'contoso')
+  await switchOrg(panel, 'contoso')
   assert.deepEqual(views(), ['ghost', 'outline'])
   await panel.press({ type: 'Button', text: 'Mine' })
   assert.deepEqual(titles(), ['contoso change'])
   assert.equal(resultLines().length, 0)
 })
 
-test('release sets group by project, flat with the repository named for a one-repo project', async () => {
+test('release sets group under the linked project, flat with the repository named for a one-repo project, and sets in other projects are left out', async () => {
   await open(
     snapshotOf({
       sets: [
@@ -986,19 +996,13 @@ test('release sets group by project, flat with the repository named for a one-re
       ]
     })
   )
-  assert.deepEqual(outline(), [
-    'Contoso Tools · web-app · 1 set',
-    '  Add CSV export',
-    'Fabrikam Web · web-app · 2 sets',
-    '  Fix the sign-in redirect',
-    '  Cache the lookups'
-  ])
+  assert.deepEqual(outline(), ['Fabrikam Web · web-app · 2 sets', '  Fix the sign-in redirect', '  Cache the lookups'])
   assert.deepEqual(
     cards().map(card => branchOf(card)[0]),
-    ['feature/login', 'feature/login', 'feature/cache*']
+    ['feature/login', 'feature/cache*']
   )
   assert.equal(rowText(55), '!55 → develop')
-  assert.equal(rowText(60), '!60 → develop')
+  assert.equal(rowOf(60), null)
 })
 
 test('a project with sets from several repositories gets one group per repository and an Across repos group first, whose rows carry a repository chip', async () => {
@@ -1033,12 +1037,13 @@ test('a project with sets from several repositories gets one group per repositor
   assert.deepEqual(badgesIn('Api only'), [])
 })
 
-test('a set spanning projects shows once, in Across projects at the top, with project / repo chips, and under a project filter when any of its pull requests is there', async () => {
+test('a set spanning projects shows once, in Across projects at the top, with project / repo chips, and under a repository filter when any of its pull requests is there', async () => {
   await open(
     snapshotOf({
       sets: [
         setOf([prIn(70, WEB, WEB_APP), prIn(71, TOOLS, TOOLS_APP, { checks: { build: 'failed', policies: 'none' } })], { title: 'Rename the tenant setting' }),
         setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }),
+        setOf([prIn(56, WEB, WEB_API)], { title: 'Api set' }),
         setOf([prIn(60, TOOLS, TOOLS_APP)], { title: 'Tools set' }),
         setOf([prIn(80, BOARDS, BOARDS_APP)], { title: 'Boards set' })
       ]
@@ -1047,22 +1052,21 @@ test('a set spanning projects shows once, in Across projects at the top, with pr
   assert.deepEqual(outline(), [
     'Across projects · 1 set [1 needs you]',
     '  Rename the tenant setting',
-    'Contoso Tools · web-app · 1 set',
-    '  Tools set',
-    'Fabrikam Boards · boards-app · 1 set',
-    '  Boards set',
-    'Fabrikam Web · web-app · 1 set',
-    '  Web set'
+    'Fabrikam Web · 2 repos · 2 sets',
+    '  fabrikam-api · 1 set',
+    '    Api set',
+    '  web-app · 1 set',
+    '    Web set'
   ])
   assert.equal(titles().filter(title => title === 'Rename the tenant setting').length, 1)
   assert.equal(rowText(70), '!70 → develop Fabrikam Web / web-app')
   assert.equal(rowText(71), '!71 → develop Contoso Tools / web-app ✗ build')
   assert.deepEqual(badgesIn('Rename the tenant setting')[0], ['Fabrikam Web / web-app', 'neutral'])
 
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
-  assert.deepEqual(outline(), ['Across projects · 1 set [1 needs you]', '  Rename the tenant setting', 'Contoso Tools · web-app · 1 set', '  Tools set'])
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-boards')
-  assert.deepEqual(outline(), ['Fabrikam Boards · boards-app · 1 set', '  Boards set'])
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web')
+  assert.deepEqual(outline(), ['Across projects · 1 set [1 needs you]', '  Rename the tenant setting', 'Fabrikam Web · web-app · 1 set', '  Web set'])
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
+  assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 set', '  Api set'])
 })
 
 test('merged rows after the first two fold behind + N merged · show', async () => {
@@ -1112,7 +1116,7 @@ test('Share… comes first, and Approve and Auto-complete show only when some pu
   assert.deepEqual([actions?.props.gap, actions?.props.wrap], ['xs', true])
 })
 
-test('Mine and To review switch the list; To review groups its rows by project and keeps Reviewed by you', async () => {
+test('Mine and To review switch the list; To review groups its rows by repository and keeps Reviewed by you', async () => {
   const toReview = [
     ...[1, 2, 3].map(n => prIn(100 + n, TOOLS, TOOLS_APP, { title: `Tools review ${n}` })),
     ...[1, 2, 3, 4, 5].map(n => prIn(110 + n, WEB, WEB_APP, { title: `Web review ${n}` })),
@@ -1120,23 +1124,20 @@ test('Mine and To review switch the list; To review groups its rows by project a
   ]
   const reviewed = [
     prIn(130, WEB, WEB_API, { title: 'Voted on the API', reviewers: [myVote(10)] }),
-    prIn(131, TOOLS, TOOLS_APP, { title: 'Voted on the tools', reviewers: [myVote(-5)] })
+    prIn(131, WEB, WEB_APP, { title: 'Voted on the app', reviewers: [myVote(-5)] }),
+    prIn(132, TOOLS, TOOLS_APP, { title: 'Voted on the tools', reviewers: [myVote(-5)] })
   ]
-  const sets = [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }), setOf([prIn(60, TOOLS, TOOLS_APP)], { title: 'Tools set' })]
+  const sets = [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }), setOf([prIn(56, WEB, WEB_API)], { title: 'Api set' }), setOf([prIn(60, TOOLS, TOOLS_APP)], { title: 'Tools set' })]
   await open(snapshotOf({ sets, toReview, toReviewCount: 12, reviewed }))
   assert.deepEqual(views(), ['outline', 'ghost'])
-  assert.equal(reviewButton()?.text, 'To review · 12')
-  assert.deepEqual(titles(), ['Tools set', 'Web set'])
+  assert.equal(reviewButton()?.text, 'To review · 9')
+  assert.deepEqual(titles(), ['Api set', 'Web set'])
   assert.equal(panel.find({ type: 'ListItem' }), null)
 
   await showToReview()
   assert.deepEqual(views(), ['ghost', 'outline'])
   assert.deepEqual(cards(), [])
   assert.deepEqual(outline(), [
-    'Contoso Tools · web-app · 3 pull requests',
-    '  - Tools review 1',
-    '  - Tools review 2',
-    '  - Tools review 3',
     'Fabrikam Web · 2 repos · 9 pull requests',
     '  fabrikam-api · 4 pull requests',
     '    - Api review 1',
@@ -1151,60 +1152,61 @@ test('Mine and To review switch the list; To review groups its rows by project a
     '    - Web review 5',
     'Reviewed by you · 2 pull requests',
     '  - Voted on the API',
-    '  - Voted on the tools'
+    '  - Voted on the app'
   ])
   assert.deepEqual(panel.persisted.plugin.prsPrefs, { contoso: { view: 'review' } })
 
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
-  assert.equal(reviewButton()?.text, 'To review · 3 of 12')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
+  assert.equal(reviewButton()?.text, 'To review · 4')
   assert.deepEqual(outline(), [
-    'Contoso Tools · web-app · 3 pull requests',
-    '  - Tools review 1',
-    '  - Tools review 2',
-    '  - Tools review 3',
+    'Fabrikam Web · fabrikam-api · 4 pull requests',
+    '  - Api review 1',
+    '  - Api review 2',
+    '  - Api review 3',
+    '  - Api review 4',
     'Reviewed by you · 1 pull request',
-    '  - Voted on the tools'
+    '  - Voted on the API'
   ])
 
   await panel.press({ type: 'Button', text: 'Mine' })
   assert.deepEqual(views(), ['outline', 'ghost'])
-  assert.deepEqual(outline(), ['Contoso Tools · web-app · 1 set', '  Tools set'])
-  assert.deepEqual(panel.persisted.plugin.prsPrefs, { contoso: { view: 'mine', project: 'proj-tools', repo: null } })
+  assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 set', '  Api set'])
+  assert.deepEqual(panel.persisted.plugin.prsPrefs, { contoso: { view: 'mine', repo: 'repo-api' } })
 })
 
-test('the pickers come from sets, To review and Reviewed by you whatever the view, and the repository picker filters the shown view', async () => {
+test('the repository picker comes from sets, To review and Reviewed by you in the linked project whatever the view, and filters the shown view', async () => {
   await open(
     snapshotOf({
       sets: [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' })],
       toReview: [prIn(80, WEB, WEB_API, { title: 'Api review' }), prIn(81, WEB, WEB_APP, { title: 'Web review' })],
       toReviewCount: 2,
-      reviewed: [prIn(90, BOARDS, BOARDS_APP, { title: 'Boards vote', reviewers: [myVote(10)] })]
+      reviewed: [
+        prIn(90, BOARDS, BOARDS_APP, { title: 'Boards vote', reviewers: [myVote(10)] }),
+        prIn(91, WEB, { repoId: 'repo-docs', repoName: 'docs' }, { title: 'Docs vote', reviewers: [myVote(10)] })
+      ]
     })
   )
   const options = (select: TestElement | null) => ((select?.props.options as { value: string; label: string }[] | undefined) ?? []).map(option => [option.value, option.label])
-  const projects = [
-    ['*', 'All projects'],
-    ['proj-boards', 'Fabrikam Boards'],
-    ['proj-web', 'Fabrikam Web']
-  ]
-  assert.deepEqual(options(projectSelect()), projects)
-  assert.equal(repoSelect(), null)
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
-  assert.deepEqual(options(repoSelect()), [
+  const repos = [
     ['*', 'All repos'],
+    ['repo-docs', 'docs'],
     ['repo-api', 'fabrikam-api'],
     ['repo-web', 'web-app']
-  ])
+  ]
+  assert.equal(projectSelect(), null)
+  assert.deepEqual(options(repoSelect()), repos)
   await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
-  assert.deepEqual(panel.find({ type: 'EmptyState' })?.label, 'Nothing here for Fabrikam Web')
+  assert.deepEqual(panel.find({ type: 'EmptyState' })?.label, 'Nothing here for fabrikam-api')
   await showToReview()
-  assert.deepEqual(options(projectSelect()), projects)
+  assert.deepEqual(options(repoSelect()), repos)
   assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 pull request', '  - Api review'])
   await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web')
   assert.deepEqual(outline(), ['Fabrikam Web · web-app · 1 pull request', '  - Web review'])
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-docs')
+  assert.deepEqual(outline(), ['Reviewed by you · 1 pull request', '  - Docs vote'])
 })
 
-test('the chosen view, project and repository survive a reload, per organisation', async () => {
+test('the chosen view and repository survive a reload, per organisation', async () => {
   const orgs = [org('contoso'), org('fabrikam')]
   const data = everywhere({
     sets: [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }), setOf([prIn(56, WEB, WEB_API)], { title: 'Api set' }), setOf([prIn(60, TOOLS, TOOLS_APP)], { title: 'Tools set' })],
@@ -1213,7 +1215,6 @@ test('the chosen view, project and repository survive a reload, per organisation
   })
   await open(data, {}, { orgs })
   await showToReview()
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
   await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
   const apiOnly = ['Fabrikam Web · fabrikam-api · 1 pull request', '  - Api review']
   assert.deepEqual(outline(), apiOnly)
@@ -1221,48 +1222,47 @@ test('the chosen view, project and repository survive a reload, per organisation
   const reloaded = await reloadPanel(panel, orgs, { 'prs.snapshot': data })
   panel = reloaded.panel
   assert.deepEqual(views(), ['ghost', 'outline'])
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()?.props.value], ['proj-web', 'repo-api'])
+  assert.equal(repoSelect()?.props.value, 'repo-api')
   assert.deepEqual(outline(), apiOnly)
 
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.deepEqual(views(), ['outline', 'ghost'])
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()], ['*', null])
-  assert.equal(titles().length, 3)
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
+  assert.equal(repoSelect()?.props.value, '*')
+  assert.deepEqual(titles(), ['Api set', 'Web set'])
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web')
 
-  await panel.select({ label: 'Organization' }, 'contoso')
+  await switchOrg(panel, 'contoso')
   assert.deepEqual(views(), ['ghost', 'outline'])
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()?.props.value], ['proj-web', 'repo-api'])
+  assert.equal(repoSelect()?.props.value, 'repo-api')
   assert.deepEqual(panel.persisted.plugin.prsPrefs, {
-    contoso: { view: 'review', project: 'proj-web', repo: 'repo-api' },
-    fabrikam: { project: 'proj-tools', repo: null }
+    contoso: { view: 'review', repo: 'repo-api' },
+    fabrikam: { repo: 'repo-web' }
   })
 })
 
-test('a remembered project with nothing in it now shows All projects', async () => {
-  const remembered = { contoso: { project: 'proj-gone', repo: 'repo-gone', view: 'mine' } }
-  await open(snapshotOf({ sets: [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }), setOf([prIn(60, TOOLS, TOOLS_APP)], { title: 'Tools set' })] }), {}, { prefs: remembered })
-  assert.equal(projectSelect()?.props.value, '*')
-  assert.equal(repoSelect(), null)
-  assert.deepEqual(outline(), ['Contoso Tools · web-app · 1 set', '  Tools set', 'Fabrikam Web · web-app · 1 set', '  Web set'])
+test('a remembered repository with nothing in it now shows All repos', async () => {
+  const remembered = { contoso: { repo: 'repo-gone', view: 'mine' } }
+  const sets = [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }), setOf([prIn(56, WEB, WEB_API)], { title: 'Api set' }), setOf([prIn(60, TOOLS, TOOLS_APP)], { title: 'Tools set' })]
+  await open(snapshotOf({ sets }), {}, { prefs: remembered })
+  assert.equal(repoSelect()?.props.value, '*')
+  assert.deepEqual(outline(), ['Fabrikam Web · 2 repos · 2 sets', '  fabrikam-api · 1 set', '    Api set', '  web-app · 1 set', '    Web set'])
   assert.equal(panel.find({ type: 'EmptyState' }), null)
   assert.deepEqual(panel.persisted.plugin.prsPrefs, remembered)
 
-  const archive = { projectId: 'proj-gone', projectName: 'Contoso Archive' }
   await panel.post(
     'prs.changed',
     snapshotOf({
-      sets: [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }), setOf([prIn(61, archive, { repoId: 'repo-gone', repoName: 'legacy-app' })], { title: 'Archive set' })],
-      toReview: [prIn(62, archive, { repoId: 'repo-other', repoName: 'legacy-api' })],
+      sets: [setOf([prIn(55, WEB, WEB_APP)], { title: 'Web set' }), setOf([prIn(61, WEB, { repoId: 'repo-gone', repoName: 'legacy-app' })], { title: 'Legacy set' })],
+      toReview: [prIn(62, WEB, { repoId: 'repo-other', repoName: 'legacy-api' })],
       toReviewCount: 1,
       updatedAt: NOW + 1
     })
   )
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()?.props.value], ['proj-gone', 'repo-gone'])
-  assert.deepEqual(outline(), ['Contoso Archive · legacy-app · 1 set', '  Archive set'])
+  assert.equal(repoSelect()?.props.value, 'repo-gone')
+  assert.deepEqual(outline(), ['Fabrikam Web · legacy-app · 1 set', '  Legacy set'])
 })
 
-test('a project header says how many sets need you', async () => {
+test('a project header says how many sets need you, and its repository headers do too', async () => {
   await open(
     snapshotOf({
       sets: [
@@ -1280,8 +1280,6 @@ test('a project header says how many sets need you', async () => {
     })
   )
   assert.deepEqual(headers(), [
-    ['Contoso Tools · web-app · 1 set', '1 needs you'],
-    ['Fabrikam Boards · boards-app · 1 set', undefined],
     ['Fabrikam Web · 2 repos · 8 sets', '6 need you'],
     ['fabrikam-api · 1 set', '1 needs you'],
     ['web-app · 7 sets', '5 need you']
@@ -1298,20 +1296,15 @@ test('Collapse all and Expand all close and open every group in both views', asy
     })
   )
   assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 set', true],
     ['Fabrikam Web · 2 repos · 2 sets', true],
     ['fabrikam-api · 1 set', true],
     ['web-app · 1 set', true]
   ])
   await panel.press({ type: 'IconButton', label: 'Collapse all' })
-  assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 set', false],
-    ['Fabrikam Web · 2 repos · 2 sets', false]
-  ])
+  assert.deepEqual(groupStates(), [['Fabrikam Web · 2 repos · 2 sets', false]])
   assert.deepEqual(cards(), [])
   await panel.toggle({ type: 'Collapsible', label: 'Fabrikam Web · 2 repos · 2 sets' })
   assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 set', false],
     ['Fabrikam Web · 2 repos · 2 sets', true],
     ['fabrikam-api · 1 set', false],
     ['web-app · 1 set', false]
@@ -1319,26 +1312,34 @@ test('Collapse all and Expand all close and open every group in both views', asy
 
   await showToReview()
   assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 pull request', false],
     ['Fabrikam Web · web-app · 1 pull request', false],
     ['Reviewed by you · 1 pull request', false]
   ])
   await panel.press({ type: 'IconButton', label: 'Expand all' })
   assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 pull request', true],
     ['Fabrikam Web · web-app · 1 pull request', true],
     ['Reviewed by you · 1 pull request', true]
   ])
-  assert.equal(panel.findAll({ type: 'ListItem' }).length, 3)
+  assert.equal(panel.findAll({ type: 'ListItem' }).length, 2)
   await panel.press({ type: 'Button', text: 'Mine' })
-  assert.equal(cards().length, 3)
+  assert.equal(cards().length, 2)
 })
 
-test("fifty pull requests in sets across projects, with To review full, stay within Orca's limits in both views", async () => {
-  const snapshot = largeSets()
+test("fifty pull requests in sets of the linked project, one spanning projects, with To review full, stay within Orca's limits in both views", async () => {
+  const fixture = largeSets()
+  const linked = (pr: PrSummary): PrSummary => (pr.projectId === WEB.projectId ? pr : { ...pr, ...WEB })
+  const snapshot: PrSnapshot = {
+    ...fixture,
+    sets: fixture.sets.map((set, index) => (index === 0 ? set : { ...set, prs: set.prs.map(linked) })),
+    toReview: fixture.toReview.map(linked),
+    reviewed: fixture.reviewed.map(linked)
+  }
+  const prs = snapshot.sets.flatMap(set => set.prs)
   assert.equal(snapshot.sets.length, 20)
-  assert.equal(snapshot.sets.flatMap(set => set.prs).length, 50)
-  assert.equal(new Set(snapshot.sets.flatMap(set => set.prs.map(pr => pr.projectId))).size, 4)
+  assert.equal(prs.length, 50)
+  assert.equal(new Set(snapshot.sets[0].prs.map(pr => pr.projectId)).size, 3)
+  assert.ok(snapshot.sets.slice(1).every(set => set.prs.every(pr => pr.projectId === WEB.projectId)))
+  assert.equal(new Set(prs.filter(pr => pr.projectId === WEB.projectId).map(pr => pr.repoId)).size, 5)
   assert.deepEqual([snapshot.toReview.length, snapshot.reviewed.length], [50, 50])
   await open(snapshot)
   await panel.press({ type: 'IconButton', label: 'Expand all' })

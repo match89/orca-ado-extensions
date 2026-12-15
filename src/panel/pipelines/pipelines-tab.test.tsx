@@ -3,7 +3,7 @@ import { OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
 import type { RunActionResult, RunFilter, RunState, RunSummary, StepState } from '../../shared/pipelines'
 import type { OrgStatus } from '../../shared/types'
 import { CHOOSE_ALL } from '../copy'
-import { closeCleanly, countNodes, mountPanel, org, reloadPanel, requestsTo, type TestHost } from '../test-support'
+import { closeCleanly, countNodes, mountPanel, org, reloadPanel, requestsTo, type TestHost, switchOrg } from '../test-support'
 import { approvalLine } from './approval'
 import { approvalOf, HOUR, largeRuns, MINUTE, NOW, runOf, runsSnapshotOf, stageOf, waitingRun } from './fixtures'
 import { stageChips, STAGE_TONE } from './run-card'
@@ -367,6 +367,21 @@ test('filters switch the list and show the counts', async () => {
   await panel.press({ type: 'Button', text: 'Failed · 1' })
   assert.deepEqual(ids(), [1])
   assert.equal(variantOf('Failed · 1'), 'outline')
+})
+
+test("the filter counts leave out runs of projects the Orca project isn't linked to", async () => {
+  const elsewhere = { projectId: 'proj-tools', projectName: 'Contoso Tools' }
+  await open(
+    runsSnapshotOf({
+      runs: [
+        ...mixed(),
+        runOf(5, { ...elsewhere, state: 'failed', finishedAt: NOW - 5 * MINUTE }),
+        waitingRun(6, [approvalOf('ap-6', 6, elsewhere)], elsewhere)
+      ]
+    })
+  )
+  const filterButtons = () => panel.findAll({ type: 'Button' }).map(button => button.text).filter(text => /^(Needs me|Failed)/.test(text))
+  assert.deepEqual(filterButtons(), ['Needs me · 2', 'Failed · 1'])
 })
 
 test('the filters are one labelled switch of small buttons inside the toolbar row that wraps, with no count at zero', async () => {
@@ -799,7 +814,7 @@ test('an open refusal stays with its run when the list reorders and clears when 
   assert.deepEqual(ids(), [2, 1])
   assert.equal(inside(cardOf(2), { type: 'Callout' }).length, 1)
   assert.equal(inside(cardOf(1), { type: 'Callout' }).length, 0)
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.equal(panel.find({ type: 'Callout' }), null)
 })
 
@@ -904,17 +919,21 @@ test('thirty runs show no cap note', async () => {
   assert.equal(panel.find({ type: 'Text', text: /^Showing/ }), null)
 })
 
-test('thirty runs with approvals across projects and repositories, all open, stay under 2,000 nodes and 450 KiB', async () => {
-  await open(runsSnapshotOf({ runs: largeRuns() }))
+test('thirty runs with approvals across repositories of the linked project, all open, stay under 2,000 nodes and 450 KiB', async () => {
+  const runs = largeRuns().map(run =>
+    run.projectId === WEB.projectId ? run : { ...run, ...WEB, approvals: run.approvals.map(approval => ({ ...approval, projectId: WEB.projectId })) }
+  )
+  await open(runsSnapshotOf({ runs: [...runs, runIn(3000, TOOLS, TOOLS_APP)] }))
   assert.deepEqual(panel.errors, [])
   assert.equal(ids().length, 30)
+  assert.equal(panel.find({ type: 'Text', text: /^Showing/ }), null)
   assert.deepEqual(
     groupStates(),
     [
-      ['Contoso Tools · web-app · 7 runs', true],
-      ['Fabrikam Boards · boards-app · 7 runs', true],
-      ['Fabrikam Web · 2 repos · 16 runs', true],
+      ['Fabrikam Web · 4 repos · 30 runs', true],
+      ['boards-app · 7 runs', true],
       ['fabrikam-api · 8 runs', true],
+      ['web-app · 7 runs', true],
       ['web-app · 8 runs', true]
     ]
   )
@@ -960,7 +979,7 @@ test('visibility changes call ui.visibility with surface pipelines', async () =>
     { surface: 'pipelines', org: 'contoso', visible: true }
   ])
 
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.deepEqual(calls().slice(5), [
     { surface: 'pipelines', org: 'contoso', visible: false },
     { surface: 'pipelines', org: 'fabrikam', visible: true }
@@ -989,7 +1008,7 @@ test('the snapshot waits for the Pipelines tab and is asked for once', async () 
 
 test('settings hide the Pipelines surface and closing the panel does too', async () => {
   const host = await open(runsSnapshotOf(), { 'ado.projects': [], 'ado.teams': [] })
-  await panel.press({ label: 'Organization settings' })
+  await panel.press({ label: 'Azure DevOps settings' })
   assert.deepEqual(inputsTo(host, 'ui.visibility'), [
     { surface: 'pipelines', org: 'contoso', visible: true },
     { surface: 'pipelines', org: 'contoso', visible: false }
@@ -1008,7 +1027,7 @@ test("switching organization loads that org and drops the other one's results", 
   )
   await panel.press({ type: 'Button', text: 'Open run' })
   assert.equal(panel.findAll({ type: 'Callout' }).length, 1)
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.ok(within(2, { type: 'Text', text: 'fabrikam-ci' }))
   assert.equal(panel.find({ type: 'Callout' }), null)
   assert.deepEqual(inputsTo(host, 'runs.snapshot'), [{ org: 'contoso' }, { org: 'fabrikam' }])
@@ -1066,7 +1085,7 @@ test('Share for approval suggests the approvers who are people, once each, apart
 
 test('the toolbar has a Teams channels button that opens the manager and Back returns to the runs', async () => {
   const host = await open(runsSnapshotOf({ runs: [runOf(41)] }), { 'share.channels': [] })
-  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Watch', 'Open in Azure DevOps', 'Add organization', 'Organization settings'].includes(button.label ?? ''))
+  const toolbar = panel.findAll({ type: 'IconButton' }).filter(button => !['Watch', 'Open in Azure DevOps', 'Azure DevOps settings'].includes(button.label ?? ''))
   assert.deepEqual(
     toolbar.map(button => [button.label, button.props.icon, button.props.variant, button.props.size]),
     [
@@ -1104,30 +1123,21 @@ test('runPlaces gives each run its project and repository, or no repository', ()
   assert.deepEqual(runPlaces(runIn(2, TOOLS, null)), [{ projectId: 'proj-tools', projectName: 'Contoso Tools', repoId: null, repoName: null }])
 })
 
-test('runs group by project, and a project with runs from several repositories splits into repository groups', async () => {
+test('runs in other projects are left out, and the linked project with runs from several repositories splits into repository groups', async () => {
   await open(runsSnapshotOf({ runs: [runIn(1, WEB, WEB_APP), runIn(2, WEB, WEB_API), runIn(3, TOOLS, TOOLS_APP), runIn(4, WEB, WEB_APP)] }))
-  assert.deepEqual(outline(), [
-    'Contoso Tools · web-app · 1 run',
-    '  #3',
-    'Fabrikam Web · 2 repos · 3 runs',
-    '  fabrikam-api · 1 run',
-    '    #2',
-    '  web-app · 2 runs',
-    '    #4',
-    '    #1'
-  ])
+  assert.deepEqual(outline(), ['Fabrikam Web · 2 repos · 3 runs', '  fabrikam-api · 1 run', '    #2', '  web-app · 2 runs', '    #4', '    #1'])
 })
 
 test('a project whose runs share one repository stays flat and names it in the header', async () => {
   await open(runsSnapshotOf({ runs: [runIn(1, WEB, WEB_APP), runIn(2, WEB, WEB_APP), runIn(3, TOOLS, null)] }))
-  assert.deepEqual(outline(), ['Contoso Tools · 1 run', '  #3', 'Fabrikam Web · web-app · 2 runs', '  #2', '  #1'])
+  assert.deepEqual(outline(), ['Fabrikam Web · web-app · 2 runs', '  #2', '  #1'])
 })
 
-test('pipelines named alike in different projects each sit under their own project', async () => {
+test('of pipelines named alike in different projects only the run in the linked project shows', async () => {
   const alike = { pipeline: { id: 8, name: 'Build Pipeline' } }
   await open(runsSnapshotOf({ runs: [runIn(1, WEB, null, alike), runIn(2, TOOLS, null, alike), runIn(3, BOARDS, null, alike)] }))
-  assert.deepEqual(outline(), ['Contoso Tools · 1 run', '  #2', 'Fabrikam Boards · 1 run', '  #3', 'Fabrikam Web · 1 run', '  #1'])
-  assert.equal(panel.findAll({ type: 'Text', text: 'Build Pipeline' }).length, 3)
+  assert.deepEqual(outline(), ['Fabrikam Web · 1 run', '  #1'])
+  assert.equal(panel.findAll({ type: 'Text', text: 'Build Pipeline' }).length, 1)
 })
 
 test('runs without a repository sit under their project before its repository groups', async () => {
@@ -1135,23 +1145,9 @@ test('runs without a repository sit under their project before its repository gr
   assert.deepEqual(outline(), ['Fabrikam Web · 2 repos · 4 runs', '  #4', '  #1', '  fabrikam-api · 1 run', '    #3', '  web-app · 1 run', '    #2'])
 })
 
-test('the project picker filters the runs, and the repository picker appears for a project with several repositories', async () => {
+test('the repository picker appears when the linked project has runs from several repositories, and filters the runs', async () => {
   await open(runsSnapshotOf({ runs: [runIn(1, WEB, WEB_APP), runIn(2, WEB, WEB_API), runIn(3, TOOLS, TOOLS_APP)] }))
-  assert.equal(projectSelect()?.props.labelHidden, true)
-  assert.deepEqual(optionsOf(projectSelect()), [
-    ['*', 'All projects'],
-    ['proj-tools', 'Contoso Tools'],
-    ['proj-web', 'Fabrikam Web']
-  ])
-  assert.equal(projectSelect()?.props.value, '*')
-  assert.equal(repoSelect(), null)
-
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
-  assert.deepEqual(outline(), ['Contoso Tools · web-app · 1 run', '  #3'])
-  assert.equal(repoSelect(), null)
-  assert.deepEqual(panel.persisted.plugin.runsPrefs, { contoso: { project: 'proj-tools', repo: null } })
-
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
+  assert.equal(projectSelect(), null)
   assert.equal(repoSelect()?.props.labelHidden, true)
   assert.deepEqual(optionsOf(repoSelect()), [
     ['*', 'All repos'],
@@ -1164,144 +1160,151 @@ test('the project picker filters the runs, and the repository picker appears for
   await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
   assert.equal(repoSelect()?.props.value, 'repo-api')
   assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 run', '  #2'])
-  assert.deepEqual(panel.persisted.plugin.runsPrefs, { contoso: { project: 'proj-web', repo: 'repo-api' } })
+  assert.deepEqual(panel.persisted.plugin.runsPrefs, { contoso: { repo: 'repo-api' } })
 
   await panel.select({ type: 'Select', label: 'Repository' }, '*')
-  assert.deepEqual(panel.persisted.plugin.runsPrefs, { contoso: { project: 'proj-web', repo: null } })
-  await panel.select({ type: 'Select', label: 'Project' }, '*')
+  assert.deepEqual(panel.persisted.plugin.runsPrefs, { contoso: { repo: null } })
+  assert.deepEqual(outline().filter(line => !line.startsWith(' ')), ['Fabrikam Web · 2 repos · 2 runs'])
+
+  await panel.post('runs.changed', runsSnapshotOf({ runs: [runIn(1, WEB, WEB_APP), runIn(3, TOOLS, TOOLS_APP)], updatedAt: NOW + 1 }))
   assert.equal(repoSelect(), null)
-  assert.deepEqual(outline().filter(line => !line.startsWith(' ')), ['Contoso Tools · web-app · 1 run', 'Fabrikam Web · 2 repos · 2 runs'])
+  assert.deepEqual(outline(), ['Fabrikam Web · web-app · 1 run', '  #1'])
 })
 
-test('the chosen project and repository survive a reload, per organisation', async () => {
+test('the chosen repository survives a reload, per organisation', async () => {
   const orgs = [org('contoso'), org('fabrikam')]
   const runs = [runIn(1, WEB, WEB_APP), runIn(2, WEB, WEB_API), runIn(3, TOOLS, TOOLS_APP)]
   await open(everywhere(runs), {}, { orgs })
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
   await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
 
   const reloaded = await reloadPanel(panel, orgs, { 'runs.snapshot': everywhere(runs) })
   panel = reloaded.panel
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()?.props.value], ['proj-web', 'repo-api'])
+  assert.equal(repoSelect()?.props.value, 'repo-api')
   assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 run', '  #2'])
 
-  await panel.select({ label: 'Organization' }, 'fabrikam')
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()], ['*', null])
-  assert.equal(outline().filter(line => !line.startsWith(' ')).length, 2)
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
+  await switchOrg(panel, 'fabrikam')
+  assert.equal(repoSelect()?.props.value, '*')
+  assert.deepEqual(outline().filter(line => !line.startsWith(' ')), ['Fabrikam Web · 2 repos · 2 runs'])
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web-app')
 
-  await panel.select({ label: 'Organization' }, 'contoso')
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()?.props.value], ['proj-web', 'repo-api'])
+  await switchOrg(panel, 'contoso')
+  assert.equal(repoSelect()?.props.value, 'repo-api')
   assert.deepEqual(panel.persisted.plugin.runsPrefs, {
-    contoso: { project: 'proj-web', repo: 'repo-api' },
-    fabrikam: { project: 'proj-tools', repo: null }
+    contoso: { repo: 'repo-api' },
+    fabrikam: { repo: 'repo-web-app' }
   })
 })
 
-test('a remembered project with nothing in it now shows All projects', async () => {
-  const remembered = { contoso: { project: 'proj-gone', repo: 'repo-gone' } }
-  await open(runsSnapshotOf({ runs: [runIn(1, WEB, WEB_APP), runIn(2, TOOLS, TOOLS_APP)] }), {}, { prefs: remembered })
-  assert.equal(projectSelect()?.props.value, '*')
-  assert.equal(repoSelect(), null)
-  assert.deepEqual(outline(), ['Contoso Tools · web-app · 1 run', '  #2', 'Fabrikam Web · web-app · 1 run', '  #1'])
+test('a remembered repository with nothing in it now shows All repos', async () => {
+  const remembered = { contoso: { repo: 'repo-gone' } }
+  await open(runsSnapshotOf({ runs: [runIn(1, WEB, WEB_APP), runIn(2, WEB, WEB_API), runIn(5, TOOLS, TOOLS_APP)] }), {}, { prefs: remembered })
+  assert.equal(repoSelect()?.props.value, '*')
+  assert.deepEqual(outline(), ['Fabrikam Web · 2 repos · 2 runs', '  fabrikam-api · 1 run', '    #2', '  web-app · 1 run', '    #1'])
   assert.equal(panel.find({ type: 'EmptyState' }), null)
   assert.deepEqual(panel.persisted.plugin.runsPrefs, remembered)
 
-  const archive = { projectId: 'proj-gone', projectName: 'Contoso Archive' }
-  const back = [runIn(1, WEB, WEB_APP), runIn(3, archive, { id: 'repo-gone', name: 'legacy-app' }), runIn(4, archive, { id: 'repo-other', name: 'legacy-api' })]
+  const back = [runIn(1, WEB, WEB_APP), runIn(3, WEB, { id: 'repo-gone', name: 'legacy-app' }), runIn(4, WEB, { id: 'repo-other', name: 'legacy-api' })]
   await panel.post('runs.changed', runsSnapshotOf({ runs: back, updatedAt: NOW + 1 }))
-  assert.deepEqual([projectSelect()?.props.value, repoSelect()?.props.value], ['proj-gone', 'repo-gone'])
-  assert.deepEqual(outline(), ['Contoso Archive · legacy-app · 1 run', '  #3'])
+  assert.equal(repoSelect()?.props.value, 'repo-gone')
+  assert.deepEqual(outline(), ['Fabrikam Web · legacy-app · 1 run', '  #3'])
 })
 
-test('a chosen project stays chosen across filters and shows Nothing here when the filter is empty', async () => {
-  const runs = [runIn(1, WEB, WEB_APP), runIn(2, TOOLS, TOOLS_APP, { mine: false, state: 'running', finishedAt: null })]
+test('a chosen repository stays chosen across filters and shows Nothing here when the filter is empty', async () => {
+  const runs = [
+    runIn(1, WEB, WEB_APP),
+    runIn(2, WEB, WEB_API, { mine: false, state: 'running', finishedAt: null }),
+    runIn(3, TOOLS, TOOLS_APP, { mine: false, state: 'running', finishedAt: null })
+  ]
   await open(runsSnapshotOf({ runs }))
-  const projects = optionsOf(projectSelect())
+  const repos = optionsOf(repoSelect())
   assert.deepEqual(
-    projects.map(([value]) => value),
-    ['*', 'proj-tools', 'proj-web']
+    repos.map(([value]) => value),
+    ['*', 'repo-api', 'repo-web-app']
   )
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
   const nothing = () => [panel.find({ type: 'EmptyState' })?.label, panel.find({ type: 'EmptyState' })?.props.description, ids()]
-  assert.deepEqual(nothing(), ['Nothing here for Contoso Tools', CHOOSE_ALL, []])
+  assert.deepEqual(nothing(), ['Nothing here for fabrikam-api', CHOOSE_ALL, []])
 
   await panel.press({ type: 'Button', text: 'Running' })
-  assert.deepEqual(outline(), ['Contoso Tools · web-app · 1 run [1 running]', '  #2'])
+  assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 run [1 running]', '  #2'])
   for (const label of ['Needs me', 'Failed']) {
     await panel.press({ type: 'Button', text: label })
-    assert.deepEqual(nothing(), ['Nothing here for Contoso Tools', CHOOSE_ALL, []], label)
-    assert.deepEqual(optionsOf(projectSelect()), projects, label)
-    assert.equal(projectSelect()?.props.value, 'proj-tools', label)
+    assert.deepEqual(nothing(), ['Nothing here for fabrikam-api', CHOOSE_ALL, []], label)
+    assert.deepEqual(optionsOf(repoSelect()), repos, label)
+    assert.equal(repoSelect()?.props.value, 'repo-api', label)
   }
-  await panel.select({ type: 'Select', label: 'Project' }, '*')
+  await panel.select({ type: 'Select', label: 'Repository' }, '*')
   assert.equal(panel.find({ type: 'EmptyState' })?.label, EMPTY.failed[0])
+  await panel.press({ type: 'Button', text: 'Running' })
+  assert.deepEqual(outline(), ['Fabrikam Web · fabrikam-api · 1 run [1 running]', '  #2'])
 })
 
-test('the cap applies after the project is chosen', async () => {
-  const web = Array.from({ length: 35 }, (_, index) => runIn(1000 + index, WEB, null, { finishedAt: NOW - (index + 1) * MINUTE }))
-  await open(runsSnapshotOf({ runs: [...web, runIn(2000, TOOLS, null), runIn(2001, TOOLS, null)] }))
+test('the cap counts only runs in the linked project and applies after the repository is chosen', async () => {
+  const web = Array.from({ length: 35 }, (_, index) => runIn(1000 + index, WEB, WEB_APP, { finishedAt: NOW - (index + 1) * MINUTE }))
+  const api = [runIn(2000, WEB, WEB_API), runIn(2001, WEB, WEB_API)]
+  const tools = Array.from({ length: 5 }, (_, index) => runIn(3000 + index, TOOLS, TOOLS_APP))
+  await open(runsSnapshotOf({ runs: [...web, ...api, ...tools] }))
   assert.equal(panel.find({ type: 'Text', text: 'Showing 30 of 37 runs.' })?.props.muted, true)
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-tools')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
   assert.deepEqual(ids(), [2001, 2000])
   assert.equal(panel.find({ type: 'Text', text: /^Showing/ }), null)
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-web')
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-web-app')
   assert.equal(ids().length, 30)
   assert.equal(panel.find({ type: 'Text', text: 'Showing 30 of 35 runs.' })?.props.muted, true)
 })
 
 test('a group header counts its runs and says when one needs you, else failed, else running', async () => {
-  const failed = (buildId: number, project: typeof WEB, over: Partial<RunSummary> = {}) =>
-    runIn(buildId, project, null, { state: 'failed', finishedAt: NOW - 10 * MINUTE, pipeline: { id: 100 + buildId, name: 'web-app-ci' }, ...over })
-  const running = (buildId: number, project: typeof WEB) =>
-    runIn(buildId, project, null, { state: 'running', finishedAt: null, pipeline: { id: 100 + buildId, name: 'web-app-ci' } })
-  const DATA = { projectId: 'proj-data', projectName: 'Fabrikam Data' }
+  type Repo = RunSummary['repository']
+  const failed = (buildId: number, repo: Repo, over: Partial<RunSummary> = {}) =>
+    runIn(buildId, WEB, repo, { state: 'failed', finishedAt: NOW - 10 * MINUTE, pipeline: { id: 100 + buildId, name: 'web-app-ci' }, ...over })
+  const running = (buildId: number, repo: Repo) =>
+    runIn(buildId, WEB, repo, { state: 'running', finishedAt: null, pipeline: { id: 100 + buildId, name: 'web-app-ci' } })
+  const TOOLS_REPO = { id: 'repo-tools', name: 'tools-app' }
+  const BOARDS_REPO = { id: 'repo-boards', name: 'boards-app' }
+  const DATA_REPO = { id: 'repo-data', name: 'data-jobs' }
   const runs = [
-    waitingRun(1, [approvalOf('ap-1', 1)], { pipeline: { id: 101, name: 'web-app-cd' } }),
-    failed(2, WEB),
-    running(3, WEB),
-    failed(4, TOOLS),
-    failed(5, TOOLS),
-    running(6, TOOLS),
-    runIn(7, TOOLS, null, { pipeline: { id: 107, name: 'web-app-ci' } }),
-    running(8, BOARDS),
-    runIn(9, BOARDS, null, { pipeline: { id: 109, name: 'web-app-ci' } }),
-    failed(10, DATA, { finishedAt: NOW - 3 * 24 * HOUR }),
-    runIn(11, DATA, null, { pipeline: { id: 111, name: 'web-app-ci' } }),
-    failed(13, DATA),
-    runIn(14, DATA, null, { mine: false, pipeline: { id: 113, name: 'web-app-ci' }, queuedAt: NOW }),
-    runIn(12, { projectId: 'proj-solo', projectName: 'Fabrikam Solo' }, null, { pipeline: { id: 112, name: 'web-app-ci' } })
+    waitingRun(1, [approvalOf('ap-1', 1)], { pipeline: { id: 101, name: 'web-app-cd' }, repository: WEB_APP }),
+    failed(2, WEB_APP),
+    running(3, WEB_APP),
+    failed(4, TOOLS_REPO),
+    failed(5, TOOLS_REPO),
+    running(6, TOOLS_REPO),
+    runIn(7, WEB, TOOLS_REPO, { pipeline: { id: 107, name: 'web-app-ci' } }),
+    running(8, BOARDS_REPO),
+    runIn(9, WEB, BOARDS_REPO, { pipeline: { id: 109, name: 'web-app-ci' } }),
+    failed(10, DATA_REPO, { finishedAt: NOW - 3 * 24 * HOUR }),
+    runIn(11, WEB, DATA_REPO, { pipeline: { id: 111, name: 'web-app-ci' } }),
+    failed(13, DATA_REPO),
+    runIn(14, WEB, DATA_REPO, { mine: false, pipeline: { id: 113, name: 'web-app-ci' }, queuedAt: NOW }),
+    runIn(12, WEB, { id: 'repo-solo', name: 'solo-app' }, { pipeline: { id: 112, name: 'web-app-ci' } }),
+    runIn(15, TOOLS, TOOLS_APP, { state: 'failed', finishedAt: NOW - 10 * MINUTE, pipeline: { id: 115, name: 'tools-ci' } })
   ]
   await open(runsSnapshotOf({ runs }))
   assert.deepEqual(groupHeaders(), [
-    ['Contoso Tools · 4 runs', '2 failed'],
-    ['Fabrikam Boards · 2 runs', '1 running'],
-    ['Fabrikam Data · 3 runs', undefined],
-    ['Fabrikam Solo · 1 run', undefined],
-    ['Fabrikam Web · 3 runs', '1 needs you']
+    ['Fabrikam Web · 5 repos · 13 runs', '1 needs you'],
+    ['boards-app · 2 runs', '1 running'],
+    ['data-jobs · 3 runs', undefined],
+    ['solo-app · 1 run', undefined],
+    ['tools-app · 4 runs', '2 failed'],
+    ['web-app · 3 runs', '1 needs you']
   ])
 })
 
 test('Collapse all and Expand all close and open every project and repository group', async () => {
   await open(runsSnapshotOf({ runs: [runIn(1, WEB, WEB_APP), runIn(2, WEB, WEB_API), runIn(3, TOOLS, TOOLS_APP)] }))
   assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 run', true],
     ['Fabrikam Web · 2 repos · 2 runs', true],
     ['fabrikam-api · 1 run', true],
     ['web-app · 1 run', true]
   ])
 
   await panel.press({ type: 'IconButton', label: 'Collapse all' })
-  assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 run', false],
-    ['Fabrikam Web · 2 repos · 2 runs', false]
-  ])
+  assert.deepEqual(groupStates(), [['Fabrikam Web · 2 repos · 2 runs', false]])
   assert.deepEqual((panel.persisted.plugin.folds as Record<string, unknown>)['contoso|pipelines'], { all: 'closed', open: [], closed: [] })
   assert.deepEqual(ids(), [])
 
   await panel.toggle({ type: 'Collapsible', label: 'Fabrikam Web · 2 repos · 2 runs' })
   assert.deepEqual(groupStates(), [
-    ['Contoso Tools · web-app · 1 run', false],
     ['Fabrikam Web · 2 repos · 2 runs', true],
     ['fabrikam-api · 1 run', false],
     ['web-app · 1 run', false]
@@ -1311,22 +1314,30 @@ test('Collapse all and Expand all close and open every project and repository gr
   await panel.press({ type: 'IconButton', label: 'Expand all' })
   assert.deepEqual(
     groupStates().map(([, open]) => open),
-    [true, true, true, true]
+    [true, true, true]
   )
-  assert.equal(ids().length, 3)
+  assert.equal(ids().length, 2)
 })
 
-test('a project name over 1 KiB is cut in the picker, the group header and the empty state', async () => {
-  const huge = { projectId: 'proj-huge', projectName: `${'Ωmega '.repeat(300)}`.trim() }
-  await open(runsSnapshotOf({ runs: [runIn(1, huge, null, { mine: false, state: 'running', finishedAt: null })] }))
+test('a project or repository name over 1 KiB is cut in the picker, the group headers and the empty state', async () => {
+  const name = `${'Ωmega '.repeat(300)}`.trim()
+  const huge = { projectId: 'proj-huge', projectName: name }
+  const boards = { ...huge, teamId: 'team-huge', teamName: 'Huge Team' }
+  const running = { mine: false, state: 'running', finishedAt: null } as const
+  await open(runsSnapshotOf({ runs: [runIn(1, huge, { id: 'repo-huge', name }, running), runIn(2, huge, { id: 'repo-small', name: 'small' }, running)] }), {}, {
+    orgs: [org('contoso', { boards })]
+  })
   const bytes = (text: unknown) => new TextEncoder().encode(String(text)).length
   await panel.press({ type: 'Button', text: 'Running' })
-  assert.ok(bytes(groupHeaders()[0][0]) <= 1024)
-  assert.ok(bytes(optionsOf(projectSelect())[1][1]) <= 1024)
+  assert.equal(groupHeaders().length, 3)
+  assert.ok(groupHeaders().every(([title]) => bytes(title) <= 1024))
+  assert.deepEqual(optionsOf(repoSelect()).map(([value]) => value), ['*', 'repo-small', 'repo-huge'])
+  assert.ok(bytes(optionsOf(repoSelect())[2][1]) <= 1024)
   await panel.press({ type: 'Button', text: 'Mine' })
   assert.equal(panel.find({ type: 'EmptyState' })?.label, EMPTY.mine[0])
-  await panel.select({ type: 'Select', label: 'Project' }, 'proj-huge')
-  assert.ok(bytes(panel.find({ type: 'EmptyState' })?.label) <= 1024)
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-huge')
+  const empty = panel.find({ type: 'EmptyState' })?.label
+  assert.ok(empty?.startsWith('Nothing here for Ωmega') && bytes(empty) <= 1024)
 })
 
 test('Actions shows one run\'s actions at a time, says when none apply, and Hide actions closes them', async () => {

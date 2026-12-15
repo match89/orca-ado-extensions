@@ -25,7 +25,11 @@ import type { RepoRecord } from './data/records'
 import { createPressure, paceOf } from './data/rate-limit'
 import { createSavedTables } from './data/saved-tables'
 import { NETWORK } from './messages'
+import { messageOf } from '../src/shared/messages'
 import { createNetwork, watchNetwork, type NetworkPorts } from './net/network'
+import { withLinkGuard } from './links/guard'
+import { registerLinkHandlers } from './links/handlers'
+import { createLinks, type Links } from './links/links'
 import { registerOrgHandlers } from './org-handlers'
 import { registerSprintHandlers } from './sprints/handlers'
 import { createRunActions } from './pipelines/actions'
@@ -146,6 +150,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   flushSaved = () =>
     within(persisted.flush(), FLUSH_WITHIN_MS, realClock).catch(() => log(`Saved data: not every view was written within ${FLUSH_WITHIN_MS} ms of shutting down.`))
   const savedTables = createSavedTables(entities, persisted)
+  let links: Links | null = null
   const connections = createConnections({
     store,
     secrets: orca.secrets,
@@ -168,6 +173,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     fetch: globalThis.fetch,
     post: orgs => {
       orca.panels.post('orgs.changed', { orgs })
+      void links?.reconcile(orgs).catch(error => log(`Couldn't apply the links: ${messageOf(error)}`))
       bar.setOrgs(orgs)
       boards.onOrgs(orgs)
       prs.onOrgs(orgs)
@@ -301,6 +307,20 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const gitPath = findExecutable('git', { pathEnv: process.env.PATH })
   const remoteSets = gitRemoteSets(runCommand, gitPath, Date.now)
   const remotes = adoRemotes(remoteSets)
+  const linkStore = createLinks({
+    store,
+    call,
+    remoteSets,
+    http,
+    connections,
+    post: state => {
+      orca.panels.post('links.changed', state)
+      void linkedAny()
+    },
+    log
+  })
+  links = linkStore
+  const linkedAny = async () => bar.setLinked((await linkStore.all()).length > 0)
   const arm = createArm(Date.now, { scheduler, changed: current => orca.panels.post('workspace.armChanged', current) })
   const openFileDeps: OpenFileDeps = {
     call,
@@ -309,7 +329,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     log,
     isFileInside: fileInside(fs)
   }
-  const host = withUserContext(orca)
+  const host = withLinkGuard(withUserContext(orca), linkStore)
   const uid = process.getuid?.() ?? -1
   const repoLists = new WeakMap<Table<RepoRecord[]>, CodeRepos>()
   const handbacks = await createHandbacks(store, Date.now)
@@ -357,6 +377,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
   host.panels.handle('plugin.ping', () => ({ version: manifest.version }))
   registerOrgHandlers(host, connections, http)
+  registerLinkHandlers(host, linkStore)
   registerWorkHandlers(host, { boards, http, call })
   registerSprintHandlers(host, { http, orgs: () => connections.list(), call })
   registerPrHandlers(host, { prs, actions: prActions })
@@ -393,6 +414,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerVisibilityHandler(host, { boards, prs, pipelines, runViews })
   orca.commands.register('status', async () =>
     statusText(await connections.list(), bar.counts(), network.notes(), org => metricsLines(metrics.report(org), pressure.state(org), Date.now())))
+  await linkStore.reconcile(await connections.list())
+  await linkedAny()
+  linkStore.focusChanged()
   const orgs = await connections.list()
   boards.onOrgs(orgs)
   prs.onOrgs(orgs)

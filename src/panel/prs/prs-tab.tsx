@@ -1,4 +1,5 @@
 import { Callout, List, ListItem, read, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { linkedProject } from '../state'
 import { teamAsked, teamName, type PrSnapshot, type PrSummary, type ReleaseSet } from '../../shared/prs'
 import { votePhrase } from '../../shared/reviews'
 import type { OrgStatus } from '../../shared/types'
@@ -91,8 +92,8 @@ function reviewLine(pr: PrSummary, { me, myTeams = [] }: PrSnapshot): string {
 function ToReview({ org, current, choices }: View): OrcaNode {
   const waiting = inScope(current.toReview, prPlaces, choices.scope)
   const reviewed = inScope(current.reviewed, prPlaces, choices.scope).slice(0, MAX_REVIEWED)
-  const total = choices.scope.project === null ? current.toReviewCount : waiting.length
-  if (total === 0 && waiting.length === 0 && reviewed.length === 0) {
+  const total = waiting.length
+  if (waiting.length === 0 && reviewed.length === 0) {
     return <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />
   }
   const shown = waiting.slice(0, MAX_TO_REVIEW)
@@ -135,9 +136,8 @@ function ToReview({ org, current, choices }: View): OrcaNode {
 }
 
 function reviewLabel({ current, choices }: View): string {
-  if (current.toReviewCount === 0) return 'To review'
-  if (choices.scope.project === null) return `To review · ${current.toReviewCount}`
-  return `To review · ${inScope(current.toReview, prPlaces, choices.scope).length} of ${current.toReviewCount}`
+  const count = inScope(current.toReview, prPlaces, choices.scope).length
+  return count === 0 ? 'To review' : `To review · ${count}`
 }
 
 function Toolbar({ view, shown }: { view: View; shown: PrsView }): OrcaNode {
@@ -188,7 +188,7 @@ export function PrsTab({ org }: { org: OrgStatus }): OrcaNode {
   }
   const prefs = read(prsPrefs) ?? {}
   const prsView = prsViewIn(prefs, org.org)
-  const view: View = { org: org.org, current, choices: choicesOf(everyPr(current), prPlaces, scopeIn(prefs, org.org)) }
+  const view: View = { org: org.org, current, choices: choicesOf(everyPr(current), prPlaces, scopeIn(prefs, org.org), linkedProject(org)) }
   const failure = read(notice)
   return (
     <Stack gap="md">

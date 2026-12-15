@@ -1,4 +1,5 @@
 import { defineCheck } from 'orca/testing'
+import type { LinkState } from '../shared/links'
 import type { OrgStatus } from '../shared/types'
 import type { StartRepos, WorkItemDetails, WorkSnapshot } from '../shared/work'
 import { approvalOf, MINUTE, NOW as RUN_NOW, runOf, runsSnapshotOf, stageOf, waitingRun } from './pipelines/fixtures'
@@ -22,6 +23,10 @@ function org(name: string, over: Partial<OrgStatus> = {}): OrgStatus {
     ...over
   }
 }
+
+const ORCA_PROJECT = { id: 'orca-web', name: 'web', path: '/repos/web' }
+const LINKED: LinkState = { status: 'linked', project: ORCA_PROJECT, link: { org: 'contoso', ...BOARDS } }
+const UNLINKED: LinkState = { status: 'unlinked', project: ORCA_PROJECT, suggestion: null }
 
 const NOW = 1_700_000_000_000
 const states = { columns: [], states: ['New', 'Active', 'Resolved', 'Closed'] }
@@ -164,10 +169,21 @@ const runsSnapshot = runsSnapshotOf({
 })
 
 export default defineCheck({
-  empty: { requests: { 'orgs.list': [] } },
-  'signing-in': { requests: { 'orgs.list': [org('contoso', { state: 'signing-in', account: null })] } },
+  empty: { requests: { 'orgs.list': [], 'links.state': UNLINKED } },
+  unlinked: {
+    requests: {
+      'orgs.list': [org('contoso')],
+      'links.state': { ...UNLINKED, suggestion: { org: 'contoso', projectName: 'Fabrikam Web', repo: 'web-app' } },
+      'ado.projects': [
+        { id: 'proj-web', name: 'Fabrikam Web' },
+        { id: 'proj-tools', name: 'Contoso Tools' }
+      ]
+    }
+  },
+  'signing-in': { requests: { 'orgs.list': [org('contoso', { state: 'signing-in', account: null })], 'links.state': LINKED } },
   'signing-in-microsoft': {
     requests: {
+      'links.state': LINKED,
       'orgs.list': [
         org('contoso', {
           method: 'entra',
@@ -180,9 +196,10 @@ export default defineCheck({
       ]
     }
   },
-  connected: { requests: { 'orgs.list': [org('contoso'), org('fabrikam')] } },
+  connected: { requests: { 'orgs.list': [org('contoso'), org('fabrikam')], 'links.state': LINKED } },
   work: {
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso', { boards: BOARDS })],
       'ui.visibility': { ok: true },
       'work.snapshot': workSnapshot
@@ -191,6 +208,7 @@ export default defineCheck({
   workLanes: {
     persisted: { plugin: { workViews: { [workViewKey('contoso', BOARDS)]: 'lanes' } } },
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso', { boards: BOARDS })],
       'ui.visibility': { ok: true },
       'work.snapshot': workLanesSnapshot
@@ -198,6 +216,7 @@ export default defineCheck({
   },
   workStart: {
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso', { boards: BOARDS })],
       'ui.visibility': { ok: true },
       'work.snapshot': () => {
@@ -212,14 +231,16 @@ export default defineCheck({
   prs: {
     persisted: { workspace: { tab: 'prs' } },
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso')],
       'ui.visibility': { ok: true },
       'prs.snapshot': prsSnapshot
     }
   },
   prsToReview: {
-    persisted: { plugin: { prsPrefs: { contoso: { project: null, repo: null, view: 'review' } } }, workspace: { tab: 'prs' } },
+    persisted: { plugin: { prsPrefs: { contoso: { project: 'proj-web', repo: null, view: 'review' } } }, workspace: { tab: 'prs' } },
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso')],
       'ui.visibility': { ok: true },
       'prs.snapshot': prsSnapshot
@@ -228,6 +249,7 @@ export default defineCheck({
   review: {
     persisted: { workspace: { tab: 'prs', openReview: OPEN_REVIEW } },
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso')],
       'ui.visibility': { ok: true },
       'prs.snapshot': prsSnapshot,
@@ -237,6 +259,7 @@ export default defineCheck({
   pipelines: {
     persisted: { workspace: { tab: 'pipelines' } },
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso')],
       'ui.visibility': { ok: true },
       'runs.snapshot': runsSnapshot
@@ -245,6 +268,7 @@ export default defineCheck({
   wiki: {
     persisted: { workspace: { tab: 'wiki', wikiPage: OPEN_PAGE } },
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso')],
       'ui.visibility': { ok: true },
       'wiki.list': [PROJECT_WIKI],
@@ -256,6 +280,7 @@ export default defineCheck({
   wikiTree: {
     persisted: { plugin: { wikiExpanded: { 'contoso|wiki-project': ['/Runbooks'] } }, workspace: { tab: 'wiki' } },
     requests: {
+      'links.state': LINKED,
       'orgs.list': [org('contoso')],
       'ui.visibility': { ok: true },
       'wiki.list': [PROJECT_WIKI],
@@ -265,6 +290,7 @@ export default defineCheck({
   },
   mismatch: {
     requests: {
+      'links.state': LINKED,
       'orgs.list': [
         org('contoso', {
           state: 'mismatch',

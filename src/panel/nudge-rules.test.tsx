@@ -1,7 +1,7 @@
 import { afterEach, assert, hostError, test, type MockRequests, type TestPanel } from 'orca/testing'
 import type { OrgStatus } from '../shared/types'
 import { NO_FAMILIES, type WorkSnapshot } from '../shared/work'
-import { closeCleanly, mountPanel, optionValuesOf, org, PROJECTS, requestsTo, SETTINGS } from './test-support'
+import { closeCleanly, mountPanel, optionValuesOf, org, PROJECTS, requestsTo, SETTINGS, switchOrg } from './test-support'
 
 let panel: TestPanel
 
@@ -140,19 +140,6 @@ test('empty branch rows are not saved', async () => {
   assert.equal(panel.valueOf(branches()[0]), 'uat')
 })
 
-test('Suggest moves only shows when the org has a boards team', async () => {
-  const host = await open([org('contoso')], ruleRequests().requests)
-  await panel.press(SETTINGS)
-  assert.equal(panel.find(SUGGEST_MOVES), null)
-
-  await panel.post('orgs.changed', { orgs: [org('contoso', { boards: OPS })] })
-  assert.equal(panel.find(SUGGEST_MOVES)?.props?.title, 'Suggest moves')
-
-  await panel.post('orgs.changed', { orgs: [org('contoso')] })
-  assert.equal(panel.find(SUGGEST_MOVES), null)
-  assert.deepEqual(requestsTo(host, 'work.nudgeRules'), [])
-})
-
 test('a failed save shows the message in a danger callout and keeps the edits', async () => {
   const rules = ruleRequests([{ branch: 'uat', column: 'Resolved' }])
   let refuse = true
@@ -226,11 +213,11 @@ test('at most 20 rules can be added', async () => {
   assert.equal(panel.find({ text: 'Add rule' })?.disabled, false)
 })
 
-test('changing the boards team closes Suggest moves and loads that team\'s rules next time', async () => {
+test('changing the linked team closes Suggest moves and loads that team\'s rules next time', async () => {
   const { host } = await openRules([{ branch: 'uat', column: 'Resolved' }])
   assert.equal(branches().length, 1)
 
-  await panel.post('orgs.changed', { orgs: [org('contoso', { boards: ALPHA })] })
+  await switchOrg(panel, 'contoso', ALPHA)
   assert.equal(panel.find(SUGGEST_MOVES)?.props?.open, false)
   assert.equal(branches().length, 0)
 
@@ -305,7 +292,7 @@ test('settings for another org open with Suggest moves closed and empty', async 
   assert.deepEqual(branchValues(), ['uat'])
 
   await panel.press({ text: 'Back' })
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam', ALPHA)
   await panel.press(SETTINGS)
   assert.equal(panel.find(SUGGEST_MOVES)?.props?.open, false)
   assert.equal(branches().length, 0)
@@ -377,7 +364,7 @@ async function staleSave(finishStale: (held: ReturnType<typeof deferred<Held>>) 
   await during(panel.press({ text: 'Save rules' }))
   assert.ok(savingRules())
 
-  await during(panel.post('orgs.changed', { orgs: [org('contoso', { boards: ALPHA })] }))
+  await during(switchOrg(panel, 'contoso', ALPHA))
   await during(panel.toggle(SUGGEST_MOVES))
   await during(panel.press({ text: 'Save rules' }))
   assert.equal(started, 2)

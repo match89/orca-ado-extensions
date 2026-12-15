@@ -1,13 +1,11 @@
 import { Badge, Button, Callout, EmptyState, read, Row, Skeleton, Stack, Text, type OrcaNode } from 'orca'
 import { MAX_CHIPS } from '../../shared/chips'
-import { NO_BOARDS } from '../../shared/messages'
 import type { BoardsTarget, OrgStatus } from '../../shared/types'
 import type { WorkSnapshot } from '../../shared/work'
 import { showMore } from '../copy'
 import { isFoldOpen } from '../folds'
 import { Group } from '../group'
 import { cutLabel } from '../label'
-import { openSettings } from '../org-settings'
 import { chooseWorkView, workViewIn, workViewKey, workViews, type WorkView } from '../prefs'
 import { LoadFailure } from '../snapshot-parts'
 import { foldActions, Segmented, TabToolbar, type ToolAction } from '../toolbar'
@@ -236,14 +234,7 @@ function Groups({ org, current, view }: { org: string; current: WorkSnapshot; vi
 }
 
 export function WorkTab({ org }: { org: OrgStatus }): OrcaNode {
-  if (!org.boards) {
-    return (
-      <EmptyState title={NO_BOARDS}>
-        <Button onPress={() => openSettings(org)}>Open settings</Button>
-      </EmptyState>
-    )
-  }
-  if (showsItemDetails(org, 'work')) return null
+  if (!org.boards || showsItemDetails(org, 'work')) return null
   const stored = read(snapshot)
   const current = stored?.org === org.org ? stored : null
   const status = read(load)

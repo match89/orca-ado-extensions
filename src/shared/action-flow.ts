@@ -118,7 +118,6 @@ export function linksLine(ids: number[]): string {
 
 export const SETUP_LABELS = {
   tab: 'Actions',
-  project: 'Project',
   run: 'Set up actions',
   update: 'Update setup with these changes',
   markSeen: 'Mark as seen',
@@ -128,7 +127,6 @@ export const SETUP_LABELS = {
   files: 'Action files',
   noFiles: 'No action files yet. Set up actions to have an agent propose some.',
   loading: 'Reading the project…',
-  noProjects: "No Orca project here has an Azure DevOps remote in this organization. Add the repository to Orca as a project, then set up its actions.",
   runHint: 'An agent looks at the project, its agents and skills, and this organization, then proposes action files for you to check and write.',
   trustNote: "Trusting remembers this file's exact content. If the file changes, you'll be asked again.",
   instructions: 'Instructions files'

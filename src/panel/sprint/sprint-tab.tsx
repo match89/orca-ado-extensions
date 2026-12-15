@@ -6,7 +6,7 @@ import { LoadFailure } from '../snapshot-parts'
 import { openDetails, showsItemDetails } from '../work/item-details'
 import { cutTitle, typeIcon } from '../work/plan'
 import { dateRange, planSprint, type SprintGroup } from './plan'
-import { chooseProject, chooseSprint, chooseTeam, chosenSprint, currentSprint, items, itemsLoad, notice, openSprintBoard, projects, refreshSprint, resetTarget, sprints, sprintsLoad, sprintTargets, targetOf, teams } from './state'
+import { chooseSprint, chooseTeam, chosenSprint, currentSprint, items, itemsLoad, notice, openSprintBoard, refreshSprint, resetTarget, sprints, sprintsLoad, sprintTargets, targetOf, teams } from './state'
 
 const TIME_FRAME: Record<Sprint['timeFrame'], string> = { past: 'Past', current: 'Current', future: 'Upcoming' }
 
@@ -16,7 +16,6 @@ function sprintLabel(sprint: Sprint): string {
 
 function Pickers({ org }: { org: OrgStatus }): OrcaNode {
   const target = targetOf(org)
-  const projectList = read(projects)
   const teamList = read(teams)
   const remembered = read(sprintTargets)[org.org] !== undefined
   const active = currentSprint()
@@ -24,15 +23,6 @@ function Pickers({ org }: { org: OrgStatus }): OrcaNode {
   return (
     <Stack gap="xs">
       <Row gap="xs" align="center" wrap>
-        {projectList.length > 0 && target ? (
-          <Select
-            label="Project"
-            labelHidden
-            value={target.projectId}
-            options={projectList.map(project => ({ value: project.id, label: cutLabel(project.name) }))}
-            onChange={value => void chooseProject(org, value)}
-          />
-        ) : null}
         {teamList.length > 0 && target ? (
           <Select
             label="Team"

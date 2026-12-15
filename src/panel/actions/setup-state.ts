@@ -1,6 +1,6 @@
 import { atom, plugin, read, set } from 'orca'
 import { actionNotice, SETUP_LABELS } from '../../shared/action-flow'
-import type { ActionFileRow, ActionFileText, SetupOverview, SetupProject } from '../../shared/setup'
+import type { ActionFileRow, ActionFileText, SetupOverview } from '../../shared/setup'
 import type { StartNotice } from '../../shared/start-flow'
 import { LONG_WAIT, messageOf } from '../state'
 import { reloadHandbacks } from './handback-section'
@@ -9,10 +9,8 @@ export type Loaded<T> = { status: 'loading' } | { status: 'ready'; value: T } | 
 
 export interface Review { row: ActionFileRow; file: ActionFileText }
 
-// Per org, then per `org:projectId`; tickets keep a late reply off a newer one.
-export const projects = atom<Record<string, Loaded<SetupProject[]>>>({})
+// Per `org:projectId`; tickets keep a late reply off a newer one.
 export const overviews = atom<Record<string, Loaded<SetupOverview>>>({})
-export const chosen = atom<string | null>('setupProject', null, { persist: 'workspace' })
 export const busy = atom(false)
 export const notice = atom<StartNotice | null>(null)
 export const reviewing = atom<Review | null>(null)
@@ -24,37 +22,10 @@ export function overviewKey(org: string, projectId: string): string {
   return `${org}:${projectId}`
 }
 
-/** The project shown: the one chosen, while it is listed, else the first. */
-export function shownProject(list: readonly SetupProject[]): SetupProject | null {
-  return list.find(each => each.projectId === read(chosen)) ?? list[0] ?? null
-}
-
-/** The count on the tab: changes of the project shown, once its overview was read. */
-export function changeCount(org: string): number {
-  const listed = read(projects)[org]
-  const project = listed?.status === 'ready' ? shownProject(listed.value) : null
-  const overview = project ? read(overviews)[overviewKey(org, project.projectId)] : undefined
+/** The count on the tab: changes of the linked Orca project, once its overview was read. */
+export function changeCount(org: string, projectId: string): number {
+  const overview = read(overviews)[overviewKey(org, projectId)]
   return overview?.status === 'ready' ? overview.value.changes.length : 0
-}
-
-export function loadProjectsWhenNew(org: string): void {
-  if (read(projects)[org] || tickets.has(`projects:${org}`)) return
-  tickets.set(`projects:${org}`, 0)
-  void Promise.resolve().then(() => loadProjects(org))
-}
-
-export async function loadProjects(org: string): Promise<void> {
-  const key = `projects:${org}`
-  const mine = ++ticket
-  tickets.set(key, mine)
-  set(projects, { ...read(projects), [org]: { status: 'loading' } })
-  let loaded: Loaded<SetupProject[]>
-  try {
-    loaded = { status: 'ready', value: await plugin.request('setup.projects', { org }) }
-  } catch (error) {
-    loaded = { status: 'failed', message: messageOf(error) }
-  }
-  if (tickets.get(key) === mine) set(projects, { ...read(projects), [org]: loaded })
 }
 
 export function loadOverviewWhenNew(org: string, projectId: string): void {
@@ -80,12 +51,6 @@ export async function loadOverview(org: string, projectId: string): Promise<void
   if (tickets.get(key) === mine) set(overviews, { ...read(overviews), [key]: loaded })
   // A draft the setup agent wrote shows up with the overview.
   reloadHandbacks({ kind: 'project', org, projectId })
-}
-
-export function chooseProject(projectId: string): void {
-  set(chosen, projectId)
-  set(notice, null)
-  set(reviewing, null)
 }
 
 async function work(run: () => Promise<StartNotice | null>, after: () => Promise<void>): Promise<void> {
@@ -141,7 +106,6 @@ export function trustReviewed(org: string, projectId: string, { file }: Review):
 
 export function forgetSetup(): void {
   tickets.clear()
-  set(projects, {})
   set(overviews, {})
   set(notice, null)
   set(reviewing, null)

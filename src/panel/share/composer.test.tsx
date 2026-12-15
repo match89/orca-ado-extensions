@@ -10,7 +10,7 @@ import type { Channel, SharePrefsView, ShareRequest, ShareResult } from '../../s
 import type { Identity, OrgStatus } from '../../shared/types'
 import { approvalOf, runsSnapshotOf, waitingRun } from '../pipelines/fixtures'
 import { NOW, prOf, reviewerOf, setOf, snapshotOf } from '../prs/fixtures'
-import { closeCleanly, mountPanel, org, requestsTo, type TestHost } from '../test-support'
+import { closeCleanly, mountPanel, org, requestsTo, type TestHost, switchOrg } from '../test-support'
 
 let panel: TestPanel
 
@@ -533,10 +533,10 @@ test('the Teams hint shows only in the first composer of a session, and Back ret
 test('the composer closes when the active org changes', async () => {
   await share({}, { orgs: [org('contoso'), org('fabrikam')] })
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
-  await panel.select({ label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.equal(panel.findAll({ type: 'Button', text: 'Share…' }).length, 1)
-  await panel.select({ label: 'Organization' }, 'contoso')
+  await switchOrg(panel, 'contoso')
   assert.equal(panel.find({ type: 'Heading' }), null)
 })
 

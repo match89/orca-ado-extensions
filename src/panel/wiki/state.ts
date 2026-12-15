@@ -68,6 +68,8 @@ const outcomes = atom<Record<string, Outcome>>({})
 const confirms = atom<Record<string, Confirm>>({})
 const running = atom<string[]>([])
 const source = atom<string | null>(null)
+// The linked project; wikis and drafts of other projects stay hidden.
+const sourceProject = atom<string | null>(null)
 
 const epochs = { wikis: 0, drafts: 0, tree: 0, search: 0, page: 0, bulk: 0 }
 const levelLoads = new Set<string>()
@@ -306,7 +308,7 @@ async function loadWikis(org: string): Promise<void> {
   try {
     const list = await plugin.request('wiki.list', { org })
     if (epochs.wikis !== mine) return
-    set(wikis, list)
+    set(wikis, list.filter(wiki => wiki.projectId === read(sourceProject)))
     set(wikisLoad, { status: 'ready' })
     startTree()
   } catch (error) {
@@ -320,7 +322,7 @@ async function loadDrafts(org: string): Promise<void> {
   try {
     const list = await plugin.request('wiki.drafts', { org })
     if (epochs.drafts !== mine) return
-    set(drafts, list)
+    set(drafts, list.filter(draft => draft.projectId === read(sourceProject)))
     set(draftsLoad, { status: 'ready' })
   } catch (error) {
     if (epochs.drafts === mine) set(draftsLoad, { status: 'failed', message: messageOf(error) })
@@ -378,10 +380,11 @@ function resetAll(org: string): void {
   set(running, [])
 }
 
-export function syncWiki(org: string | null): void {
+export function syncWiki(org: string | null, projectId: string | null): void {
   void Promise.resolve().then(() => {
-    if (org === null || read(source) === org) return
+    if (org === null || (read(source) === org && read(sourceProject) === projectId)) return
     set(source, org)
+    set(sourceProject, projectId)
     resetAll(org)
   })
 }

@@ -4,7 +4,7 @@
 
 ## The Wiki tab
 
-Open the Azure DevOps panel and choose **Wiki**. It lists the project wikis and the published code wikis in the organisation. With more than one, a **Wiki** picker shows `name · project`, and your choice is remembered for each organisation.
+Open the Azure DevOps panel and choose **Wiki**. It lists the project wiki and the published code wikis of the linked Azure DevOps project, and only that project's drafts. With more than one, a **Wiki** picker shows `name · project`, and your choice is remembered for each organisation.
 
 ### Reading
 

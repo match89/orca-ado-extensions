@@ -118,11 +118,6 @@ async function deskOf(dir: string) {
   }
 }
 
-test('only local, shown projects with a remote in the org are listed', () =>
-  setup(async ({ w }) => {
-    assert.deepEqual(await w.request('setup.projects', { org: 'contoso' }), [{ projectId: 'p1', name: 'Web', repos: ['Fabrikam/web'] }])
-  }))
-
 test('the overview lists action files, what was found, and what needs a look', () =>
   setup(async ({ overview }) => {
     const seen = await overview()

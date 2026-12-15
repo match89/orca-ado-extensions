@@ -83,9 +83,13 @@ export const NOT_ON_WINDOWS = "Cloning a repository from an item isn't supported
 export const ONLY_MAC_AND_LINUX = 'Cloning a repository from an item works on macOS and Linux only for now.'
 export const ONLY_BASH_AND_ZSH = 'Cloning a repository from an item works with the bash and zsh shells only for now.'
 export const SETTINGS_READ_FAILED = "Couldn't read settings; keeping the previous values."
-export const BOARDS_TEAM_GONE = 'That project or team no longer exists.'
-export const NO_CODE_PROJECTS = 'Pick at least one project, or choose all projects.'
-export const CODE_PROJECTS_GONE = 'One or more projects no longer exist.'
+export const LINK_PROJECT_GONE = "That Azure DevOps project doesn't exist, or you can't see it."
+export const LINK_TEAM_GONE = "That team doesn't exist anymore. Pick another."
+export const LINK_ORCA_PROJECT_GONE = "That Orca project isn't open in Orca anymore."
+export const NOT_LINKED = "No Orca project is linked to this file's Azure DevOps project. Link one in the Azure DevOps panel first."
+export function linkNotSignedIn(org: string): string {
+  return `Sign in to ${org} first.`
+}
 export const FIND_PEOPLE_NEEDS_ACCESS = 'Finding people needs Graph (Read) and Identity (Read) access.'
 export const PRS_TRIMMED = 'Showing the newest pull requests only.'
 export const PRS_NEED_CODE_READ = 'Pull requests need Code (Read) access.'

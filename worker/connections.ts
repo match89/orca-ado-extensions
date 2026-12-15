@@ -594,7 +594,7 @@ export function createConnections(deps: ConnectionsDeps): Connections {
 
   function draftError(parsed: { org: string; url: string } | null, method: ConnectionMethod, message: string): OrgStatus {
     const existing = parsed ? find(parsed.org) : undefined
-    const cfg: OrgConfig = existing ?? { org: parsed?.org ?? '', url: parsed?.url ?? '', tenantId: null, method, pinned: null, boards: null, codeProjects: 'all' }
+    const cfg: OrgConfig = existing ?? { org: parsed?.org ?? '', url: parsed?.url ?? '', tenantId: null, method, pinned: null, boards: null, codeProjects: [] }
     return statusOf({ ...cfg, method }, true, { state: 'error', message })
   }
 
@@ -615,7 +615,7 @@ export function createConnections(deps: ConnectionsDeps): Connections {
       cfg.tenantId = tenantId ?? cfg.tenantId
       cfg.method = method
     } else {
-      cfg = { ...parsed, tenantId, method, pinned: null, boards: null, codeProjects: 'all' }
+      cfg = { ...parsed, tenantId, method, pinned: null, boards: null, codeProjects: [] }
       orgs.push(cfg)
     }
     const attempt = startAttempt(cfg.org, registered)

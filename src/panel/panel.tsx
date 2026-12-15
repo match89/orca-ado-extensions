@@ -11,7 +11,6 @@ import {
   plugin,
   read,
   Row,
-  Select,
   set,
   Skeleton,
   Spinner,
@@ -23,11 +22,13 @@ import {
   type PanelContext
 } from 'orca'
 import { setupTabLabel } from '../shared/action-flow'
+import type { Link } from '../shared/links'
 import type { OrgState, OrgStatus } from '../shared/types'
 import { acceptArm } from './arm'
-import { OrgSettings, cancelSignIn, openSettings, settingsOrg, signOut, syncSettings } from './org-settings'
+import { OrgSettings, cancelSignIn, openSettings, signOut, syncSettings } from './org-settings'
+import { acceptLinkState, LinkError, LinkScreen, loadLinkState, unlink } from './link'
 import { Setup, connecting, openSetup, openSignIn, reconnect, showConnectFailure, signInNotice, syncSignIn } from './setup'
-import { TABS, actionError, activeOrg, busy, currentOrg, isTab, listing, messageOf, orgs, tab, view } from './state'
+import { TABS, actionError, busy, currentOrg, isTab, linkOf, linkState, listing, messageOf, orgs, tab, view } from './state'
 import { PipelinesTab } from './pipelines/pipelines-tab'
 import { acceptRuns, hidePipelines, syncPipelines } from './pipelines/state'
 import { PrsTab } from './prs/prs-tab'
@@ -92,10 +93,14 @@ export function setup(ctx: PanelContext): () => void {
     plugin.on('orgs.changed', payload => {
       set(orgs, payload.orgs)
       set(listing, { status: 'ready' })
-      syncSettings(payload.orgs)
+      syncSettings()
       syncSignIn(payload.orgs)
     }),
     plugin.on('orgs.connectFailed', showConnectFailure),
+    plugin.on('links.changed', state => {
+      acceptLinkState(state)
+      syncSettings()
+    }),
     plugin.on('work.changed', acceptChange),
     plugin.on('prs.changed', acceptPrs),
     plugin.on('runs.changed', acceptRuns),
@@ -105,6 +110,7 @@ export function setup(ctx: PanelContext): () => void {
     plugin.on('actions.handbackChanged', reloadHandbacks)
   )
   void loadOrgs()
+  void loadLinkState()
   return () => {
     hideWork()
     hidePrs()
@@ -117,18 +123,19 @@ export function setup(ctx: PanelContext): () => void {
 
 export function TabBody(props: { tab: string }): OrcaNode {
   if (read(tab) !== props.tab) return null
-  const org = currentOrg(read(orgs), read(activeOrg))
+  const org = currentOrg(read(orgs), read(linkState))
   if (org && props.tab === 'work') return <WorkTab org={org} />
   if (org && props.tab === 'sprint') return <SprintTab org={org} />
   if (org && props.tab === 'pipelines') return <PipelinesTab org={org} />
   if (org && props.tab === 'prs') return <PrsTab org={org} />
-  if (org && props.tab === 'actions') return <ActionsTab org={org.org} />
+  const state = read(linkState)
+  if (org && props.tab === 'actions' && state?.status === 'linked') return <ActionsTab org={org.org} project={state.project} />
   return null
 }
 
 function actionsLabel(): string {
-  const org = currentOrg(read(orgs), read(activeOrg))
-  return setupTabLabel(org ? changeCount(org.org) : 0)
+  const state = read(linkState)
+  return setupTabLabel(state?.status === 'linked' ? changeCount(state.link.org, state.project.id) : 0)
 }
 
 function Workspace(): OrcaNode {
@@ -207,31 +214,19 @@ function HubBody({ org }: { org: OrgStatus }): OrcaNode {
   }
 }
 
-function Header({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): OrcaNode {
+function Header({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" gap="sm">
-        {all.length > 1 ? (
-          <Box grow shrink minWidth={0}>
-            <Select
-              label="Organization"
-              labelHidden
-              value={org.org}
-              options={all.map(item => ({ value: item.org, label: item.org }))}
-              onChange={value => set(activeOrg, value)}
-            />
-          </Box>
-        ) : (
-          <Text weight="semibold" truncate>
-            {org.org}
-          </Text>
-        )}
-        <Row gap="xs" align="center">
-          <IconButton icon="add" label="Add organization" variant="ghost" size="sm" onPress={openSetup} />
-          <IconButton icon="settings" label="Organization settings" variant="ghost" size="sm" onPress={() => openSettings(org)} />
-        </Row>
+        <Text weight="semibold" truncate>
+          {`${current.org} / ${current.projectName}`}
+        </Text>
+        <IconButton icon="settings" label="Azure DevOps settings" variant="ghost" size="sm" onPress={() => openSettings(org)} />
       </Row>
       <Row gap="sm" align="center" wrap>
+        <Text muted size="sm" truncate>
+          {current.teamName}
+        </Text>
         {org.account ? (
           <Text muted size="sm" truncate>
             {org.state === 'connected' ? `signed in as ${org.account.uniqueName}` : `pinned to ${org.account.uniqueName}`}
@@ -243,15 +238,15 @@ function Header({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): Or
   )
 }
 
-function Hub({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): OrcaNode {
+function Hub({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
   const error = read(actionError)
-  const current = read(tab)
-  const details = org.state === 'connected' && showsItemDetails(org, current)
-  if (details || (org.state === 'connected' && current === 'wiki')) {
+  const tabNow = read(tab)
+  const details = org.state === 'connected' && showsItemDetails(org, tabNow)
+  if (details || (org.state === 'connected' && tabNow === 'wiki')) {
     // Outside Tabs and as tall as the panel, so only their body scrolls, under their header.
     return (
       <Box height="100%" gap="md">
-        <Header org={org} all={all} />
+        <Header org={org} current={current} />
         {error ? <Callout tone="danger">{error}</Callout> : null}
         <Workspace />
         {details ? <ItemDetails org={org.org} /> : <WikiTab org={org} />}
@@ -260,9 +255,28 @@ function Hub({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): OrcaN
   }
   return (
     <Stack gap="md">
-      <Header org={org} all={all} />
+      <Header org={org} current={current} />
       {error ? <Callout tone="danger">{error}</Callout> : null}
       <HubBody org={org} />
+    </Stack>
+  )
+}
+
+// Linked to an organization this Orca isn't signed in to, for example after Remove organization.
+function SignInToLinked({ current, projectId }: { current: Link; projectId: string }): OrcaNode {
+  const error = read(actionError)
+  return (
+    <Stack gap="md">
+      <Text weight="semibold">{`${current.org} / ${current.projectName}`}</Text>
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+      <LinkError />
+      <Callout tone="neutral">{`Sign in to ${current.org} to work with ${current.projectName}.`}</Callout>
+      <Row gap="sm" wrap>
+        <Button onPress={() => openSetup(`https://dev.azure.com/${current.org}`)}>{`Sign in to ${current.org}`}</Button>
+        <Button variant="outline" onPress={() => void unlink(projectId)}>
+          Unlink
+        </Button>
+      </Row>
     </Stack>
   )
 }
@@ -270,9 +284,11 @@ function Hub({ org, all }: { org: OrgStatus; all: readonly OrgStatus[] }): OrcaN
 export default function Panel(): OrcaNode {
   const loaded = read(listing)
   const all = read(orgs)
-  const org = currentOrg(all, read(activeOrg))
+  const state = read(linkState)
+  const current = linkOf(state)
+  const org = currentOrg(all, state)
   const shown = read(view)
-  const editing = shown === 'settings' ? all.find(item => item.org === read(settingsOrg)) : undefined
+  const editing = shown === 'settings' && org !== null
   const onScreen = loaded.status === 'ready' && shown !== 'setup' && !editing
   syncWork(org, onScreen)
   syncSprint(org, onScreen)
@@ -280,8 +296,8 @@ export default function Panel(): OrcaNode {
   syncPipelines(org, onScreen)
   syncShare(org?.org ?? null)
   syncReview(loaded.status === 'ready' && org?.state === 'connected' ? org.org : null)
-  syncWiki(loaded.status === 'ready' && org?.state === 'connected' ? org.org : null)
-  if (loaded.status === 'loading') return <Skeleton lines={3} label="Loading organizations" />
+  syncWiki(loaded.status === 'ready' && org?.state === 'connected' ? org.org : null, current?.projectId ?? null)
+  if (loaded.status === 'loading' || state === null) return <Skeleton lines={3} label="Loading Azure DevOps" />
   if (loaded.status === 'failed') {
     return (
       <Stack gap="md">
@@ -290,7 +306,25 @@ export default function Panel(): OrcaNode {
       </Stack>
     )
   }
-  if (!org || shown === 'setup') return <Setup />
-  if (editing) return <OrgSettings org={editing} />
-  return <Hub org={org} all={all} />
+  if (shown === 'setup') return <Setup />
+  if (state.status !== 'linked' || !current) {
+    // The link picker lists connected orgs only, so a sign-in under way shows here until it finishes.
+    const signingIn = all.find(each => each.state === 'signing-in')
+    const failed = read(actionError)
+    return (
+      <Stack gap="md">
+        {failed ? <Callout tone="danger">{failed}</Callout> : null}
+        {signingIn ? (
+          <Stack gap="sm">
+            <Text weight="semibold">{`Signing in to ${signingIn.org}`}</Text>
+            <SigningIn org={signingIn} />
+          </Stack>
+        ) : null}
+        <LinkScreen state={state} all={all} />
+      </Stack>
+    )
+  }
+  if (!org) return <SignInToLinked current={current} projectId={state.project.id} />
+  if (editing) return <OrgSettings org={org} project={state.project} current={current} />
+  return <Hub org={org} current={current} />
 }

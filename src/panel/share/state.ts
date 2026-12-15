@@ -4,7 +4,7 @@ import { MAX_SHARE_ITEMS, MAX_SHARE_PEOPLE } from '../../shared/share/limits'
 import { buildMessage } from '../../shared/share/message'
 import type { Channel, Person, ShareDestination, ShareItem, ShareKind, ShareMessage, SharePrefsView, ShareResult } from '../../shared/share/types'
 import type { Identity } from '../../shared/types'
-import { activeOrg, currentOrg, orgs } from '../state'
+import { currentOrg, linkState, orgs } from '../state'
 import { forgetSearches } from './people-search'
 
 export interface ComposerItem {
@@ -93,7 +93,7 @@ export function shareView(host: ShareHost): ShareView {
   if (read(viewHost) !== host) return 'none'
   const shown = read(view)
   if (shown !== 'composer') return shown
-  return read(composer)?.org === currentOrg(read(orgs), read(activeOrg))?.org ? 'composer' : 'none'
+  return read(composer)?.org === currentOrg(read(orgs), read(linkState))?.org ? 'composer' : 'none'
 }
 
 export function syncShare(org: string | null): void {

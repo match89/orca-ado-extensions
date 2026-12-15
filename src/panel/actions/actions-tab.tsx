@@ -5,7 +5,6 @@ import {
   CodeView,
   Collapsible,
   Row,
-  Select,
   Skeleton,
   Stack,
   Text,
@@ -27,19 +26,14 @@ import { HandbackSection } from "./handback-section";
 import { messageOf } from "../state";
 import {
   busy,
-  chooseProject,
   loadOverview,
   loadOverviewWhenNew,
-  loadProjects,
-  loadProjectsWhenNew,
   markSeen,
   notice,
   overviewKey,
   overviews,
-  projects,
   reviewing,
   runSetup,
-  shownProject,
   startReview,
   trustReviewed,
   type Review,
@@ -334,40 +328,19 @@ function Failed({
   );
 }
 
-/** Each Orca project's action files, what changed since setup last ran, and the setup agent's proposals. */
-export function ActionsTab({ org }: { org: string }): OrcaNode {
-  loadProjectsWhenNew(org);
-  const listed = read(projects)[org];
-  if (!listed || listed.status === "loading") return <Skeleton lines={3} />;
-  if (listed.status === "failed")
-    return <Failed message={listed.message} retry={() => loadProjects(org)} />;
-  const project = shownProject(listed.value);
-  if (!project)
-    return <Callout tone="neutral">{SETUP_LABELS.noProjects}</Callout>;
-  loadOverviewWhenNew(org, project.projectId);
-  const loaded = read(overviews)[overviewKey(org, project.projectId)];
+/** The linked Orca project's action files, what changed since setup last ran, and the setup agent's proposals. */
+export function ActionsTab({ org, project }: { org: string; project: { id: string; name: string } }): OrcaNode {
+  loadOverviewWhenNew(org, project.id);
+  const loaded = read(overviews)[overviewKey(org, project.id)];
   return (
     <Stack gap="md">
       <Row gap="sm" align="center" justify="between">
-        {listed.value.length > 1 ? (
-          <Select
-            label={SETUP_LABELS.project}
-            labelHidden
-            value={project.projectId}
-            options={listed.value.map((each) => ({
-              value: each.projectId,
-              label: each.name,
-            }))}
-            onChange={chooseProject}
-          />
-        ) : (
-          <Text weight="semibold">{project.name}</Text>
-        )}
+        <Text weight="semibold">{project.name}</Text>
         <Button
           size="xs"
           variant="ghost"
           disabled={read(busy)}
-          onPress={() => loadOverview(org, project.projectId)}
+          onPress={() => loadOverview(org, project.id)}
         >
           Refresh
         </Button>
@@ -377,7 +350,7 @@ export function ActionsTab({ org }: { org: string }): OrcaNode {
       ) : loaded.status === "failed" ? (
         <Failed
           message={loaded.message}
-          retry={() => loadOverview(org, project.projectId)}
+          retry={() => loadOverview(org, project.id)}
         />
       ) : (
         <Overview org={org} overview={loaded.value} />

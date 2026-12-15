@@ -3,13 +3,6 @@ import type { ActionSource } from './actions'
 /** An Orca project, as the Actions tab and its setup agent see it. */
 export type ProjectTarget = { kind: 'project'; org: string; projectId: string }
 
-export interface SetupProject {
-  projectId: string
-  name: string
-  /** The Azure DevOps repositories its remotes name in this org, as `project/repo`. */
-  repos: string[]
-}
-
 export interface ActionFileRow {
   source: ActionSource
   file: string

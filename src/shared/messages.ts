@@ -1,4 +1,4 @@
-export const NO_BOARDS = "Pick a boards project and team in this org's settings."
+export const NO_BOARDS = 'Link an Orca project to a project in this organization first.'
 export const OPEN_LINK_UNAVAILABLE = "Orca couldn't ask to open the link. Bring its window to the front and try again."
 export const BAD_LINE = 'Enter the line as a whole number from 1 up.'
 export const SEARCH_TOO_SHORT = 'Type at least 2 characters to search.'

@@ -98,10 +98,11 @@ export function groupByPlace<T>(items: readonly T[], places: (item: T) => readon
   return { across, projects: projects.map(({ project, placed }) => projectGroup(project, placed)) }
 }
 
-export function choicesOf<T>(items: readonly T[], places: (item: T) => readonly Place[], stored: Scope): Choices {
+// Scoped to the linked project; only the repository is a choice.
+export function choicesOf<T>(items: readonly T[], places: (item: T) => readonly Place[], stored: Scope, linked: Named): Choices {
   const all = items.flatMap(item => places(item))
-  const projects = projectsOf(all).sort(byName)
-  const project = projects.some(each => each.id === stored.project) ? stored.project : null
+  const projects = [{ id: linked.id, name: linked.name }]
+  const project = linked.id
   const named = reposOf(all.filter(place => place.projectId === project))
   const repos = named.length > 1 ? named.sort(byName) : []
   const repo = repos.some(each => each.id === stored.repo) ? stored.repo : null

@@ -1,7 +1,7 @@
 import { atom, Button, Callout, Heading, Input, plugin, RadioGroup, read, Row, set, shell, Spinner, Stack, Text, update, type OrcaNode } from 'orca'
 import { OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import type { ConnectFailure, ConnectionMethod, OrgStatus } from '../shared/types'
-import { actionError, activeOrg, LONG_WAIT, messageOf, orgs, view } from './state'
+import { actionError, LONG_WAIT, messageOf, orgs, view } from './state'
 
 const METHODS = [
   { value: 'azure-cli', label: 'Azure CLI (no setup)' },
@@ -52,9 +52,9 @@ function chooseMethod(value: string): void {
   if (isMethod(value)) set(method, value)
 }
 
-export function openSetup(): void {
+export function openSetup(org = ''): void {
   discardToken()
-  set(orgInput, '')
+  set(orgInput, org)
   set(method, 'azure-cli')
   set(setupError, null)
   set(actionError, null)
@@ -100,7 +100,6 @@ async function connect(): Promise<void> {
       set(setupError, status.message ?? 'Sign-in failed.')
       set(view, 'setup')
     } else {
-      set(activeOrg, status.org)
       set(orgInput, '')
       set(method, 'azure-cli')
       set(view, 'hub')
@@ -122,11 +121,9 @@ export function Setup(): OrcaNode {
   return (
     <Stack gap="md">
       <Row align="center" gap="sm">
-        {read(orgs).length > 0 ? (
-          <Button variant="ghost" size="sm" disabled={pending} onPress={leaveSetup}>
-            Back
-          </Button>
-        ) : null}
+        <Button variant="ghost" size="sm" disabled={pending} onPress={leaveSetup}>
+          Back
+        </Button>
         <Heading level={3}>Connect Azure DevOps</Heading>
       </Row>
       {failedAction ? <Callout tone="danger">{failedAction}</Callout> : null}

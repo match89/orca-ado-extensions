@@ -4,7 +4,7 @@
 
 ## The Pipelines tab
 
-Open the Azure DevOps panel and choose **Pipelines**. It lists pipeline runs in the organisation's code projects, the same projects the PRs tab reads, and the approvals waiting on them. Runs that haven't finished come first, newest first. Finished runs follow, newest finish first.
+Open the Azure DevOps panel and choose **Pipelines**. It lists pipeline runs in the linked Azure DevOps project, and the approvals waiting on them. Runs that haven't finished come first, newest first. Finished runs follow, newest finish first.
 
 The toolbar has two rows. The first has the pickers and the filters (see Filters). The second has `Updated …` in muted text on the left and four icon buttons on the right: **Collapse all**, **Expand all**, **Refresh** and **Teams channels**. **Refresh** reloads now.
 
@@ -15,7 +15,7 @@ Runs are grouped like pull requests (see [The PRs tab](pull-requests.md#the-prs-
 - Each project is a collapsible group. Its header line has the project's name and a count such as `4 runs`, and one hint sits under it: `1 needs you`, else `2 failed`, else `1 running`.
 - A project whose runs all come from one repository stays flat, and its header names the repository: `Fabrikam · fabrikam-api · 4 runs`. A project with runs from more than one repository reads `Fabrikam · 2 repos · 4 runs` and has one sub-group for each. A run with no repository sits under the project, outside the sub-groups.
 - A run belongs to one project, so there is no **Across projects** group here.
-- The **Project** picker (**All projects** by default) and, when the chosen project has more than one repository, the **Repository** picker filter the list. They are remembered for each organisation, apart from the PRs tab's. A remembered project with no runs in the data falls back to **All projects**, hides nothing, and comes back when it has runs again.
+- Only the linked project's runs show, under one project group. When they come from more than one repository, the **Repository** picker (**All repos** by default) filters the list. It is remembered for each organisation, apart from the PRs tab's. A remembered repository with no runs in the data falls back to **All repos**.
 - **Collapse all**, **Expand all** and each group's state are remembered for each organisation, as in the PRs tab.
 
 ### Which runs show

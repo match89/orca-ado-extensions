@@ -3,7 +3,6 @@ import { assert, mount, test } from 'orca/testing'
 import {
   ACROSS_PROJECTS,
   ACROSS_REPOS,
-  ALL_PROJECTS,
   ALL_REPOS,
   CHOOSE_ALL,
   COLLAPSE_ALL,
@@ -178,43 +177,38 @@ test('groups are keyed by id, so same-named repos in two projects stay apart, or
   assert.deepEqual(shape(grouped).projects[0].loose, ['lower'])
 })
 
-test('choicesOf lists the projects, and the repos of a chosen project with several', () => {
+const WEB = { id: 'p1', name: 'Fabrikam Web' }
+
+test('choicesOf fixes the linked project and lists its repos when it has several', () => {
   const items = [item('a', WEB_APP), item('b', WEB_API), item('x', WEB_APP, TOOLS_APP)]
-  const projects = [
-    { id: 'p2', name: 'Contoso Tools' },
-    { id: 'p1', name: 'Fabrikam Web' }
+  const repos = [
+    { id: 'r3', name: 'fabrikam-api' },
+    { id: 'r1', name: 'web-app' }
   ]
 
-  assert.deepEqual(choicesOf(items, at, { project: null, repo: null }), { projects, repos: [], scope: { project: null, repo: null } })
-  assert.deepEqual(choicesOf(items, at, { project: 'p1', repo: null }), {
-    projects,
-    repos: [
-      { id: 'r3', name: 'fabrikam-api' },
-      { id: 'r1', name: 'web-app' }
-    ],
+  assert.deepEqual(choicesOf(items, at, { project: null, repo: null }, WEB), { projects: [WEB], repos, scope: { project: 'p1', repo: null } })
+  assert.deepEqual(choicesOf(items, at, { project: 'p2', repo: 'r1' }, WEB).scope, { project: 'p1', repo: 'r1' }, 'a remembered other project is ignored')
+  assert.deepEqual(choicesOf(items, at, { project: null, repo: 'r2' }, WEB).scope, { project: 'p1', repo: null }, 'a repo of another project is ignored')
+  assert.deepEqual(choicesOf([item('a', WEB_APP)], at, { project: null, repo: 'r1' }, WEB), {
+    projects: [WEB],
+    repos: [],
     scope: { project: 'p1', repo: null }
   })
-  assert.deepEqual(choicesOf(items, at, { project: 'p1', repo: 'r1' }).scope, { project: 'p1', repo: 'r1' })
-  assert.deepEqual(choicesOf(items, at, { project: 'p2', repo: 'r2' }), { projects, repos: [], scope: { project: 'p2', repo: null } })
 })
 
-test('a remembered project or repo that is no longer in the data falls back to All without forgetting it', async () => {
-  const remembered = { contoso: { project: 'p9', repo: 'r9' } }
+test('a remembered repo that is no longer in the data falls back to All without forgetting it', async () => {
+  const remembered = { contoso: { project: 'p1', repo: 'r9' } }
   const panel = await mount(() => null, { persisted: { plugin: { runsPrefs: remembered } } })
   const items = [item('a', WEB_APP), item('b', WEB_API)]
   const stored = Object.freeze(scopeIn(read(runsPrefs), 'contoso'))
 
-  const choices = choicesOf(items, at, stored)
-
-  assert.deepEqual(choices.scope, { project: null, repo: null })
-  assert.deepEqual(choices.projects, [{ id: 'p1', name: 'Fabrikam Web' }])
-  assert.deepEqual(stored, { project: 'p9', repo: 'r9' })
-  assert.deepEqual(choicesOf(items, at, { project: 'p1', repo: 'r9' }).scope, { project: 'p1', repo: null })
+  assert.deepEqual(choicesOf(items, at, stored, WEB).scope, { project: 'p1', repo: null })
+  assert.deepEqual(stored, { project: 'p1', repo: 'r9' })
   await panel.settled()
   assert.deepEqual(panel.persisted.plugin.runsPrefs, remembered)
 
-  const back = [...items, item('c', place('p9', 'Fabrikam Mobile', 'r9', 'web-app')), item('d', place('p9', 'Fabrikam Mobile', 'r8', 'fabrikam-api'))]
-  assert.deepEqual(choicesOf(back, at, stored).scope, { project: 'p9', repo: 'r9' })
+  const back = [...items, item('c', place('p1', 'Fabrikam Web', 'r9', 'mobile'))]
+  assert.deepEqual(choicesOf(back, at, stored, WEB).scope, { project: 'p1', repo: 'r9' })
   await closeCleanly(panel)
 })
 
@@ -282,7 +276,7 @@ test('counted, needYouHint and showMore read naturally for one and many', () => 
   assert.equal(repoCount(1), '1 repo')
   assert.equal(repoCount(3), '3 repos')
   assert.deepEqual(
-    [COLLAPSE_ALL, EXPAND_ALL, ALL_PROJECTS, ALL_REPOS, ACROSS_PROJECTS, ACROSS_REPOS, OPEN_IN_TAB, CHOOSE_ALL],
-    ['Collapse all', 'Expand all', 'All projects', 'All repos', 'Across projects', 'Across repos', 'Open in tab', 'Choose All projects to see everything.']
+    [COLLAPSE_ALL, EXPAND_ALL, ALL_REPOS, ACROSS_PROJECTS, ACROSS_REPOS, OPEN_IN_TAB, CHOOSE_ALL],
+    ['Collapse all', 'Expand all', 'All repos', 'Across projects', 'Across repos', 'Open in tab', 'Choose All repos to see everything.']
   )
 })

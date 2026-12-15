@@ -6,10 +6,12 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { JsonValue } from 'orca/worker'
 import { assert, mockHost, test, type TestWorker } from 'orca/testing'
+import { NO_BOARDS } from '../src/shared/messages'
 import type { RunsSnapshot } from '../src/shared/pipelines'
 import type { PrSnapshot } from '../src/shared/prs'
 import type { OrgConfig, OrgStatus } from '../src/shared/types'
 import { AdoError } from './ado/http'
+import { LINK_ORCA_PROJECT_GONE, LINK_PROJECT_GONE, LINK_TEAM_GONE, linkNotSignedIn, NOT_LINKED } from './messages'
 import type { RawPullRequest } from './ado/pullrequests'
 import { accessToken, CLIENT_ID, fakeEntra, OID_ADA, tokenAnswer } from './auth/fake-entra'
 import { basicAuth } from './auth/pat'
@@ -28,9 +30,9 @@ import {
   isStagePatch,
   type FakePipelines
 } from './pipelines/fake-pipelines'
-import { fakePrs, isMineActive, isPrList, isReviewList, ME, projectOf } from './prs/fake-prs'
+import { fakePrs, isMineActive, isPrList, isReviewList, ME, PLATFORM, projectOf } from './prs/fake-prs'
 import { fakeReviews, isThreads } from './reviews/fake-reviews'
-import { connectError, drain, withMockTimers, withWorker } from './test-support'
+import { connectError, drain, storedLinks, withMockTimers, withWorker } from './test-support'
 import { fakeWiki, isPage, isSearch } from './wiki/fake-wiki'
 
 function running(pattern: string): boolean {
@@ -61,7 +63,7 @@ async function withHome(run: (home: string) => Promise<void>): Promise<void> {
 
 const PAT = 'pat-main-test-6e1f0b'
 const TENANT = '0f0e0d0c-0b0a-4908-8706-050403020100'
-const CAPABILITIES = ['storage:own', 'secrets:own', 'settings:own']
+const CAPABILITIES = ['storage:own', 'secrets:own', 'settings:own', 'workspace:read']
 const ADA_DATA = { authenticatedUser: { id: 'u1', providerDisplayName: 'Ada Lovelace', properties: { Account: { $value: 'ada@contoso.com' } } } }
 
 const PAT_ORG = {
@@ -73,6 +75,12 @@ const PAT_ORG = {
   boards: null,
   codeProjects: 'all'
 } satisfies OrgConfig
+
+// Both projects of the fixtures, each linked from an Orca project; the web one sorts first, so it's the boards default.
+const LINKS = storedLinks({
+  'orca-1': { org: 'contoso', target: BOARDS },
+  'orca-2': { org: 'contoso', target: { projectId: PLATFORM, projectName: 'Fabrikam Platform', teamId: 'team-platform', teamName: 'Platform Team' } }
+})
 
 const PROJECTS = [
   { id: 'proj-web', name: 'Web' },
@@ -143,7 +151,8 @@ test('activate shows the status bar item and the status command reports no orgs'
       id: 'status',
       text: 'ADO',
       tone: 'neutral',
-      tooltip: 'Azure DevOps: not connected'
+      tooltip: 'Azure DevOps: not connected',
+      visible: false
     })
     assert.equal(await w.command('status'), 'Not connected. Open the Azure DevOps panel to connect.')
     assert.deepEqual(await w.request('orgs.list', {}), [])
@@ -223,7 +232,8 @@ test('orgs handlers connect, sign out and remove an org', async () => {
         id: 'status',
         text: 'ADO',
         tone: 'success',
-        tooltip: 'Azure DevOps: contoso (ada@contoso.com)'
+        tooltip: 'Azure DevOps: contoso (ada@contoso.com)',
+        visible: false
       })
       const [first, requests, ...rest] = String(await w.command('status')).split('\n')
       assert.equal(first, 'contoso — connected as ada@contoso.com')
@@ -255,7 +265,7 @@ test('the status bar item still follows org changes', async () => {
       await w.request('orgs.connect', { orgInput: 'contoso', method: 'pat', pat: PAT })
       await w.request('orgs.signOut', { org: 'contoso' })
       await w.request('orgs.remove', { org: 'contoso' })
-      const item = (tone: string, tooltip: string) => ({ id: 'status', text: 'ADO', tone, tooltip })
+      const item = (tone: string, tooltip: string) => ({ id: 'status', text: 'ADO', tone, tooltip, visible: false })
       assert.deepEqual(host.callsOf('statusBar.update'), [
         item('neutral', 'Azure DevOps: not connected'),
         item('neutral', 'Azure DevOps: contoso: signing in'),
@@ -447,14 +457,18 @@ test('activate resets an org left signing-in by the previous worker', async () =
       id: 'status',
       text: 'ADO',
       tone: 'neutral',
-      tooltip: 'Azure DevOps: contoso: Sign-in was interrupted. Try again.'
+      tooltip: 'Azure DevOps: contoso: Sign-in was interrupted. Try again.',
+      visible: false
     })
     assert.equal(w.refusals.length, 0)
   })
 })
 
+const ORCA_WEB = { id: 'orca-web', name: 'web', kind: 'git', hostId: null, path: '/repos/web' }
+
 function withConnected(run: (w: TestWorker) => Promise<void>): Promise<void> {
-  return withWorker(worker, {}, async w => {
+  const host = mockHost({ capabilities: CAPABILITIES, results: { 'project.list': { projects: [ORCA_WEB], truncated: false } } })
+  return withWorker(worker, { host }, async w => {
     await w.request('orgs.connect', { orgInput: 'contoso', method: 'pat', pat: PAT })
     await run(w)
   })
@@ -493,8 +507,7 @@ test('the org handlers go through the governor, so identical lists in flight sha
       reads.length = 0
       await Promise.all([
         w.request('ado.projects', { org: 'contoso' }),
-        w.request('orgs.setBoards', { org: 'contoso', projectId: 'proj-boards', teamId: 'team-ops' }),
-        w.request('orgs.setCodeProjects', { org: 'contoso', projects: ['proj-web'] }),
+        w.request('ado.projects', { org: 'contoso' }),
         w.request('ado.teams', { org: 'contoso', projectId: 'proj-web' }),
         w.request('ado.teams', { org: 'contoso', projectId: 'proj-web' })
       ])
@@ -515,105 +528,44 @@ test('ado.projects refuses an org that is not connected', async () => {
   })
 })
 
-test('orgs.setBoards stores the project and team names and posts orgs.changed', async () => {
-  await withFakeFetch(async () => {
-    await withConnected(async w => {
-      const status = await w.request('orgs.setBoards', { org: 'contoso', projectId: 'proj-boards', teamId: 'team-ops' })
-      const boards = { projectId: 'proj-boards', projectName: 'Boards', teamId: 'team-ops', teamName: 'Ops' }
-      assert.deepEqual(status.boards, boards)
-      assert.deepEqual(storedOrg(w).boards, boards)
-      assert.deepEqual(orgsChanged(w.posts).at(-1)?.[0].boards, boards)
-      assert.equal(w.refusals.length, 0)
-    })
-  })
-})
+function linksChanged(posts: readonly { event: string; payload?: unknown }[]): unknown[] {
+  return posts.filter(post => post.event === 'links.changed').map(post => post.payload)
+}
 
-test('orgs.setBoards refuses an unknown project or team and saves nothing', async () => {
+test('links.set refuses an unknown project or team and saves nothing', async () => {
   await withFakeFetch(async () => {
     await withConnected(async w => {
+      await drain()
       const posts = w.posts.length
-      const gone = adoErrorWith('bad_request', 400, 'That project or team no longer exists.')
-      await assert.rejects(w.request('orgs.setBoards', { org: 'contoso', projectId: 'proj-gone', teamId: 'team-ops' }), gone)
-      await assert.rejects(w.request('orgs.setBoards', { org: 'contoso', projectId: 'proj-boards', teamId: 'team-web' }), gone)
+      const link = { orcaProjectId: ORCA_WEB.id, org: 'contoso' }
+      await assert.rejects(w.request('links.set', { ...link, projectId: 'proj-gone', teamId: 'team-ops' }), adoErrorWith('bad_request', 400, LINK_PROJECT_GONE))
+      await assert.rejects(w.request('links.set', { ...link, projectId: 'proj-boards', teamId: 'team-web' }), adoErrorWith('bad_request', 400, LINK_TEAM_GONE))
+      await assert.rejects(w.request('links.set', { ...link, orcaProjectId: 'orca-gone', projectId: 'proj-boards', teamId: 'team-ops' }), adoErrorWith('bad_request', 400, LINK_ORCA_PROJECT_GONE))
+      await assert.rejects(w.request('links.set', { ...link, org: 'fabrikam', projectId: 'proj-boards', teamId: 'team-ops' }), adoErrorWith('bad_request', 400, linkNotSignedIn('fabrikam')))
+      assert.equal(w.host.data().storage.links, undefined)
       assert.equal(storedOrg(w).boards, null)
       assert.equal(w.posts.length, posts)
     })
   })
 })
 
-test('orgs.setBoards reports a project or team deleted mid-call as no longer existing and saves nothing', async () => {
+test('links.set reports a project deleted mid-call as gone and saves nothing', async () => {
   await withFakeFetch(async () => {
     await withConnected(async w => {
+      await drain()
       const posts = w.posts.length
-      const gone = adoErrorWith('bad_request', 400, 'That project or team no longer exists.')
-      await assert.rejects(w.request('orgs.setBoards', { org: 'contoso', projectId: LISTED_BUT_DELETED, teamId: 'team-ops' }), gone)
+      const gone = adoErrorWith('bad_request', 400, LINK_PROJECT_GONE)
+      await assert.rejects(w.request('links.set', { orcaProjectId: ORCA_WEB.id, org: 'contoso', projectId: LISTED_BUT_DELETED, teamId: 'team-ops' }), gone)
       outage.projects = true
       try {
-        await assert.rejects(w.request('orgs.setBoards', { org: 'contoso', projectId: 'proj-boards', teamId: 'team-ops' }), gone)
+        await assert.rejects(w.request('links.set', { orcaProjectId: ORCA_WEB.id, org: 'contoso', projectId: 'proj-boards', teamId: 'team-ops' }), gone)
       } finally {
         outage.projects = false
       }
+      assert.equal(w.host.data().storage.links, undefined)
       assert.equal(storedOrg(w).boards, null)
       assert.equal(w.posts.length, posts)
-    })
-  })
-})
-
-test('orgs.setCodeProjects stores all, or the named projects resolved by id', async () => {
-  await withFakeFetch(async () => {
-    await withConnected(async w => {
-      const some = await w.request('orgs.setCodeProjects', { org: 'contoso', projects: ['proj-web', 'proj-infra'] })
-      const expected = [{ id: 'proj-web', name: 'Web' }, { id: 'proj-infra', name: 'infra' }]
-      assert.deepEqual(some.codeProjects, expected)
-      assert.deepEqual(storedOrg(w).codeProjects, expected)
-      assert.deepEqual(orgsChanged(w.posts).at(-1)?.[0].codeProjects, expected)
-
-      const all = await w.request('orgs.setCodeProjects', { org: 'contoso', projects: 'all' })
-      assert.equal(all.codeProjects, 'all')
-      assert.equal(storedOrg(w).codeProjects, 'all')
-      assert.deepEqual(orgsChanged(w.posts).at(-1)?.[0].codeProjects, 'all')
-      assert.equal(w.refusals.length, 0)
-    })
-  })
-})
-
-test('orgs.setCodeProjects refuses an unknown project id and saves nothing', async () => {
-  await withFakeFetch(async () => {
-    await withConnected(async w => {
-      await w.request('orgs.setCodeProjects', { org: 'contoso', projects: ['proj-web'] })
-      const posts = w.posts.length
-      await assert.rejects(
-        w.request('orgs.setCodeProjects', { org: 'contoso', projects: ['proj-infra', 'proj-gone'] }),
-        adoErrorWith('bad_request', 400, 'One or more projects no longer exist.')
-      )
-      assert.deepEqual(storedOrg(w).codeProjects, [{ id: 'proj-web', name: 'Web' }])
-      assert.equal(w.posts.length, posts)
-    })
-  })
-})
-
-test('orgs.setCodeProjects refuses an empty list and saves nothing', async () => {
-  await withFakeFetch(async () => {
-    await withConnected(async w => {
-      await w.request('orgs.setCodeProjects', { org: 'contoso', projects: ['proj-web'] })
-      const posts = w.posts.length
-      await assert.rejects(
-        w.request('orgs.setCodeProjects', { org: 'contoso', projects: [] }),
-        adoErrorWith('bad_request', 400, 'Pick at least one project, or choose all projects.')
-      )
-      assert.deepEqual(storedOrg(w).codeProjects, [{ id: 'proj-web', name: 'Web' }])
-      assert.equal(w.posts.length, posts)
-    })
-  })
-})
-
-test('orgs.setCodeProjects stores each project once, in first-seen order', async () => {
-  await withFakeFetch(async () => {
-    await withConnected(async w => {
-      const status = await w.request('orgs.setCodeProjects', { org: 'contoso', projects: ['proj-web', 'proj-infra', 'proj-web', 'proj-infra'] })
-      const expected = [{ id: 'proj-web', name: 'Web' }, { id: 'proj-infra', name: 'infra' }]
-      assert.deepEqual(status.codeProjects, expected)
-      assert.deepEqual(storedOrg(w).codeProjects, expected)
+      assert.deepEqual(linksChanged(w.posts), [{ status: 'noWorkspace' }])
     })
   })
 })
@@ -641,7 +593,7 @@ async function withFetch(fetch: typeof globalThis.fetch, run: () => Promise<void
 function boardsHost(boards: typeof BOARDS | null, results: Record<string, unknown> = {}) {
   return mockHost({
     capabilities: [...CAPABILITIES, 'workspace:read', 'workspace:write'],
-    storage: { orgs: [{ ...PAT_ORG, pinned: ADA, boards }] },
+    storage: { orgs: [{ ...PAT_ORG, pinned: ADA, boards }], ...(boards ? { links: LINKS } : {}) },
     secrets: { 'pat:contoso': PAT },
     results
   })
@@ -720,7 +672,7 @@ test('deactivate stops waiting for a saved view it cannot write after 1.5 s', as
   const ado = fakeAdo()
   let unstick = () => {}
   const stuck = new Promise<null>(resolve => (unstick = () => resolve(null)))
-  const host = boardsHost(BOARDS, { 'storage.set': ({ key }: { key: string }) => (key.startsWith('adoCache:') ? stuck : null) })
+  const host = boardsHost(BOARDS, { 'storage.set': ({ key }: { key: string }) => (key.startsWith('adoCache:') ? stuck : { ok: true }) })
   await withMockTimers(async advance => {
     await withFetch(signedIn(ado), async () => {
       await withWorker(worker, { host }, async w => {
@@ -776,20 +728,22 @@ test('work.snapshot tells an org without a boards team to pick one', async () =>
     await withWorker(worker, { host: boardsHost(null) }, async w => {
       const snapshot = await w.request('work.snapshot', { org: 'contoso' })
       assert.equal(snapshot.board, null)
-      assert.equal(snapshot.message, "Pick a boards project and team in this org's settings.")
+      assert.equal(snapshot.message, NO_BOARDS)
       assert.equal(ado.calls.length, 0)
     })
   })
 })
 
-test('org changes reach the boards service: setting a boards team starts polling "my work"', async () => {
+test('org changes reach the boards service: linking a project starts polling "my work"', async () => {
   const ado = fakeAdo()
   ado.on(call => call.path === '/contoso/_apis/projects', () => reply(200, { value: [{ id: PROJECT, name: BOARDS.projectName }] }))
   ado.on(call => call.path === `/contoso/_apis/projects/${PROJECT}/teams`, () => reply(200, { value: [{ id: TEAM, name: BOARDS.teamName }] }))
   await withFetch(signedIn(ado), async () => {
-    await withWorker(worker, { host: boardsHost(null) }, async w => {
+    const host = boardsHost(null, { 'project.list': { projects: [ORCA_WEB], truncated: false } })
+    await withWorker(worker, { host }, async w => {
       await w.request('ui.visibility', { surface: 'work', org: 'contoso', visible: true })
-      await w.request('orgs.setBoards', { org: 'contoso', projectId: PROJECT, teamId: TEAM })
+      await w.request('links.set', { orcaProjectId: ORCA_WEB.id, org: 'contoso', projectId: PROJECT, teamId: TEAM })
+      assert.deepEqual(storedOrg(w).boards, BOARDS)
       assert.ok(await until(() => workChanged(w.posts).length > 0), 'the new job loaded and posted a snapshot')
       assert.deepEqual(workChanged(w.posts)[0].mine.map(item => item.id), [1204])
       assert.equal(ado.calls.filter(isWiql).length, 1)
@@ -859,7 +813,7 @@ test('work.openBoard refuses without a focused local workspace or a boards team'
     await withWorker(worker, { host: noBoardsHost }, async noBoards => {
       assert.deepEqual(await noBoards.request('work.openBoard', { org: 'contoso' }), {
         opened: false,
-        message: "Pick a boards project and team in this org's settings."
+        message: NO_BOARDS
       })
     })
     assert.equal(ado.calls.length, 0)
@@ -869,7 +823,7 @@ test('work.openBoard refuses without a focused local workspace or a boards team'
 function prsHost(boards: typeof BOARDS | null = null, settings: Record<string, JsonValue> = {}) {
   return mockHost({
     capabilities: CAPABILITIES,
-    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards }] },
+    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards }], links: LINKS },
     secrets: { 'pat:contoso': PAT },
     settings
   })
@@ -987,7 +941,7 @@ test('deactivate aborts a pull request load in flight, and nothing is posted or 
 function prNotifyHost(settings: Record<string, JsonValue>) {
   return mockHost({
     capabilities: [...CAPABILITIES, 'notifications:show'],
-    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }] },
+    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }], links: LINKS },
     secrets: { 'pat:contoso': PAT },
     settings,
     results: { 'notifications.show': { delivered: true } }
@@ -1046,7 +1000,7 @@ test('reviews.open and reviews.diff answer through the handlers', async () => {
         w.request('reviews.diff', { ...key, path: '/src/auth/missing.ts' }),
         adoErrorWith('bad_request', 400, "That file isn't changed in this pull request any more.")
       )
-      await assert.rejects(w.request('reviews.open', { ...key, org: 'fabrikam' }), adoErrorWith('unauthorized', 401, 'Connect this organization first.'))
+      await assert.rejects(w.request('reviews.open', { ...key, org: 'fabrikam' }), adoErrorWith('bad_request', 400, NOT_LINKED))
 
       const hung = ado.hang(isThreads)
       const answer = w.request('reviews.open', key).then(() => null, (error: unknown) => error)
@@ -1141,7 +1095,7 @@ test('wiki.edit and wiki.drafts answer through the handlers', async () => {
     await withFetch(signedIn(ado), async () => {
       const host = mockHost({
         capabilities: [...CAPABILITIES, 'workspace:read', 'workspace:write'],
-        storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }] },
+        storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }], links: LINKS },
         secrets: { 'pat:contoso': PAT },
         results: { 'workspace.readContext': () => FOCUSED, 'workspace.list': () => workspaceAt(dir), 'editor.open': { opened: true } }
       })
@@ -1183,7 +1137,7 @@ test('wiki.openInTab answers through the handler', async () => {
       let focused: typeof FOCUSED | null = FOCUSED
       const host = mockHost({
         capabilities: [...CAPABILITIES, 'workspace:read', 'workspace:write'],
-        storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }] },
+        storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }], links: LINKS },
         secrets: { 'pat:contoso': PAT },
         results: { 'workspace.readContext': () => focused, 'workspace.list': () => workspaceAt(dir), 'editor.open': { opened: true } }
       })
@@ -1220,7 +1174,7 @@ test('wiki.publish answers through the handler', async () => {
     await withFetch(signedIn(ado), async () => {
       const host = mockHost({
         capabilities: [...CAPABILITIES, 'workspace:read', 'workspace:write'],
-        storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }] },
+        storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME } }], links: LINKS },
         secrets: { 'pat:contoso': PAT },
         results: { 'workspace.readContext': () => FOCUSED, 'workspace.list': () => workspaceAt(dir), 'editor.open': { opened: true } }
       })
@@ -1412,7 +1366,7 @@ function pipelinesAt(now: number): FakePipelines {
 function pipelinesHost() {
   return mockHost({
     capabilities: [...CAPABILITIES, 'notifications:show'],
-    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }] },
+    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }], links: LINKS },
     secrets: { 'pat:contoso': PAT },
     results: { 'notifications.show': { delivered: true } }
   })
@@ -1602,7 +1556,7 @@ test('deactivate stops a run view reload that no scheduled poll started', async 
 function runTabHost(dir: string) {
   return mockHost({
     capabilities: [...CAPABILITIES, 'notifications:show', 'workspace:read', 'workspace:write'],
-    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }] },
+    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }], links: LINKS },
     secrets: { 'pat:contoso': PAT },
     results: {
       'notifications.show': { delivered: true },
@@ -1654,7 +1608,7 @@ test('runs.open and runs.view answer through the handlers', async () => {
 function openFileHost(entries: ReturnType<typeof workspaceAt>['workspaces']) {
   return mockHost({
     capabilities: [...CAPABILITIES, 'notifications:show', 'workspace:read', 'workspace:write'],
-    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }] },
+    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }], links: LINKS },
     secrets: { 'pat:contoso': PAT },
     results: {
       'notifications.show': { delivered: true },
@@ -1719,7 +1673,7 @@ test('runs.openFile answers through the handler', async () => {
 function checkoutHost(entries: ReturnType<typeof workspaceAt>['workspaces']) {
   return mockHost({
     capabilities: [...CAPABILITIES, 'workspace:read', 'workspace:write'],
-    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }] },
+    storage: { orgs: [{ ...PAT_ORG, pinned: { ...ADA, adoId: ME }, boards: BOARDS }], links: LINKS },
     secrets: { 'pat:contoso': PAT },
     results: {
       'workspace.readContext': () => FOCUSED,

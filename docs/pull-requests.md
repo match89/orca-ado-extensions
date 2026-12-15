@@ -4,12 +4,12 @@
 
 ## The PRs tab
 
-Open the Azure DevOps panel and choose **PRs**. It lists the pull requests you created in the organisation's code projects, grouped into release sets, and the ones waiting for your review or that you have already voted on. Both lists are grouped by project.
+Open the Azure DevOps panel and choose **PRs**. It lists the pull requests you created in the linked Azure DevOps project, grouped into release sets, and the ones waiting for your review or that you have already voted on. Both lists are grouped by project.
 
 The toolbar has two rows. The first has the pickers (see Projects and repositories) and the **Mine** and **To review** switch. The second has `Updated …` in muted text on the left and four icon buttons on the right: **Collapse all**, **Expand all**, **Refresh** and **Teams channels**. **Refresh** reloads now.
 
 - **Mine** shows your release sets. It is the default.
-- **To review** shows the pull requests waiting for you (see To review). Its label carries the count: `To review · 12`. With a project chosen it reads `To review · 3 of 12`: three in that project, twelve in all.
+- **To review** shows the pull requests waiting for you (see To review). Its label carries the count in the linked project: `To review · 12`.
 
 The switch is remembered for each organisation.
 
@@ -21,9 +21,9 @@ Each project is a collapsible group, in name order. Its header line has the proj
 - A project with pull requests from more than one repository reads `Fabrikam · 2 repos · 3 sets`, with one sub-group for each repository, in name order.
 - A release set whose pull requests are in more than one repository of a project goes in an **Across repos** sub-group at the top of that project. Each of its rows has a chip with the repository's name.
 - A release set whose pull requests are in more than one project goes in one **Across projects** group at the top of the list. Sets join through shared work items across the organisation. A set is never copied under each project. Each of its rows has a `project / repo` chip.
-- The **Project** picker (**All projects** by default) filters the list. A set shows under a chosen project when any of its pull requests is in it. When the chosen project has more than one repository, a **Repository** picker (**All repos**) appears next to it.
+- Only the linked project shows. A release set shows when any of its pull requests is in it. When the project has more than one repository, a **Repository** picker (**All repos**) filters the list.
 
-The pickers are remembered for each organisation. When the remembered project is no longer in the data (its last pull request merged, say), the tab shows **All projects**, hides nothing, and brings the choice back when the project returns. When the project you chose has nothing in the list you are on, the tab says `Nothing here for <project>` and suggests **All projects**.
+The repository is remembered for each organisation. When the remembered repository is no longer in the data, the tab shows **All repos**. When the repository you chose has nothing in the list you are on, the tab says `Nothing here for <repository>` and suggests **All repos**.
 
 **Collapse all** closes every group and **Expand all** opens them. You can still open or close any one. Which are open is remembered for each organisation, and survives a reload.
 

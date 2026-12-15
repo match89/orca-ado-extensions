@@ -16,7 +16,7 @@ orca plugin install kloppers-labs/orca-azure-devops
 
 Orca lists what the plugin may do before you approve it, and [Permissions](docs/reference.md#permissions) explains each item. Starting a workspace or an agent from an item asks Orca to create the workspace and start the agent (`workspace:create`, `agent:launch`). Only cloning a repository runs one line in a terminal of yours (`terminal:send`): `git clone`, `orca repo add` and `orca worktree create`. The plugin runs its own code with your account's access; community plugins are checked by machine, not reviewed by the Orca team. `orca plugin update` fetches newer releases.
 
-Then open **Azure DevOps** in Orca's sidebar and connect an organisation, as [Connecting and signing in](docs/connecting.md) describes.
+Then open **Azure DevOps** in Orca's sidebar, connect an organisation and link the focused Orca project to an Azure DevOps project, as [Connecting and signing in](docs/connecting.md) describes. Everything below works with the linked project only.
 
 ## What it does
 

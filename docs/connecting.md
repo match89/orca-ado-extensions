@@ -35,6 +35,18 @@ What exists so far is expected to work with:
 
 The identity check that pins your account hasn't been confirmed against a minimal PAT yet, and the Boards, pull request, review, people-search, Pipelines and Wiki scopes haven't been checked live, so this list may change. More scopes will be listed here as features land.
 
+## Linking an Orca project
+
+The panel works with the Orca project of the focused workspace. Each Orca project links to one Azure DevOps project, and until it is linked the panel shows only sign-in and the link screen: no tabs, no status bar item, and no notifications for it.
+
+- **A repository with an Azure DevOps remote:** the link screen suggests the remote's organisation and project. Press **Link to <org> / <project>**, or **Sign in to <org>** first when that organisation isn't connected.
+- **Any other project:** pick the **Organization**, **Project** and **Team** from the lists. The team is the project's default team unless you choose another. **Sign in to another organization** adds one.
+- **What a link scopes:** the Work tab, boards and sprints follow the link's team. Pull requests, pipelines, the wiki and actions cover the whole linked project, with a **Repository** picker when it has more than one repository. Other projects are hidden, and board, sprint, run and wiki tabs of a project no Orca project is linked to refuse to load.
+- **Changing it:** the settings button in the panel header shows `<project> is linked to <org> / <project>.`, a **Team** picker and **Unlink**. Unlinking returns the Orca project to the link screen.
+- **Several projects:** the status bar and notifications cover every linked project, whichever workspace is focused.
+
+Links are kept in the plugin's storage, by Orca project. Signing out of or removing an organisation keeps its links; the panel then offers **Sign in to <org>** or **Unlink**.
+
 ## Sign in with Microsoft
 
 This needs the app (client) ID of an app your admin registered (see Registering the app (for admins)). Do step 1 once, then steps 2 to 5 for each organisation.

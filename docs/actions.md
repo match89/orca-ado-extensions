@@ -228,7 +228,7 @@ Files the plugin can't use are listed under **N action files have problems** bel
 
 ## Set up actions
 
-The **Actions** tab helps you write action files and keeps them current. It lists the Orca projects whose Azure DevOps remote is in this organization, along with each project's action files and their trust, the agents, skills and prompts found for the project, and the changes since the last setup.
+The **Actions** tab helps you write action files and keeps them current. It shows the linked Orca project: its action files and their trust, the agents, skills and prompts found for the project, and the changes since the last setup.
 
 **Set up actions** starts an agent in the project's main checkout. The plugin first writes what it knows to `.orca-ado/context/setup`:
 

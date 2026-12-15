@@ -3,7 +3,7 @@ import { afterEach, assert, hostError, test, type MockRequests, type TestElement
 import { OPEN_LINK_UNAVAILABLE, SEARCH_TOO_SHORT } from '../../shared/messages'
 import type { OrgStatus } from '../../shared/types'
 import { draftKey, type DraftSummary, type WikiHit, type WikiLevel, type WikiPage, type WikiPageRef, type WikiRef, type WikiResult } from '../../shared/wiki'
-import { closeCleanly, countNodes, mountPanel, org, requestsTo, type MountOptions, type TestHost } from '../test-support'
+import { closeCleanly, countNodes, mountPanel, org, requestsTo, type MountOptions, type TestHost, switchOrg } from '../test-support'
 import {
   CARDS_CONTENT,
   CODE_WIKI,
@@ -1927,7 +1927,7 @@ test('switching org resets the tab but keeps the chosen wiki per org', async () 
   assert.ok(panel.find({ type: 'List', label: 'Search results' }))
   assert.deepEqual(draftTitles(), ['Deploy'])
 
-  await panel.select({ type: 'Select', label: 'Organization' }, 'fabrikam')
+  await switchOrg(panel, 'fabrikam')
   assert.deepEqual(inputsTo(host, 'wiki.list').slice(-1), [{ org: 'fabrikam' }])
   assert.equal(panel.find({ type: 'Select', label: 'Wiki' }), null)
   assert.ok(panel.find({ type: 'Text', text: 'Fabrikam.wiki' }))
@@ -1941,7 +1941,7 @@ test('switching org resets the tab but keeps the chosen wiki per org', async () 
   assert.deepEqual(rememberedAt(), ['/Runbooks'])
   assert.equal(rememberedAt('fabrikam|wiki-fabrikam'), undefined)
 
-  await panel.select({ type: 'Select', label: 'Organization' }, 'contoso')
+  await switchOrg(panel, 'contoso')
   assert.equal(panel.valueOf({ type: 'Select', label: 'Wiki' }), 'wiki-project')
   assert.deepEqual(panel.expandedOf(TREE), ['/Runbooks'])
   assert.deepEqual(childrenOf('/Runbooks'), ['/Runbooks/Deploy', '/Runbooks/Rollback'])
@@ -2001,12 +2001,12 @@ test('a drafts answer and an action result for an org that is no longer shown ar
   )
   const publishing = pressIn(DEPLOY, 'Publish')
   await until(() => button('Publish', draftBoxOf(DEPLOY))?.disabled)
-  const switching = panel.select({ type: 'Select', label: 'Organization' }, 'fabrikam')
+  const switching = switchOrg(panel, 'fabrikam')
   await until(() => inputsTo(host, 'wiki.drafts').some(input => (input as { org: string }).org === 'fabrikam'))
   late.release([DEPLOY, HOME])
   await Promise.all([publishing, switching])
   assert.deepEqual(draftTitles(), [])
-  await panel.select({ type: 'Select', label: 'Organization' }, 'contoso')
+  await switchOrg(panel, 'contoso')
   assert.deepEqual(draftTitles(), ['Deploy'])
   assert.deepEqual(calloutsIn(DEPLOY), [])
 })

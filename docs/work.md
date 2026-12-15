@@ -4,9 +4,9 @@
 
 ## The Work tab
 
-Open the Azure DevOps panel and choose **Work**. It needs a boards project and team for the organisation (see its settings).
+Open the Azure DevOps panel and choose **Work**. It shows the board of the team the Orca project is linked to (see [Linking an Orca project](connecting.md#linking-an-orca-project)).
 
-The toolbar has two rows. The first has the board's label and a **Columns** and **Lanes** switch. The second has `Updated …` in muted text on the left and four icon buttons on the right: **Collapse all**, **Expand all**, **Refresh** and **Open board**. The label is the team and the board, such as `Platform · Stories`. It is a label, not a picker: the board comes from the organisation's settings. **Open board** opens the full-tab board (see The board).
+The toolbar has two rows. The first has the board's label and a **Columns** and **Lanes** switch. The second has `Updated …` in muted text on the left and four icon buttons on the right: **Collapse all**, **Expand all**, **Refresh** and **Open board**. The label is the team and the board, such as `Platform · Stories`. It is a label, not a picker: the board comes from the link's team, which you change in the panel's settings. **Open board** opens the full-tab board (see The board).
 
 ### My work
 
