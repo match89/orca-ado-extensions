@@ -7,7 +7,7 @@ import type { OrgStatus } from '../shared/types'
 import { attachDrag } from '../board/drag'
 import { isFiltering, matchesFilter, NO_FILTER, type SprintFilter, type Who } from './filter'
 import { typeIcon } from './type-icon'
-import { initials, layoutSprint, treeRows, type SprintLanes } from './layout'
+import { initials, layoutSprint, LOOSE_GROUP, treeRows, type SprintLanes, type TreeRow } from './layout'
 import { sprintFileText, type SprintRef } from './ref'
 import { MAX_NUDGES, moreNudges, NUDGES_FRESH_MS, sameNudge, suggestionsOf, type Suggestion } from './nudges'
 
@@ -241,26 +241,49 @@ function listView(all: SprintItems): HTMLElement {
   const rows = treeRows(shown(all), collapsed, isFiltering(filter) ? item => matchesFilter(item, filter, me) : undefined)
   const node = el('div', 'tree')
   node.setAttribute('role', 'tree')
+  const fold = (key: number) => {
+    if (collapsed.has(key)) collapsed.delete(key)
+    else collapsed.add(key)
+    paintBoard()
+  }
+  const twisty = (row: TreeRow, key: number, enabled: boolean) => {
+    const toggle = el('button', 'twisty', enabled ? (row.collapsed ? '▸' : '▾') : '')
+    toggle.type = 'button'
+    toggle.tabIndex = -1
+    toggle.setAttribute('aria-label', row.collapsed ? 'Expand' : 'Collapse')
+    toggle.disabled = !enabled
+    toggle.addEventListener('click', event => {
+      event.stopPropagation()
+      fold(key)
+    })
+    return toggle
+  }
   for (const row of rows) {
     const line = el('div', 'row')
     line.tabIndex = 0
     line.setAttribute('role', 'treeitem')
+    if (row.kind === 'group') {
+      line.classList.add('group')
+      line.setAttribute('aria-level', '1')
+      line.setAttribute('aria-label', row.title)
+      line.setAttribute('aria-expanded', String(!row.collapsed))
+      line.style.paddingLeft = '8px'
+      line.append(twisty(row, LOOSE_GROUP, true), el('span', 'row-title', row.title), el('span', 'muted', `${row.count} tasks`))
+      line.addEventListener('click', () => fold(LOOSE_GROUP))
+      line.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        fold(LOOSE_GROUP)
+      })
+      node.append(line)
+      continue
+    }
     line.setAttribute('aria-level', String(row.depth + 1))
     line.setAttribute('aria-label', `${row.item.type} ${row.item.id}: ${row.item.title}`)
     if (row.hasChildren) line.setAttribute('aria-expanded', String(!row.collapsed))
     if (row.dim) line.classList.add('dim')
     line.style.paddingLeft = `${8 + row.depth * 20}px`
-    const toggle = el('button', 'twisty', row.hasChildren ? (row.collapsed ? '▸' : '▾') : '')
-    toggle.type = 'button'
-    toggle.tabIndex = -1
-    toggle.setAttribute('aria-label', row.collapsed ? 'Expand' : 'Collapse')
-    toggle.disabled = !row.hasChildren
-    toggle.addEventListener('click', event => {
-      event.stopPropagation()
-      if (collapsed.has(row.item.id)) collapsed.delete(row.item.id)
-      else collapsed.add(row.item.id)
-      paintBoard()
-    })
+    const toggle = twisty(row, row.item.id, row.hasChildren)
     const title = el('span', 'row-title', row.item.title)
     const state = el('span', 'pill', row.item.state)
     const who = el('span', 'row-who muted', row.item.assignedTo ?? 'Unassigned')
@@ -326,6 +349,7 @@ function toolbar(): HTMLElement {
       collapsedLanes.clear()
       if (!expand && items) {
         for (const item of items.items) if (item.parentId !== null) collapsed.add(item.parentId)
+        collapsed.add(LOOSE_GROUP)
         for (const lane of lastLanes) collapsedLanes.add(lane)
       }
       paintBoard()
