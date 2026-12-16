@@ -8,11 +8,25 @@ An action can also have its agent hand back a draft, review comments or a pull r
 
 - **Work items:** in the footer of the full-tab board's item panel, below the start buttons, and in the right-hand column of the sprint's item popup. They follow the start: while the item has no workspace, they read from the repository chosen under **Repository**, and a workspace an action creates becomes the item's workspace.
 - **Pull requests:** in the review, below **Check out**. The rows of the pull request list have no buttons.
-- **Pipeline runs:** press **Actions** on a run in the Pipelines tab; **Hide actions** closes them. One run shows its actions at a time. A run opened in the editor shows its buttons below the toolbar, and its preview opens as a dialog.
+- **Pipeline runs:** press **Actions** on a run in the Pipelines tab; **Hide actions** closes them. One run shows its actions at a time. A run opened in the editor shows its buttons below the toolbar, with the preview below them.
 - **Releases:** press **Actions** on a release in the Releases tab, as on a run. The release tab shows its buttons below the toolbar.
 - **Failed tests:** in the **Tests** view of a run or release tab. The strip at the top, **Actions on all failed tests**, runs an action on every failed test it matches. Tick tests to run it on just those: the strip then reads **Actions on 2 selected**, and an action matching none of them is off. Each test also shows the buttons that match it, which run on that test alone.
 
-Each list has a reload button that reads the files again.
+Each list has a reload button that reads the files again. Every button works the same way wherever it shows: a press runs the action, or shows its preview first (see Trust), and the ⚙ button beside it opens Customize.
+
+## Customize
+
+⚙ beside a button, or **Customize** in a preview, shows the prompt with a form to change this run:
+
+- **CLI**, **Model** and **Custom agent.** Model names come from the **Models offered for actions** setting (`modelSuggestions`) and the ones you used lately; any name works. Empty runs the CLI with its own model, or without a custom agent. The model is passed as `--model <name>` to Copilot and Claude.
+- **Workspace**, when the action's kind has more than one (see Workspaces), and **New branch**, the name of the branch a run would create. A workspace that already exists, or the pull request's branch, can't be renamed.
+- The action's **inputs**, see Inputs.
+- **Extra instructions**, added after the prompt for this run only.
+- **Prompt**: the whole prompt as it will be sent, output instructions included. Once you edit it, it is sent exactly as written, and extra instructions you type after that are not added.
+
+Changing the CLI or the workspace previews again; **Update preview** does so after other changes, and **Use the file's values** puts back the action file's own. **Run** uses what the form shows.
+
+The plugin remembers the CLI, model, custom agent, inputs and workspace you ran each action with, when they differ from the file, and uses them on later presses too. A button using them ends with `•`, and its tooltip lists them. Running from Customize with the file's values forgets them. Extra instructions, an edited prompt and a branch name are never remembered.
 
 ## Where action files live
 
@@ -62,10 +76,32 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 | `when` | no | Show the button only for matching objects, see Filters. All given filters must match. |
 | `agent.cli` | no | `copilot` or `claude`. Without it, your **Default agent** setting. |
 | `agent.name` | no | A custom agent to run, see Custom agents. |
+| `agent.model` | no | The model to run, passed as `--model` to Copilot and Claude. Without it, the CLI's own. |
+| `inputs` | no | Values asked for in Customize, see Inputs. |
 | `context` | no | What to write into the context folder, see Context files. Default: `[item]`, `[pr]`, `[run]`, `[release]` or `[tests]`. |
 | `confirm` | no | `true` shows the prompt every time before it runs. |
 | `output` | no | `none`, the default; `reviewComments` on a pull request; `pullRequestDraft` on a work item. See Drafts. |
 | `repos` | no | Work item actions only: patterns of the other repositories the work needs, such as `[api, shared-*]`. See More than one repository. |
+
+## Inputs
+
+`inputs` names values the person running the action fills in, used in the prompt as `{{input.<name>}}`:
+
+```yaml
+inputs:
+  focus:
+    title: What to look at
+    default: tests and error handling
+  depth:
+    title: Depth
+    options: [quick, thorough]
+    required: true
+```
+
+- Names are letters, digits and underscores, starting with a letter; at most 10 inputs.
+- `title` labels the field (default: the name), `default` fills it, `options` makes it a choice, and `required: true` keeps **Run** off until it has a value.
+- A button whose required input is empty opens Customize instead of running.
+- A value is at most 4,000 characters, and is pasted into the prompt as it is. `{{input.x}}` for an input the file doesn't declare is a problem.
 
 ## Workspaces
 
@@ -133,6 +169,7 @@ Everything after the front matter is the prompt. `{{name}}` is replaced with the
 | `{{release.branch}}`, `{{release.build}}` | Its primary artifact's branch and build number |
 | `{{test.count}}`, `{{test.title}}` | How many failed tests the action got, and the title of the one test, or `3 failed tests` |
 | `{{source.kind}}`, `{{source.name}}`, `{{source.url}}`, `{{source.branch}}` | `run` or `release`, and the run or release the tests come from |
+| `{{input.<name>}}` | The value of a declared input, see Inputs |
 
 Each kind knows only its own variables; `{{pr.id}}` in a work item action is a problem. Values from Azure DevOps are pasted as they are. Treat them as data in your prompt, for example by pointing the agent at the files rather than pasting the description.
 

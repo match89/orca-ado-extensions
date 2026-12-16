@@ -1,4 +1,4 @@
-import type { ActionButton, ActionProblem, ActionResult } from './actions'
+import { choicesText, type ActionButton, type ActionCustom, type ActionCustomize, type ActionPreview, type ActionProblem, type ActionResult, type ActionWorkspace } from './actions'
 import type { StartNotice } from './start-flow'
 
 export const ACTION_LABELS = {
@@ -13,8 +13,111 @@ export const ACTION_LABELS = {
   show: 'Actions',
   hide: 'Hide actions',
   loading: 'Reading actions…',
-  none: 'No actions apply here. Actions live in .github/ado-actions in the repository, or in ~/.orca-azure-devops/actions.'
+  none: 'No actions apply here. Actions live in .github/ado-actions in the repository, or in ~/.orca-azure-devops/actions.',
+  customize: 'Customize',
+  customizeAction: (title: string) => `Customize "${title}"`,
+  hideCustomize: 'Hide Customize',
+  cli: 'CLI',
+  model: 'Model',
+  modelHint: "Empty uses the CLI's own model.",
+  agentName: 'Custom agent',
+  agentHint: 'Empty runs the CLI without a custom agent.',
+  workspace: 'Workspace',
+  branch: 'New branch',
+  extra: 'Extra instructions',
+  extraHint: 'Added after the prompt, for this run only.',
+  editedPrompt: 'Edited: sent exactly as written, extra instructions included only if you typed them in.',
+  update: 'Update preview',
+  resetFile: "Use the file's values",
+  needsInput: 'Fill in the inputs first.',
+  known: (names: readonly string[]) => `Known: ${names.join(', ')}`,
+  noValue: 'None',
+  remembered: (text: string) => `Uses your last choices: ${text}`
 } as const
+
+export const WORKSPACE_LABELS: Record<ActionWorkspace, string> = {
+  newBranch: "The item's branch (new or existing)",
+  prSource: "The pull request's source branch",
+  runBranch: "The run's branch, or a fix branch",
+  artifactBranch: "The artifact's branch, or a fix branch",
+  sourceBranch: 'Where the tests failed',
+  current: 'An existing workspace only'
+}
+
+/** What the Customize form holds while the user edits it. */
+export interface ActionDraft {
+  cli: string
+  model: string
+  agentName: string
+  inputs: Record<string, string>
+  workspace: ActionWorkspace
+  branch: string
+  extra: string
+  prompt: string
+  promptEdited: boolean
+}
+
+/** A form filled from a preview; `kept` carries over the text the user typed that a new preview doesn't know. */
+export function draftOf(preview: ActionPreview, kept: ActionDraft | null = null): ActionDraft {
+  const { customize } = preview
+  return {
+    cli: customize.cli,
+    model: customize.model ?? '',
+    agentName: customize.agentName ?? '',
+    inputs: { ...customize.inputs },
+    workspace: customize.workspace,
+    branch: customize.branch ?? '',
+    extra: kept?.extra ?? '',
+    prompt: kept?.promptEdited ? kept.prompt : preview.prompt,
+    promptEdited: kept?.promptEdited ?? false
+  }
+}
+
+export type DraftChange =
+  | { field: 'cli' | 'model' | 'agentName' | 'workspace' | 'branch' | 'extra' | 'prompt'; value: string }
+  | { field: 'input'; name: string; value: string }
+
+/** Types the change into the form in place; editing the prompt marks it as the user's own. */
+export function editDraft(draft: ActionDraft, change: DraftChange): void {
+  if (change.field === 'input') draft.inputs[change.name] = change.value
+  else if (change.field === 'prompt') {
+    draft.prompt = change.value
+    draft.promptEdited = true
+  } else if (change.field === 'workspace') draft.workspace = change.value as ActionWorkspace
+  else draft[change.field] = change.value
+}
+
+/** The form with the action file's own values. */
+export function fileDraftOf(preview: ActionPreview): ActionDraft {
+  const { file } = preview.customize
+  return { ...draftOf(preview), cli: file.cli, model: file.model ?? '', agentName: file.agentName ?? '', inputs: { ...file.inputs }, workspace: file.workspace }
+}
+
+export function customOf(draft: ActionDraft, customize: Pick<ActionCustomize, 'branch'>): ActionCustom {
+  const branch = draft.branch.trim()
+  const extra = draft.extra.trim()
+  return {
+    cli: draft.cli.trim(),
+    model: draft.model.trim() || null,
+    agentName: draft.agentName.trim() || null,
+    inputs: { ...draft.inputs },
+    workspace: draft.workspace,
+    ...(customize.branch !== null && branch !== '' ? { branch } : {}),
+    ...(extra !== '' ? { extra } : {}),
+    ...(draft.promptEdited ? { prompt: draft.prompt } : {})
+  }
+}
+
+/** A button's tooltip: why it can't run, where it comes from, and the remembered choices it uses. */
+export function buttonHint(action: Pick<ActionButton, 'source' | 'choices' | 'needsInput'>, blocked: string | null): string | null {
+  if (blocked) return blocked
+  const lines = [
+    action.source === 'user' ? ACTION_LABELS.userAction : '',
+    action.choices ? ACTION_LABELS.remembered(choicesText(action.choices)) : '',
+    action.needsInput ? ACTION_LABELS.needsInput : ''
+  ].filter(Boolean)
+  return lines.length > 0 ? lines.join('\n') : null
+}
 
 /** The distinct reasons buttons can't run here, in button order. */
 export function blockedLines(buttons: Pick<ActionButton, 'blocked'>[]): string[] {

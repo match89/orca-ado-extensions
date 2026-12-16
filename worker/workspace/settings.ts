@@ -14,6 +14,8 @@ export interface WorkspaceSettings {
   /** The agent setup runs, as cli:name or just a CLI; empty for the Default agent. */
   setupAgent(): string
   cloneFolder(): string
+  /** Models offered in an action's Customize. */
+  modelSuggestions(): string[]
 }
 
 export async function watchWorkspaceSettings(settings: OrcaWorkerApi['settings'], log: (message: string) => void): Promise<WorkspaceSettings> {
@@ -39,6 +41,10 @@ export async function watchWorkspaceSettings(settings: OrcaWorkerApi['settings']
     setupAgent: () => {
       const agent = values().setupAgent
       return typeof agent === 'string' ? agent.trim() : ''
+    },
+    modelSuggestions: () => {
+      const models = values().modelSuggestions
+      return typeof models === 'string' ? [...new Set(models.split(',').map(model => model.trim()).filter(Boolean))].slice(0, 30) : []
     },
     cloneFolder: () => {
       const folder = values().cloneFolder

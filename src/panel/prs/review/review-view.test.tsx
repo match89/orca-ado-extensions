@@ -1,4 +1,5 @@
 import { afterEach, assert, hostError, test, type MockRequests, type TestElement, type TestPanel, type TestQuery, type TreeSnapshot } from 'orca/testing'
+import type { ActionCustomize, ActionPreview } from '../../../shared/actions'
 import type { Handback } from '../../../shared/handback'
 import { BAD_LINE } from '../../../shared/messages'
 import {
@@ -1437,4 +1438,40 @@ test('an agent review shows its comments to tick and edit, and Publish sends onl
   await panel.press({ type: 'Button', text: 'Publish 1 comment' })
   assert.deepEqual(inputsTo(host, 'actions.publishReview'), [{ target, id: handback.id, hash: 'h1', summary: null, comments: [{ index: 0, text: 'Rename this. Please.' }] }])
   assert.ok(callouts().some(([tone, text]) => tone === 'success' && String(text).includes('Published 1 comment.')))
+})
+
+test('Customize beside an action previews it with a form, and Run sends what was typed', async () => {
+  const button = { key: 'project:review', title: 'Review with the team agent', source: 'project', workspace: 'prSource', hash: 'h1', trusted: true, confirm: false, warning: null, blocked: null, choices: { model: 'gpt-5' } } as const
+  const customize = {
+    cli: 'copilot',
+    model: 'gpt-5',
+    agentName: null,
+    inputs: { focus: '' },
+    workspace: 'prSource',
+    branch: null,
+    file: { cli: 'copilot', model: null, agentName: null, inputs: { focus: '' }, workspace: 'prSource' },
+    inputDefs: [{ name: 'focus', title: 'Focus', default: null, options: null, required: false }],
+    missing: [],
+    clis: ['copilot', 'claude'],
+    models: ['gpt-5'],
+    workspaces: ['prSource'],
+    agents: { copilot: ['reviewer'] }
+  } satisfies ActionCustomize
+  const preview: ActionPreview = { key: button.key, title: button.title, hash: 'h1', trusted: true, agent: 'copilot', agentName: null, place: 'hotfix', context: [], prompt: 'Review PR 7', warning: null, customize }
+  const host = await open({
+    'actions.list': { actions: [button], problems: [] },
+    'actions.preview': preview,
+    'actions.run': { status: 'sent', agent: 'copilot', workspace: { id: 'ws-1', name: 'hotfix' } }
+  })
+  const target = { kind: 'pullRequest', ...REVIEW_KEY }
+  assert.equal(panel.find({ type: 'Button', text: `${button.title} •` })?.props.tooltip, 'Uses your last choices: model gpt-5')
+  await panel.press({ type: 'IconButton', label: `Customize "${button.title}"` })
+  assert.deepEqual(inputsTo(host, 'actions.preview'), [{ target, key: button.key }])
+  assert.ok(panel.find({ type: 'Textarea', label: 'Prompt' }), 'the prompt is editable')
+  await panel.type({ type: 'Input', label: 'Model' }, 'gpt-5-mini', { replace: true })
+  await panel.type({ type: 'Textarea', label: 'Focus' }, 'tests')
+  await panel.press({ type: 'Button', text: 'Run' })
+  assert.deepEqual(inputsTo(host, 'actions.run'), [
+    { target, key: button.key, hash: 'h1', custom: { cli: 'copilot', model: 'gpt-5-mini', agentName: null, inputs: { focus: 'tests' }, workspace: 'prSource' } }
+  ])
 })

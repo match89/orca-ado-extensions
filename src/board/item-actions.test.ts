@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
-import { ACTION_LABELS, problemsTitle } from '../shared/action-flow'
-import type { ActionButton, ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from '../shared/actions'
+import { ACTION_LABELS, draftOf, problemsTitle } from '../shared/action-flow'
+import type { ActionButton, ActionCustom, ActionCustomize, ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from '../shared/actions'
 import type { StartRepos, StartRefused, WorkspaceRef } from '../shared/work'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from './fake-dom'
 import { actionsSection, actionTargetOf, createItemActions, type ActionHandlers, type ActionsState } from './item-actions'
@@ -13,7 +13,22 @@ const PLAN: ActionButton = { key: 'plan', title: 'Plan the change', source: 'pro
 const REVIEW: ActionButton = { ...PLAN, key: 'review', title: 'Review the story', hash: 'h-review', trusted: false, confirm: true }
 const BLOCKED: ActionButton = { ...PLAN, key: 'fix', title: 'Fix the build', source: 'user', blocked: 'Needs a linked pull request.' }
 const LISTED: ActionList = { actions: [PLAN, REVIEW], problems: [] }
-const PREVIEW: ActionPreview = { key: 'review', title: 'Review the story', hash: 'h-review', trusted: false, agent: 'Claude', agentName: null, place: 'a new branch', context: ['the work item'], prompt: 'Review #4211', warning: 'Runs outside the sandbox.' }
+const CUSTOMIZE: ActionCustomize = {
+  cli: 'claude',
+  model: null,
+  agentName: null,
+  inputs: { focus: '' },
+  workspace: 'newBranch',
+  branch: 'feature/4211-add-vehicle-search-filters',
+  file: { cli: 'claude', model: null, agentName: null, inputs: { focus: '' }, workspace: 'newBranch' },
+  inputDefs: [{ name: 'focus', title: 'Focus', default: null, options: null, required: false }],
+  missing: [],
+  clis: ['claude', 'copilot'],
+  models: ['gpt-5'],
+  workspaces: ['newBranch', 'current'],
+  agents: { copilot: ['reviewer'], claude: [] }
+}
+const PREVIEW: ActionPreview = { key: 'review', title: 'Review the story', hash: 'h-review', trusted: false, agent: 'Claude', agentName: null, place: 'a new branch', context: ['the work item'], prompt: 'Review #4211', warning: 'Runs outside the sandbox.', customize: CUSTOMIZE }
 const CREATED: ActionResult = { status: 'created', branch: WORKSPACE.name, agent: 'Claude', workspace: WORKSPACE }
 const SENT: ActionResult = { status: 'sent', agent: 'Claude', workspace: WORKSPACE }
 
@@ -21,7 +36,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 const fake = (node: HTMLElement | null) => node as unknown as FakeNode
 
 function harness(lists: (ActionList | Error)[] = [LISTED]) {
-  const calls = { list: [] as ActionTarget[], preview: [] as string[], run: [] as ActionRunInput[], created: [] as WorkspaceRef[], ran: 0, changed: 0 }
+  const calls = { list: [] as ActionTarget[], preview: [] as string[], custom: [] as (ActionCustom | undefined)[], run: [] as ActionRunInput[], created: [] as WorkspaceRef[], ran: 0, changed: 0 }
   let preview: ActionPreview | StartRefused = PREVIEW
   let result: ActionResult | Error = CREATED
   const actions = createItemActions({
@@ -31,8 +46,9 @@ function harness(lists: (ActionList | Error)[] = [LISTED]) {
         const next = lists.length > 1 ? lists.shift()! : lists[0]
         return next instanceof Error ? Promise.reject(next) : Promise.resolve(next)
       },
-      previewAction: ({ key }) => {
+      previewAction: ({ key, custom }) => {
         calls.preview.push(key)
+        calls.custom.push(custom)
         return Promise.resolve(preview)
       },
       runAction: input => {
@@ -160,8 +176,13 @@ function view(state: Partial<ActionsState>, disabled = false) {
     cancel: () => calls.push('cancel'),
     show: workspace => calls.push(`show ${workspace.id}`),
     toggleProblems: () => calls.push('toggleProblems'),
+    customize: action => calls.push(`customize ${action.key}`),
+    toggleCustomize: () => calls.push('toggleCustomize'),
+    edit: change => calls.push(`edit ${change.field}=${change.value}`),
+    update: () => calls.push('update'),
+    reset: () => calls.push('reset'),
   }
-  const full: ActionsState = { listing: { status: 'ready', listed: LISTED }, preview: null, notice: null, busy: false, problemsOpen: false, ...state }
+  const full: ActionsState = { listing: { status: 'ready', listed: LISTED }, preview: null, notice: null, busy: false, problemsOpen: false, customizing: false, draft: null, pressed: null, ...state }
   return { node: fake(actionsSection(full, handlers, disabled)), calls }
 }
 
@@ -225,7 +246,71 @@ test('the notice after a run opens its workspace, and problems fold open', () =>
 test('the whole section is off while the item saves or an action runs', () => {
   withFakeDom(() => {
     for (const { node } of [view({}, true), view({ busy: true })]) {
-      assert.deepEqual(findAll(node, each => each.tagName === 'button').map(each => each.disabled), [true, true, true])
+      assert.deepEqual(findAll(node, each => each.tagName === 'button').map(each => each.disabled), [true, true, true, true, true])
     }
+  })
+})
+
+test('Customize opens the form; edits stay in the form until Update previews them, and Run sends them', async () => {
+  const t = harness()
+  t.actions.follow(target)
+  await settle()
+  await t.actions.customize(PLAN)
+  assert.equal(t.actions.state().customizing, true)
+  assert.deepEqual(t.calls.custom, [undefined], 'the first preview shows what a plain click would do')
+  const changed = t.calls.changed
+  t.actions.edit({ field: 'model', value: ' gpt-5 ' })
+  t.actions.edit({ field: 'input', name: 'focus', value: 'filters' })
+  t.actions.edit({ field: 'extra', value: 'Be brief.' })
+  assert.equal(t.calls.changed, changed, 'typing repaints nothing')
+  await t.actions.update()
+  const sent = { cli: 'claude', model: 'gpt-5', agentName: null, inputs: { focus: 'filters' }, workspace: 'newBranch', branch: 'feature/4211-add-vehicle-search-filters', extra: 'Be brief.' }
+  assert.deepEqual(t.calls.custom[1], sent)
+  assert.equal(t.actions.state().draft?.extra, 'Be brief.', 'a new preview keeps the typed extra text')
+  t.actions.edit({ field: 'prompt', value: 'Just this.' })
+  await t.actions.run(PREVIEW, true)
+  assert.deepEqual(t.calls.run[0], { target, key: 'review', hash: 'h-review', trust: true, custom: { ...sent, model: null, inputs: { focus: '' }, extra: 'Be brief.', prompt: 'Just this.' } })
+  assert.equal(t.actions.state().preview, null)
+})
+
+test('a button that needs inputs opens Customize, and the file values reset the form', async () => {
+  const t = harness()
+  t.actions.follow(target)
+  await settle()
+  await t.actions.press({ ...PLAN, needsInput: true })
+  assert.deepEqual(t.calls.run, [], 'nothing runs without its inputs')
+  assert.equal(t.actions.state().customizing, true)
+  t.actions.edit({ field: 'cli', value: 'copilot' })
+  await t.actions.reset()
+  assert.equal(t.calls.custom[1]?.cli, 'claude')
+  t.actions.toggleCustomize()
+  assert.equal(t.actions.state().customizing, false)
+  await t.actions.run(PREVIEW, false)
+  assert.equal((t.calls.run[0] as ActionRunInput).custom, undefined, 'with Customize closed the run uses the remembered choices')
+})
+
+test('each action has a Customize button, and remembered choices show in the tooltip', () => {
+  withFakeDom(() => {
+    const remembered = { ...PLAN, choices: { model: 'gpt-5' } }
+    const { node, calls } = view({ listing: { status: 'ready', listed: { actions: [remembered], problems: [] } } })
+    const tune = find(node, each => each.attributes.get('aria-label') === ACTION_LABELS.customizeAction('Plan the change'))!
+    fire(tune, 'click')
+    assert.deepEqual(calls, ['customize plan'])
+    assert.equal(named(node, 'Plan the change').title, ACTION_LABELS.remembered('model gpt-5'))
+  })
+})
+
+test('the Customize form edits the draft and previews again when the CLI or workspace changes', () => {
+  withFakeDom(() => {
+    const { node, calls } = view({ preview: PREVIEW, customizing: true, draft: draftOf(PREVIEW) })
+    const control = (act: string) => find(node, each => each.dataset.act === act)!
+    for (const act of ['cli', 'model', 'agent', 'workspace', 'branch', 'input-focus', 'extra', 'prompt']) assert.ok(control(act), act)
+    control('model').value = 'gpt-5'
+    fire(control('model'), 'input')
+    control('workspace').value = 'current'
+    fire(control('workspace'), 'change')
+    fire(named(node, ACTION_LABELS.resetFile), 'click')
+    assert.deepEqual(calls, ['edit model=gpt-5', 'edit workspace=current', 'update', 'reset'])
+    assert.ok(!find(node, each => each.tagName === 'pre'), 'the prompt is the editable text area')
   })
 })

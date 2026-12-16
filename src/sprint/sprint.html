@@ -157,6 +157,16 @@
       .problems-head svg { width: 12px; height: 12px; }
       .problems-head[aria-expanded='false'] svg { transform: rotate(-90deg); }
       .problems { display: flex; flex-direction: column; gap: 4px; }
+      .action-group { display: inline-flex; align-items: stretch; }
+      .action-group > .button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+      .action-group > .action-tune { display: inline-flex; align-items: center; margin-left: 1px; padding: 0 6px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+      .action-tune svg { width: 14px; height: 14px; }
+      .button.customized::after { content: ' \2022'; }
+      .action-customize { display: flex; flex-direction: column; gap: 8px; }
+      .action-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .action-field label { font-size: 12px; color: var(--orca-muted-foreground); }
+      .action-field .input { width: 100%; max-width: none; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--orca-input); border-radius: var(--orca-radius); background: var(--orca-background); color: var(--orca-foreground); font: inherit; }
+      .action-field textarea[data-act='prompt'] { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
       .handback-pr { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--orca-border); padding-top: 6px; }
       .handback-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .dialog-work .field textarea { min-height: 120px; }

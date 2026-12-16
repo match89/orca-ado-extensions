@@ -666,7 +666,7 @@ function openRef(ref: RunRef): void {
     runState: null
   }
   actions.sync(null, '')
-  root.replaceChildren(toolbar.node, actions.node, banner, note, body, actions.dialog, testsView.dialog, testsView.lightbox)
+  root.replaceChildren(toolbar.node, actions.node, banner, note, body, testsView.lightbox)
   reportVisibility()
   void loadView()
 }

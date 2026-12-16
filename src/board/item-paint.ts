@@ -37,7 +37,7 @@ export function controlOf(root: Element, key: string): HTMLElement | null {
 }
 
 /** Marks a control so focus can find it again after a repaint. */
-export function marked<T extends HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement>(key: string, node: T, disabled = false): T {
+export function marked<T extends HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(key: string, node: T, disabled = false): T {
   node.dataset.act = key
   node.disabled = disabled
   return node

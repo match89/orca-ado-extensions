@@ -25,7 +25,7 @@ import {
   type PanelState,
   type Section,
 } from './details-state'
-import type { ActionRequests } from './item-actions'
+import { actionHandlersOf, type ActionRequests } from './item-actions'
 import type { HandbackRequests } from './item-handback'
 import { createItemWork, type ItemWork } from './item-work'
 import { paintPanel, panelSkeleton, placeOf, type PanelHandlers } from './panel-view'
@@ -132,14 +132,7 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
     chooseProject: projectId => work?.start.chooseProject(projectId),
     chooseCloneRepo: repoId => work?.start.chooseCloneRepo(repoId),
     toggleAlso: value => work?.start.toggleAlso(value),
-    actions: {
-      reload: () => void work?.actions.reload(),
-      press: action => void work?.actions.press(action),
-      run: shown => void work?.actions.run(shown, !shown.trusted),
-      cancel: () => work?.actions.cancel(),
-      show: workspace => void work?.actions.show(workspace),
-      toggleProblems: () => work?.actions.toggleProblems(),
-    },
+    actions: actionHandlersOf(() => work?.actions ?? null),
     handback: {
       reload: () => void work?.handback.reload(),
       edit: (id, index, change) => work?.handback.edit(id, index, change),

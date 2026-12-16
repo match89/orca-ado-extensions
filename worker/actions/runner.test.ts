@@ -2,14 +2,14 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, hostError, mountWorker, test } from 'orca/testing'
-import type { ActionList, ActionTarget } from '../../src/shared/actions'
+import type { ActionList, ActionPreview, ActionTarget } from '../../src/shared/actions'
 import type { ReleaseSummary } from '../../src/shared/releases'
 import type { TestsView } from '../../src/shared/tests'
 import type { PrimaryArtifact } from '../ado/releases'
 import type { LogChunk, RunSummary, RunView } from '../../src/shared/pipelines'
 import type { PrReview } from '../../src/shared/reviews'
 import type { DetailPr, WorkItemDetails, WorkItemSummary } from '../../src/shared/work'
-import { ACTION_CHANGED, ACTION_GONE, ACTION_NEEDS_REPO, ACTION_UNTRUSTED, agentNotFound, CHECKOUT_FORK, NO_ITEM_WORKSPACE, RELEASE_NO_REPO, REPO_GONE, RUN_NO_REPO } from '../messages'
+import { ACTION_BRANCH_FIXED, ACTION_CHANGED, ACTION_GONE, actionCustomBad, actionInputMissing, ACTION_NEEDS_REPO, ACTION_UNTRUSTED, agentNotFound, CHECKOUT_FORK, NO_ITEM_WORKSPACE, RELEASE_NO_REPO, REPO_GONE, RUN_NO_REPO } from '../messages'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
 import { memoryStore } from '../test-support'
 import type { WorkspaceEntry } from '../workspace/focused'
@@ -17,6 +17,7 @@ import { createLinkStore } from '../workspace/links'
 import { createPendingLinks } from '../workspace/pending'
 import type { AdoRemote } from '../workspace/remotes'
 import { createAgentNames } from './agent-name'
+import { createActionChoices } from './customize'
 import { createActionTrust } from './catalog'
 import { createHandbacks } from './handback'
 import { multiRepoContract, outputContract } from './output'
@@ -255,6 +256,8 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     runBranchTemplate: () => 'fix/{pipeline}-{runNumber}',
     releaseBranchTemplate: () => 'fix/{definition}-{release}',
     defaultAgent: () => 'claude',
+    choices: await createActionChoices(store),
+    modelSuggestions: () => ['gpt-5'],
     creating,
     myId: async () => ME_ID,
     pullRequest: async () => rawPrOf(),
@@ -657,3 +660,106 @@ test('a test name pattern matches the title or the automated name', () => {
   assert.equal(testMatches({ test: ['login*'], source: null, pipeline: null }, test1), false)
   assert.equal(testMatches({ test: null, source: null, pipeline: null }, test1), true)
 })
+
+const CUSTOM = [
+  '---',
+  'title: Fix with inputs',
+  'on: workItem',
+  'workspace: newBranch',
+  'agent:',
+  '  cli: copilot',
+  'inputs:',
+  '  scope:',
+  '    title: What to fix',
+  '    required: true',
+  '  depth:',
+  '    options: [quick, deep]',
+  '    default: quick',
+  '---',
+  'Fix {{input.scope}} ({{input.depth}}) on {{branch}}.',
+  ''
+].join('\n')
+
+test('Customize sets inputs, model, extra text and the new branch; the choices are remembered for a plain click', () =>
+  setup(async ({ w, calls, main, agentNames }) => {
+    await fs.writeFile(path.join(main.path, '.github/ado-actions/custom.md'), CUSTOM)
+    const custom = ((await w.request('actions.list', { target: TARGET })) as ActionList).actions.find(button => button.key === 'project:custom')
+    assert.ok(custom)
+    assert.equal(custom.needsInput, true, 'a required input without a value opens Customize')
+    assert.equal(custom.choices, undefined)
+    assert.deepEqual(await w.request('actions.run', { target: TARGET, key: custom.key, hash: custom.hash, trust: true }), { status: 'refused', message: actionInputMissing(['What to fix']), tone: 'warning' })
+
+    const plain = (await w.request('actions.preview', { target: TARGET, key: custom.key })) as ActionPreview
+    assert.deepEqual(
+      [plain.customize.cli, plain.customize.model, plain.customize.inputs, plain.customize.missing, plain.customize.branch, plain.customize.workspaces, plain.customize.models],
+      ['copilot', null, { scope: '', depth: 'quick' }, ['scope'], BRANCH, ['newBranch', 'current'], ['gpt-5']]
+    )
+
+    const choices = { model: 'gpt-5', inputs: { scope: 'the search box', depth: 'deep' }, extra: 'Keep it small.', branch: 'feature/1204-custom' }
+    const preview = (await w.request('actions.preview', { target: TARGET, key: custom.key, custom: choices })) as ActionPreview
+    assert.equal(preview.prompt, 'Fix the search box (deep) on feature/1204-custom.\n\nKeep it small.')
+    assert.match(preview.place, /feature\/1204-custom/)
+    assert.deepEqual(preview.customize.missing, [])
+
+    assert.deepEqual(await w.request('actions.preview', { target: TARGET, key: custom.key, custom: { model: 'gpt 5; rm -rf' } }), {
+      status: 'refused',
+      message: actionCustomBad('"gpt 5; rm -rf" isn\'t a model name.'),
+      tone: 'warning'
+    })
+    assert.deepEqual(await w.request('actions.preview', { target: TARGET, key: custom.key, custom: { workspace: 'prSource' } }), {
+      status: 'refused',
+      message: actionCustomBad('workspace must be newBranch or current.'),
+      tone: 'warning'
+    })
+    assert.deepEqual(await w.request('actions.preview', { target: TARGET, key: custom.key, custom: { inputs: { depth: 'huge' } } }), {
+      status: 'refused',
+      message: actionCustomBad('depth must be one of quick, deep.'),
+      tone: 'warning'
+    })
+    assert.deepEqual(await w.request('actions.preview', { target: TARGET, key: custom.key, custom: { branch: 'bad..branch' } }), {
+      status: 'refused',
+      message: actionCustomBad('"bad..branch" isn\'t a branch name git takes.'),
+      tone: 'warning'
+    })
+
+    const result = await w.request('actions.run', { target: TARGET, key: custom.key, hash: custom.hash, trust: true, custom: choices })
+    assert.equal((result as { status: string }).status, 'created')
+    const made = calls.find(call => call.method === 'workspace.create')?.params as { name: string }
+    assert.equal(made.name, 'feature/1204-custom')
+    const launched = calls.find(call => call.method === 'agent.launch')?.params as { workspaceId: string; prompt: string }
+    assert.equal(launched.prompt, preview.prompt)
+    assert.equal(agentNames.commandFor({ agent: 'copilot', workspaceId: launched.workspaceId, command: 'copilot' }), 'copilot --model gpt-5')
+
+    const again = ((await w.request('actions.list', { target: ITEM })) as ActionList).actions.find(button => button.key === 'project:custom')
+    assert.ok(again)
+    assert.deepEqual(again.choices, { model: 'gpt-5', inputs: { scope: 'the search box', depth: 'deep' } }, 'extra text and the branch are not remembered')
+    assert.equal(again.needsInput, undefined)
+    const remembered = (await w.request('actions.preview', { target: ITEM, key: custom.key })) as ActionPreview
+    assert.equal(remembered.prompt, `Fix the search box (deep) on feature/1204-custom.`, 'a plain click uses the remembered inputs')
+    assert.equal(remembered.customize.file.model, null)
+    assert.equal(remembered.customize.branch, null, 'the workspace exists, so there is no new branch to name')
+    assert.deepEqual(await w.request('actions.preview', { target: ITEM, key: custom.key, custom: { branch: 'feature/other' } }), { status: 'refused', message: ACTION_BRANCH_FIXED, tone: 'warning' })
+
+    calls.length = 0
+    const plainRun = await w.request('actions.run', { target: ITEM, key: custom.key, hash: custom.hash, custom: { prompt: 'Do exactly this.' } })
+    assert.equal((plainRun as { status: string }).status, 'sent')
+    assert.equal((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt, 'Do exactly this.', 'an edited prompt is sent as it is')
+    assert.equal(agentNames.commandFor({ agent: 'copilot', workspaceId: launched.workspaceId, command: 'copilot' }), 'copilot --model gpt-5', 'the remembered model applies')
+  }))
+
+test('a run fix branch can be renamed, a pull request source branch cannot', () =>
+  setup(async ({ w, main, calls }) => {
+    await writeAction(main, 'fix-run', RUN_FIX)
+    await writeAction(main, 'review-pr', PR_REVIEW)
+    const [fix] = ((await w.request('actions.list', { target: RUN_TARGET })) as ActionList).actions
+    const preview = (await w.request('actions.preview', { target: RUN_TARGET, key: fix.key })) as ActionPreview
+    assert.equal(preview.customize.branch, FIX_BRANCH)
+    const result = await w.request('actions.run', { target: RUN_TARGET, key: fix.key, hash: fix.hash, trust: true, custom: { branch: 'fix/flaky-search' } })
+    assert.equal((result as { status: string }).status, 'created')
+    assert.equal((calls.find(call => call.method === 'workspace.create')?.params as { name: string }).name, 'fix/flaky-search')
+
+    const [review] = ((await w.request('actions.list', { target: PR_TARGET })) as ActionList).actions
+    const reviewPreview = (await w.request('actions.preview', { target: PR_TARGET, key: review.key })) as ActionPreview
+    assert.equal(reviewPreview.customize.branch, null)
+    assert.deepEqual(await w.request('actions.run', { target: PR_TARGET, key: review.key, hash: review.hash, trust: true, custom: { branch: 'other' } }), { status: 'refused', message: ACTION_BRANCH_FIXED, tone: 'warning' })
+  }))

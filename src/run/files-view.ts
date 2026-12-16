@@ -121,19 +121,10 @@ export function createTestsView() {
       const applying = actions.actions.filter(action => action.blocked === null && (action.tests ?? []).some(ref => testKey(ref) === key))
       slot.replaceChildren()
       slot.hidden = applying.length === 0
-      for (const action of applying) {
-        const item = button(action.title, () => onTest(action, test), 'button secondary small')
-        item.disabled = actions.busy
-        item.title = `Run ${action.title} on this test only`
-        slot.append(item)
-      }
+      const target = source?.testTarget
+      if (target?.kind !== 'test') continue
+      for (const action of applying) slot.append(actions.buttonFor(action, { ...target, tests: [{ runId: test.runId, resultId: test.resultId }] }, action.title))
     }
-  }
-
-  function onTest(action: ActionButton, test: FailedTest): void {
-    const target = source?.testTarget
-    if (target?.kind !== 'test') return
-    actions.pressOn(action, { ...target, tests: [{ runId: test.runId, resultId: test.resultId }] })
   }
 
   async function load(refresh: boolean): Promise<void> {
@@ -243,7 +234,6 @@ export function createTestsView() {
   return {
     node,
     lightbox: lightbox.node,
-    dialog: actions.dialog,
     get view() {
       return view
     },

@@ -6,6 +6,7 @@ import type { StorePort } from '../connections'
 import type { Entities } from '../data/entities'
 import { createAgentNames } from '../actions/agent-name'
 import { createActionTrust, type ActionFs } from '../actions/catalog'
+import { createActionChoices } from '../actions/customize'
 import type { HandbackFs, Handbacks } from '../actions/handback'
 import { registerActionHandlers } from '../actions/runner'
 import type { ObjectSources } from '../actions/subjects'
@@ -127,6 +128,8 @@ export async function registerWorkspaceHandlers(
     platform: shell.platform,
     trust,
     agentNames,
+    choices: await createActionChoices(store),
+    modelSuggestions: settings.modelSuggestions,
     item: async (org, id) => boards.cachedItem(org, id) ?? (await boards.details(org, id, { comments: false })).item,
     details: (org, id, comments) => boards.details(org, id, { comments }),
     me,

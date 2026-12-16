@@ -4,12 +4,17 @@ const EXPECT_MS = 60_000
 const CAP = 20
 // The CLIs that take more folders to work in with --add-dir.
 const ADD_DIR_CLIS: ReadonlySet<string> = new Set(['copilot', 'claude'])
+// The CLIs that take --model.
+export const MODEL_CLIS: ReadonlySet<string> = new Set(['copilot', 'claude'])
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}$/
 
 export interface LaunchExtras {
   /** A Copilot custom agent, picked with --agent. */
   name?: string | null
   /** More folders the agent works in, such as the item's sibling workspaces. */
   dirs?: readonly string[]
+  /** The model, picked with --model. */
+  model?: string | null
 }
 
 export interface AgentNames {
@@ -22,10 +27,12 @@ export interface AgentNames {
 export function createAgentNames(now: () => number, platform: string = process.platform): AgentNames {
   const waiting = new Map<string, { cli: string; flags: string; at: number }>()
   return {
-    expect(workspaceId, cli, { name = null, dirs = [] }) {
+    expect(workspaceId, cli, { name = null, dirs = [], model = null }) {
       if (name !== null && !validAgent(name)) throw new Error(`Not an agent name: ${JSON.stringify(name)}`)
+      if (model !== null && !MODEL.test(model)) throw new Error(`Not a model name: ${JSON.stringify(model)}`)
       const flags = [
         ...(name !== null && cli === 'copilot' ? [`--agent ${name}`] : []),
+        ...(model !== null && MODEL_CLIS.has(cli) ? [`--model ${model}`] : []),
         ...(ADD_DIR_CLIS.has(cli) && platform !== 'win32' ? dirs.filter(dir => dir !== '' && !PATH_CONTROL.test(dir)).map(dir => `--add-dir ${quoted(dir)}`) : [])
       ].join(' ')
       waiting.delete(workspaceId)

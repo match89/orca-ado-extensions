@@ -74,7 +74,8 @@ export interface SubjectDeps extends LaunchDeps, ObjectSources {
   releaseBranchTemplate: () => string
 }
 
-export interface CreatePlan { projectId: string; name: string; baseBranch?: string }
+/** `fresh`: `name` is a new branch the plugin chose, which Customize may rename. */
+export interface CreatePlan { projectId: string; name: string; baseBranch?: string; fresh?: boolean }
 
 export type Where = { workspace: WorkspaceEntry } | { create: CreatePlan } | StartRefused
 
@@ -234,7 +235,7 @@ async function itemSubject(deps: SubjectDeps, { org, id, repo, also }: Extract<A
       if (action.workspace === 'current') return refuse(NO_ITEM_WORKSPACE, 'warning')
       if (!picked) return refuse(ACTION_NEEDS_REPO, 'warning')
       if (!projectId) return refuse(NO_PROJECT, 'danger')
-      return { create: { projectId, name: branchFor(deps.branchTemplate(), details.item) } }
+      return { create: { projectId, name: branchFor(deps.branchTemplate(), details.item), fresh: true } }
     },
     variables: (action, branch) => ({
       ...common(action, id, branch, org, projectOf(details.item.url) ?? ''),
@@ -365,7 +366,7 @@ async function placeOf(deps: SubjectDeps, spot: BranchSpot): Promise<Place> {
       const found = repo.on(wanted)
       if (found) return { workspace: found.workspace }
       if (!projectId) return refuse(NO_PROJECT, 'danger')
-      return { create: { projectId, name: wanted, baseBranch: `${repo.home.remote.remote}/${branch}` } }
+      return { create: { projectId, name: wanted, baseBranch: `${repo.home.remote.remote}/${branch}`, ...(wanted !== branch ? { fresh: true } : {}) } }
     }
   }
 }

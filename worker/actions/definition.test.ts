@@ -17,7 +17,8 @@ test('an action file becomes a definition with defaults', () => {
       on: 'workItem',
       when: { type: ['Bug'], state: null, assignedToMe: null },
       workspace: 'newBranch',
-      agent: { cli: 'copilot', name: 'implementer' },
+      agent: { cli: 'copilot', name: 'implementer', model: null },
+      inputs: [],
       context: ['item', 'comments'],
       confirm: null,
       output: null,
@@ -27,6 +28,23 @@ test('an action file becomes a definition with defaults', () => {
   })
   const plain = readAction('plain.md', file(BASIC))
   assert.ok('action' in plain && plain.action.context.join() === 'item' && plain.action.agent.cli === null)
+})
+
+test('an action declares a model and inputs its prompt uses as {{input.name}}', () => {
+  const read = readAction(
+    'fix.md',
+    file('title: Fix\non: workItem\nworkspace: newBranch\nagent:\n  model: gpt-5\ninputs:\n  scope:\n    title: What to fix\n    required: true\n  depth:\n    options: [quick, deep]\n    default: quick', 'Fix {{input.scope}}, {{input.depth}}.')
+  )
+  assert.ok('action' in read)
+  assert.equal(read.action.agent.model, 'gpt-5')
+  assert.deepEqual(read.action.inputs, [
+    { name: 'scope', title: 'What to fix', default: null, options: null, required: true },
+    { name: 'depth', title: 'depth', default: 'quick', options: ['quick', 'deep'], required: false }
+  ])
+  assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch', 'Fix {{input.scope}}.')) ?? '', /^Unknown variable \{\{input.scope\}\}/)
+  assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\ninputs:\n  depth:\n    options: [quick]\n    default: deep')) ?? '', /default must be one of its options/)
+  assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\nagent:\n  model: "gpt 5; rm"')) ?? '', /isn't a model name/)
+  assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\ninputs:\n  _bad:\n    title: Bad')) ?? '', /name an input/)
 })
 
 test('pull request and run actions have their own workspaces, filters, context and variables', () => {

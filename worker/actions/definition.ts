@@ -31,10 +31,14 @@ export interface ReleaseWhen { result: RunResult[] | null; definition: string[] 
 /** `pipeline`: the run's pipeline, or the release's definition. */
 export interface TestWhen { test: string[] | null; source: ('run' | 'release')[] | null; pipeline: string[] | null }
 
+/** A value the user gives in Customize, used in the prompt as `{{input.<name>}}`. */
+export interface InputDef { name: string; title: string; default: string | null; options: string[] | null; required: boolean }
+
 interface CommonDef {
   id: string
   title: string
-  agent: { cli: AgentCli | null; name: string | null }
+  agent: { cli: AgentCli | null; name: string | null; model: string | null }
+  inputs: InputDef[]
   confirm: boolean | null
   output: ActionOutput | null
   body: string
@@ -78,13 +82,23 @@ const KINDS: Record<ActionOn, Kind> = {
 const ON_NAMES = 'workItem, pullRequest, run, release or test'
 
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const KEYS = new Set(['title', 'on', 'when', 'workspace', 'agent', 'context', 'output', 'confirm', 'repos'])
+const KEYS = new Set(['title', 'on', 'when', 'workspace', 'agent', 'context', 'output', 'confirm', 'repos', 'inputs'])
+export const MAX_INPUTS = 10
+export const MAX_INPUT_CHARS = 4000
+const INPUT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
+const INPUT_KEYS = new Set(['title', 'default', 'options', 'required'])
+/** A model name as the CLIs take it, such as gpt-5 or claude-sonnet-4.5. */
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}$/
 // Each output is shown and published from one view: a pull request draft from the work item, a review from the pull request.
 const OUTPUT_ON: Record<ActionOutput, ActionOn> = { pullRequestDraft: 'workItem', reviewComments: 'pullRequest' }
 const CLIS: ReadonlySet<string> = new Set<AgentCli>(['copilot', 'claude'])
 const VARIABLE = /\{\{\s*([^{}]*?)\s*\}\}/g
 
 class Invalid extends Error {}
+
+export function workspacesOf(on: ActionOn): readonly string[] {
+  return KINDS[on].workspaces
+}
 
 export function actionIdOf(file: string): string | null {
   const id = file.endsWith('.md') ? file.slice(0, -3) : null
@@ -135,10 +149,12 @@ function actionOf(id: string, data: YamlMap, body: string): ActionDef {
 
   const confirm = data.confirm === undefined || data.confirm === null ? null : flag(data.confirm, 'confirm')
   if (body === '') throw new Invalid('The prompt after the front matter is empty.')
-  const unknownVariable = variablesIn(body).find(name => !kind.variables.includes(name))
-  if (unknownVariable !== undefined) throw new Invalid(`Unknown variable {{${unknownVariable}}}. Variables: ${kind.variables.join(', ')}.`)
+  const inputs = inputsOf(data.inputs)
+  const variables = [...kind.variables, ...inputs.map(input => `input.${input.name}`)]
+  const unknownVariable = variablesIn(body).find(name => !variables.includes(name))
+  if (unknownVariable !== undefined) throw new Invalid(`Unknown variable {{${unknownVariable}}}. Variables: ${variables.join(', ')}.`)
 
-  const common = { id, title, agent: agentOf(data.agent), confirm, output, body }
+  const common = { id, title, agent: agentOf(data.agent), inputs, confirm, output, body }
   const when = filtersOf(data.when, kind)
   const context = contextOf(data.context, kind)
   const repos = data.repos === undefined || data.repos === null ? [] : names(data.repos, 'repos')
@@ -229,15 +245,45 @@ function resultsOf(map: YamlMap): RunResult[] | null {
 }
 
 function agentOf(value: Yaml | undefined): CommonDef['agent'] {
-  if (value === undefined || value === null) return { cli: null, name: null }
+  if (value === undefined || value === null) return { cli: null, name: null, model: null }
   const map = mapOf(value, 'agent')
-  const unknown = Object.keys(map).find(key => key !== 'cli' && key !== 'name')
-  if (unknown !== undefined) throw new Invalid(`agent.${unknown} isn't known. Use agent.cli and agent.name.`)
+  const unknown = Object.keys(map).find(key => key !== 'cli' && key !== 'name' && key !== 'model')
+  if (unknown !== undefined) throw new Invalid(`agent.${unknown} isn't known. Use agent.cli, agent.name and agent.model.`)
   const cli = map.cli === undefined || map.cli === null ? null : text(map.cli, 'agent.cli')
   if (cli !== null && !CLIS.has(cli)) throw new Invalid(`agent.cli must be copilot or claude, not ${quoted(cli)}.`)
   const name = map.name === undefined || map.name === null ? null : text(map.name, 'agent.name')
   if (name !== null && !validAgent(name)) throw new Invalid('agent.name may hold letters, digits, dots, dashes and underscores only.')
-  return { cli: cli as AgentCli | null, name }
+  const model = map.model === undefined || map.model === null ? null : text(map.model, 'agent.model')
+  if (model !== null && !MODEL_NAME.test(model)) throw new Invalid(`agent.model ${quoted(model)} isn't a model name.`)
+  return { cli: cli as AgentCli | null, name, model }
+}
+
+function inputsOf(value: Yaml | undefined): InputDef[] {
+  if (value === undefined || value === null) return []
+  const map = mapOf(value, 'inputs')
+  const entries = Object.entries(map)
+  if (entries.length > MAX_INPUTS) throw new Invalid(`An action has at most ${MAX_INPUTS} inputs.`)
+  return entries.map(([name, raw]) => {
+    if (!INPUT_NAME.test(name)) throw new Invalid(`inputs.${name}: name an input with a letter, then letters, digits or underscores.`)
+    const key = `inputs.${name}`
+    const fields = raw === null ? {} : mapOf(raw, key)
+    const unknown = Object.keys(fields).find(field => !INPUT_KEYS.has(field))
+    if (unknown !== undefined) throw new Invalid(`${key}.${unknown} isn't known. Use title, default, options and required.`)
+    const title = fields.title === undefined || fields.title === null ? name : text(fields.title, `${key}.title`)
+    if (title.length > MAX_TITLE_CHARS) throw new Invalid(`${key}.title is longer than ${MAX_TITLE_CHARS} characters.`)
+    const fallback = fields.default === undefined || fields.default === null ? null : scalarText(fields.default, `${key}.default`)
+    const options = fields.options === undefined || fields.options === null ? null : [...new Set(names(fields.options, `${key}.options`))]
+    if (options && fallback !== null && !options.includes(fallback)) throw new Invalid(`${key}.default must be one of its options.`)
+    const required = fields.required === undefined || fields.required === null ? false : flag(fields.required, `${key}.required`)
+    return { name, title, default: fallback, options, required }
+  })
+}
+
+function scalarText(value: Yaml, key: string): string {
+  if (typeof value === 'boolean') return String(value)
+  if (typeof value !== 'string') throw new Invalid(`${key} must be text.`)
+  if (value.length > MAX_INPUT_CHARS) throw new Invalid(`${key} is longer than ${MAX_INPUT_CHARS} characters.`)
+  return value
 }
 
 function contextOf(value: Yaml | undefined, kind: Kind): string[] {
@@ -310,7 +356,7 @@ export function formatReference(): string {
 
 An action is a Markdown file named \`<id>.md\` (letters, digits, dots, dashes, underscores). It starts with front matter between --- lines, in a small part of YAML: keys, indented keys, lists as [a, b] or "- a" lines, quoted text, true and false, and # comments. Unknown keys are errors. Everything after the front matter is the prompt.
 
-Keys: title (required, at most ${MAX_TITLE_CHARS} characters, the button's label), on (required: ${ON_NAMES}), workspace (required), when (filters; all must match), agent (cli: copilot or claude; name: a custom agent of that CLI), context (files written for the agent), output (a draft handed back for the user to publish), confirm (true shows the prompt every time), repos (work item actions only: repository name patterns the work also needs; each matching repository in Orca gets a worktree on the same branch, and the agent is told where).
+Keys: title (required, at most ${MAX_TITLE_CHARS} characters, the button's label), on (required: ${ON_NAMES}), workspace (required), when (filters; all must match), agent (cli: copilot or claude; name: a custom agent of that CLI; model: a model name such as gpt-5, passed with --model), inputs (values the user can give before a run, each an indented key with optional title, default, options and required: true; used in the prompt as {{input.<name>}}), context (files written for the agent), output (a draft handed back for the user to publish), confirm (true shows the prompt every time), repos (work item actions only: repository name patterns the work also needs; each matching repository in Orca gets a worktree on the same branch, and the agent is told where).
 
 Patterns compare without case; * stands for any text and ? for one character. Workspaces: newBranch makes or reuses the work item's branch; prSource works on the pull request's source branch; runBranch works on the run's branch, or a new fix branch when the run built the default branch; artifactBranch does the same for the branch of a release's primary build artifact; sourceBranch, for failed tests, works where runBranch or artifactBranch would for the run or release they failed in; current needs an existing workspace.
 

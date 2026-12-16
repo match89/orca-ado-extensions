@@ -26,7 +26,7 @@ function ready(value = details(), extra: Partial<PanelState> = {}): PanelState {
 }
 
 function context(overrides: Partial<ViewContext> = {}): ViewContext {
-  return { card: null, now: NOW, locale: 'en', closed: new Set(), drafts: createDrafts(), start: { lookup: { status: 'loading' }, busy: false, notice: null, shortened: false, setupSkipped: false, picker: null, waiting: null }, actions: { listing: { status: 'loading' }, preview: null, notice: null, busy: false, problemsOpen: false }, handback: { rev: 0, listing: { status: 'loading' }, edits: {}, busy: false, notice: null }, ...overrides }
+  return { card: null, now: NOW, locale: 'en', closed: new Set(), drafts: createDrafts(), start: { lookup: { status: 'loading' }, busy: false, notice: null, shortened: false, setupSkipped: false, picker: null, waiting: null }, actions: { listing: { status: 'loading' }, preview: null, notice: null, busy: false, problemsOpen: false, customizing: false, draft: null, pressed: null }, handback: { rev: 0, listing: { status: 'loading' }, edits: {}, busy: false, notice: null }, ...overrides }
 }
 
 function painted(state: PanelState, view: ViewContext = context()) {
@@ -65,6 +65,11 @@ function painted(state: PanelState, view: ViewContext = context()) {
       cancel: () => calls.push('actions.cancel'),
       show: workspace => calls.push(`actions.show ${workspace.id}`),
       toggleProblems: () => calls.push('actions.toggleProblems'),
+      customize: action => calls.push(`actions.customize ${action.key}`),
+      toggleCustomize: () => calls.push('actions.toggleCustomize'),
+      edit: change => calls.push(`actions.edit ${change.field}`),
+      update: () => calls.push('actions.update'),
+      reset: () => calls.push('actions.reset'),
     },
     handback: {
       reload: () => calls.push('handback.reload'),
@@ -643,7 +648,7 @@ test("the foot offers the item's actions and its handed-back pull request draft,
       state: { status: 'ready' as const, hash: 'h1', posted: [], draft: { kind: 'pullRequestDraft' as const, pullRequests: [{ repo: null, title: 'Add filters', description: '', targetBranch: 'main', draft: false, workItems: [] }] } },
     }
     const view = context({
-      actions: { listing: { status: 'ready', listed: { actions: [plan], problems: [] } }, preview: null, notice: null, busy: false, problemsOpen: false },
+      actions: { listing: { status: 'ready', listed: { actions: [plan], problems: [] } }, preview: null, notice: null, busy: false, problemsOpen: false, customizing: false, draft: null, pressed: null },
       handback: { rev: 7, listing: { status: 'ready', list: [handback] }, edits: { 'hb-1': { hash: 'h1', prs: [{ on: true, title: 'Add filters', description: '', target: 'main', draft: false }] } }, busy: false, notice: null },
     })
     const { skeleton, calls, repaint } = painted(ready(), view)

@@ -6,6 +6,7 @@ const ICONS = {
   open: ['M9 2.5h4.5V7', 'M13.5 2.5 7.5 8.5', 'M12 9.5v3.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-8a.5.5 0 0 1 .5-.5H7'],
   close: ['M4 4l8 8M12 4l-8 8'],
   chevron: ['M3 4.5 6 7.5 9 4.5'],
+  tune: ['M2.5 4.5h3M8.5 4.5h5', 'M7 3v3', 'M2.5 11.5h7M12.5 11.5h1', 'M11 10v3'],
 }
 
 export type IconName = keyof typeof ICONS

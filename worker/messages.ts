@@ -70,6 +70,10 @@ export function runNoWorkspace(branch: string): string {
 }
 export const ACTION_CHANGED = 'The action file changed since you saw it. Look at it again before running it.'
 export const ACTION_UNTRUSTED = 'Review this action and trust it before it runs.'
+export const actionInputMissing = (titles: string[]) => `Fill in ${titles.join(', ')} in Customize first.`
+export const actionCustomBad = (what: string) => `Customize: ${what}`
+export const ACTION_BRANCH_FIXED = "This action works on an existing branch, so its branch name can't be changed."
+export const ACTION_MODEL_IGNORED = 'Only copilot and claude are given a model; this CLI uses its own.'
 export const ACTION_NEEDS_REPO = 'Choose a repository for the new workspace first.'
 export const actionRepoNotInOrca = (repo: string) => `${repo} has no worktree in Orca yet, and an action can't add one. Untick it, or start the work with Start.`
 export const ACTION_PROMPT_TOO_LONG = "This action's prompt is too long for Orca to send. Move text into context files."

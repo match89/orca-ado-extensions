@@ -19,6 +19,46 @@ export type ActionTarget =
   /** `tests`: the failed tests to work on; empty for all of them. */
   | { kind: 'test'; org: string; projectId: string; source: TestSourceRef; tests: TestRef[] }
 
+/** A value an action asks for in Customize, used in its prompt as `{{input.<name>}}`. */
+export interface ActionInputDef { name: string; title: string; default: string | null; options: string[] | null; required: boolean }
+
+/** What Customize can change and the worker remembers per action: null clears a value (no model, no agent). */
+export interface ActionChoices {
+  cli?: string
+  model?: string | null
+  agentName?: string | null
+  inputs?: Record<string, string>
+  workspace?: ActionWorkspace
+}
+
+/** One run's customisation; `branch` names a new branch, `prompt` replaces the whole prompt. Not remembered: extra, prompt, branch. */
+export interface ActionCustom extends ActionChoices {
+  extra?: string
+  branch?: string
+  prompt?: string
+}
+
+/** The values a run would use, and what Customize offers. */
+export interface ActionCustomize {
+  cli: string
+  model: string | null
+  agentName: string | null
+  inputs: Record<string, string>
+  workspace: ActionWorkspace
+  /** The new branch the run would make; null when it reuses a workspace or a branch it can't rename. */
+  branch: string | null
+  /** The action file's own values, for "Use the file's values". */
+  file: { cli: string; model: string | null; agentName: string | null; inputs: Record<string, string>; workspace: ActionWorkspace }
+  inputDefs: ActionInputDef[]
+  /** Inputs marked required that have no value yet. */
+  missing: string[]
+  clis: string[]
+  models: string[]
+  workspaces: ActionWorkspace[]
+  /** Custom agents found per CLI, in the project and the user's home. */
+  agents: Record<string, string[]>
+}
+
 export interface ActionButton {
   key: string
   title: string
@@ -32,6 +72,10 @@ export interface ActionButton {
   blocked: string | null
   /** Test actions only: the targeted failed tests the action's filters match. */
   tests?: TestRef[]
+  /** Remembered choices that differ from the file's, applied to a plain click too. */
+  choices?: ActionChoices
+  /** Required inputs without a value: a click opens Customize instead. */
+  needsInput?: boolean
 }
 
 export interface ActionProblem { source: ActionSource; file: string; message: string }
@@ -52,6 +96,7 @@ export interface ActionPreview {
   also?: string[]
   prompt: string
   warning: string | null
+  customize: ActionCustomize
 }
 
 export type ActionResult =
@@ -60,7 +105,22 @@ export type ActionResult =
   | StartRefused
   | (StartRefused & { workspace: WorkspaceRef })
 
-export interface ActionRunInput { target: ActionTarget; key: string; hash: string; trust?: boolean }
+export interface ActionRunInput { target: ActionTarget; key: string; hash: string; trust?: boolean; custom?: ActionCustom }
+
+export interface ActionPreviewInput { target: ActionTarget; key: string; custom?: ActionCustom }
+
+/** "model gpt-5 · agent reviewer", for a button's tooltip. */
+export function choicesText(choices: ActionChoices | undefined): string {
+  if (!choices) return ''
+  const parts = [
+    choices.cli !== undefined ? `CLI ${choices.cli}` : '',
+    choices.model !== undefined ? (choices.model === null ? 'no model' : `model ${choices.model}`) : '',
+    choices.agentName !== undefined ? (choices.agentName === null ? 'no custom agent' : `agent ${choices.agentName}`) : '',
+    choices.workspace !== undefined ? `workspace ${choices.workspace}` : '',
+    ...Object.entries(choices.inputs ?? {}).map(([name, value]) => `${name}: ${value.length > 40 ? `${value.slice(0, 39)}…` : value}`)
+  ].filter(Boolean)
+  return parts.join(' · ')
+}
 
 export function targetKey(target: ActionTarget): string {
   switch (target.kind) {

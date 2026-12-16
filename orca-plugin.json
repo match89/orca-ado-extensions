@@ -159,6 +159,13 @@
         "default": "fix/{definition}-{release}"
       },
       {
+        "key": "modelSuggestions",
+        "title": "Models offered for actions",
+        "description": "Comma-separated model names offered in an action's Customize, such as gpt-5, claude-sonnet-4.5. Recently used models are offered too.",
+        "type": "string",
+        "default": ""
+      },
+      {
         "key": "setupAgent",
         "title": "Agent for setting up actions",
         "description": "A custom agent that writes action files, as cli:name, such as copilot:action-setup. Leave empty to use the Default agent.",

@@ -1,4 +1,4 @@
-import { actionsSection, type ActionHandlers } from '../board/item-actions'
+import { actionHandlersOf, actionsSection } from '../board/item-actions'
 import { handbackSection, type HandbackHandlers } from '../board/item-handback'
 import { paintSlot, stateKey } from '../board/item-paint'
 import { createItemWork, type ItemWork, type ItemWorkDeps } from '../board/item-work'
@@ -34,14 +34,7 @@ export function workSection(deps: WorkSectionDeps): WorkSection {
     toggleAlso: value => start.toggleAlso(value),
     open: url => deps.open(url),
   }
-  const actionHandlers: ActionHandlers = {
-    reload: () => void actions.reload(),
-    press: action => void actions.press(action),
-    run: shown => void actions.run(shown, !shown.trusted),
-    cancel: () => actions.cancel(),
-    show: workspace => void actions.show(workspace),
-    toggleProblems: () => actions.toggleProblems(),
-  }
+  const actionHandlers = actionHandlersOf(() => actions)
   const handbackHandlers: HandbackHandlers = {
     reload: () => void handback.reload(),
     edit: (id, index, change) => handback.edit(id, index, change),

@@ -17,7 +17,7 @@
       .muted { color: var(--orca-muted-foreground); }
       .grow { margin-right: auto; }
       .pad { margin: 16px 12px; }
-      button, input, textarea { font: inherit; color: inherit; }
+      button, input, textarea, select { font: inherit; color: inherit; }
       button:focus-visible, input:focus-visible, textarea:focus-visible, .log-scroller:focus-visible {
         outline: 2px solid var(--orca-ring);
         outline-offset: 1px;
@@ -85,24 +85,24 @@
       .banner span { flex: 1; overflow-wrap: anywhere; }
       .note { margin: 6px 12px 0; }
 
-      .run-actions { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--orca-border); }
-      .run-actions .actions { align-items: center; }
+      .run-actions { padding: 6px 12px; border-bottom: 1px solid var(--orca-border); }
       .run-actions p { margin: 0; overflow-wrap: anywhere; }
-      .run-actions .banner { margin: 2px 0 0; }
-      .run-actions summary { cursor: pointer; }
-      .action-dialog {
-        width: min(720px, calc(100vw - 32px));
-        max-height: calc(100vh - 32px);
-        padding: 0;
-        border: 1px solid var(--orca-border);
-        border-radius: var(--orca-radius);
-        background: var(--orca-background);
-        color: var(--orca-foreground);
-      }
-      .action-dialog::backdrop { background: color-mix(in srgb, var(--orca-background) 60%, transparent); }
-      .action-dialog-body { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; }
-      .action-dialog-body p { margin: 0; overflow-wrap: anywhere; }
-      .action-dialog-title { margin: 0 0 4px; font-size: 15px; }
+      .run-actions .button, .test-actions .button { padding: 2px 8px; font-size: 12px; }
+      .item-actions { display: flex; flex-direction: column; gap: 6px; }
+      .item-actions-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .action-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+      .action-preview { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+      .notice { padding: 7px 10px; border-radius: var(--orca-radius); border: 1px solid var(--orca-border); background: var(--orca-muted); overflow-wrap: anywhere; }
+      .notice.danger, .notice.warning { border-color: var(--orca-destructive); }
+      .notice.success { border-color: var(--orca-primary); background: transparent; }
+      .notice .button { margin-top: 6px; }
+      .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--orca-radius); background: transparent; color: var(--orca-muted-foreground); cursor: pointer; }
+      .icon-button:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+      .icon-button svg { width: 16px; height: 16px; }
+      .problems-head { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--orca-muted-foreground); cursor: pointer; }
+      .problems-head svg { width: 12px; height: 12px; }
+      .problems-head[aria-expanded='false'] svg { transform: rotate(-90deg); }
+      .problems { display: flex; flex-direction: column; gap: 4px; }
       .action-prompt {
         margin: 0;
         max-height: 40vh;
@@ -115,6 +115,16 @@
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
+      .action-group { display: inline-flex; align-items: stretch; }
+      .action-group > .button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+      .action-group > .action-tune { display: inline-flex; align-items: center; margin-left: 1px; padding: 0 6px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+      .action-tune svg { width: 14px; height: 14px; }
+      .button.customized::after { content: ' \2022'; }
+      .action-customize { display: flex; flex-direction: column; gap: 8px; }
+      .action-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .action-field label { font-size: 12px; color: var(--orca-muted-foreground); }
+      .action-field .input { width: 100%; max-width: none; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--orca-input); border-radius: var(--orca-radius); background: var(--orca-background); color: var(--orca-foreground); font: inherit; }
+      .action-field textarea[data-act='prompt'] { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
       .warning-text { color: var(--orca-destructive); }
 
       .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }

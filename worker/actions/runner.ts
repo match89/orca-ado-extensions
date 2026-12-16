@@ -1,8 +1,8 @@
 import * as path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { targetKey, type ActionButton, type ActionList, type ActionPreview, type ActionResult, type ActionRunInput, type ActionTarget } from '../../src/shared/actions'
+import { targetKey, type ActionButton, type ActionCustom, type ActionCustomize, type ActionList, type ActionPreview, type ActionResult, type ActionRunInput, type ActionTarget, type ActionWorkspace } from '../../src/shared/actions'
 import type { StartRefused } from '../../src/shared/work'
-import { ACTION_CHANGED, ACTION_GONE, ACTION_NOT_LISTED, ACTION_PROMPT_TOO_LONG, ACTION_RUNNING, ACTION_UNTRUSTED, agentNotFound, BAD_AGENT, contextNotWritten } from '../messages'
+import { ACTION_BRANCH_FIXED, ACTION_CHANGED, ACTION_GONE, ACTION_MODEL_IGNORED, ACTION_NOT_LISTED, ACTION_PROMPT_TOO_LONG, ACTION_RUNNING, ACTION_UNTRUSTED, actionInputMissing, agentNotFound, BAD_AGENT, contextNotWritten } from '../messages'
 import type { DraftFs } from '../wiki/draft-files'
 import { MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, validAgent } from '../workspace/command'
 import { listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
@@ -10,13 +10,14 @@ import { refuse } from '../workspace/launch'
 import { reposSection, withRepos } from '../workspace/siblings'
 import { exclusively, refOf, type Starting } from '../workspace/start'
 import { siblingDirs } from '../workspace/start-siblings'
-import { claudeAgentLine, type AgentNames } from './agent-name'
+import { claudeAgentLine, MODEL_CLIS, type AgentNames } from './agent-name'
 import { readCatalog, trustScope, type ActionFs, type ActionTrust, type LoadedAction } from './catalog'
 import { contextDirOf, contextFileNames, writeContext } from './context'
-import { render, type ActionDef, type AgentCli, type Variables } from './definition'
+import { agentsFound, choicesToKeep, effectiveOf, fileValues, inputVariables, missingInputs, rememberedOf, type ActionChoiceStore, type Effective } from './customize'
+import { render, workspacesOf, type ActionDef, type AgentCli, type Variables } from './definition'
 import { clearOutput, type HandbackFs, type Handbacks } from './handback'
 import { multiRepoContract, outputContract } from './output'
-import { placeText, subjectOf, workspaceBranch, type Subject, type SubjectDeps } from './subjects'
+import { placeText, subjectOf, workspaceBranch, type Subject, type SubjectDeps, type Where } from './subjects'
 
 export { applies } from './subjects'
 
@@ -29,12 +30,17 @@ export interface ActionDeps extends SubjectDeps {
   trust: ActionTrust
   agentNames: AgentNames
   defaultAgent: () => string
+  choices: ActionChoiceStore
+  /** Models offered in Customize besides the recently used ones. */
+  modelSuggestions: () => string[]
 }
+
+const KNOWN_CLIS = ['copilot', 'claude']
 
 export function registerActionHandlers(orca: OrcaWorkerApi, deps: ActionDeps, starting: Starting): void {
   const running = new Set<string>()
   orca.panels.handle('actions.list', ({ target }) => listActions(deps, target))
-  orca.panels.handle('actions.preview', ({ target, key }) => previewAction(deps, target, key))
+  orca.panels.handle('actions.preview', ({ target, key, custom }) => previewAction(deps, target, key, custom))
   orca.panels.handle('actions.run', input => {
     const { target } = input
     if (target.kind === 'workItem') return exclusively(deps, starting, target, 'agent', () => runAction(deps, input))
@@ -60,33 +66,75 @@ async function listActions(deps: ActionDeps, target: ActionTarget): Promise<Acti
   return { actions: await Promise.all(shown.map(loaded => buttonOf(deps, subject, loaded))), problems: catalog.problems }
 }
 
-async function previewAction(deps: ActionDeps, target: ActionTarget, key: string): Promise<ActionPreview | StartRefused> {
+async function previewAction(deps: ActionDeps, target: ActionTarget, key: string, custom: ActionCustom | undefined): Promise<ActionPreview | StartRefused> {
   const subject = await subjectOf(deps, target)
   const loaded = await findAction(deps, subject, key)
   if (!loaded) return refuse(ACTION_GONE, 'warning')
   const { action } = loaded
-  const where = await subject.where(action)
+  const effective = effectiveOf(action, deps.defaultAgent(), storedOf(deps, subject, loaded), custom)
+  if ('problem' in effective) return refuse(effective.problem, 'warning')
+  const where = await subject.where(withWorkspace(action, effective.workspace))
   if ('status' in where) return where
+  if (effective.branch !== null && !renamable(where)) return refuse(ACTION_BRANCH_FIXED, 'warning')
   const others = await subject.others(action)
   if (!Array.isArray(others)) return others
-  const cli = cliOf(deps, action)
   const dir = contextDirOf(action.id, subject.objectId)
+  const branch = branchOf(where, effective)
   return {
     key: loaded.key,
     title: action.title,
     hash: loaded.hash,
     trusted: trusted(deps, subject, loaded),
-    agent: cli,
-    agentName: action.agent.name,
-    place: placeText(where),
+    agent: effective.cli,
+    agentName: effective.agentName,
+    place: placeText('create' in where ? { create: { ...where.create, name: branch } } : where),
     context: contextFileNames(action.context).map(name => `${dir}/${name}`),
     ...(others.length > 0 ? { also: others } : {}),
-    prompt: promptOf(action, cli, subject.variables(action, 'workspace' in where ? workspaceBranch(where.workspace) : where.create.name)),
-    warning: await agentWarning(deps, subject, action, cli)
+    prompt: effective.prompt ?? promptOf(action, effective, subject.variables(action, branch)),
+    warning: await agentWarning(deps, subject, effective),
+    customize: await customizeOf(deps, subject, action, effective, where)
   }
 }
 
-async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionRunInput): Promise<ActionResult> {
+async function customizeOf(deps: ActionDeps, subject: Subject, action: ActionDef, effective: Effective, where: Exclude<Where, StartRefused>): Promise<ActionCustomize> {
+  const defaultAgent = deps.defaultAgent()
+  const file = fileValues(action, defaultAgent)
+  const models = [effective.model, file.model, ...deps.choices.models(), ...deps.modelSuggestions()].filter((model): model is string => model !== null && model !== '')
+  return {
+    cli: effective.cli,
+    model: effective.model,
+    agentName: effective.agentName,
+    inputs: effective.inputs,
+    workspace: effective.workspace,
+    branch: renamable(where) ? branchOf(where, effective) : null,
+    file,
+    inputDefs: action.inputs.map(input => ({ ...input })),
+    missing: missingInputs(action, effective.inputs),
+    clis: [...new Set([effective.cli, file.cli, defaultAgent, ...KNOWN_CLIS])],
+    models: [...new Set(models)],
+    workspaces: [...workspacesOf(action.on)] as ActionWorkspace[],
+    agents: await agentsFound(deps.fs, { project: subject.workspace?.path ?? subject.projectPath, home: deps.home })
+  }
+}
+
+function withWorkspace(action: ActionDef, workspace: ActionWorkspace): ActionDef {
+  return workspace === action.workspace ? action : ({ ...action, workspace } as ActionDef)
+}
+
+function renamable(where: Exclude<Where, StartRefused>): boolean {
+  return 'create' in where && where.create.fresh === true
+}
+
+function branchOf(where: Exclude<Where, StartRefused>, effective: Effective): string {
+  if ('workspace' in where) return workspaceBranch(where.workspace)
+  return renamable(where) && effective.branch !== null ? effective.branch : where.create.name
+}
+
+function storedOf(deps: ActionDeps, subject: Subject, loaded: LoadedAction) {
+  return deps.choices.get(trustScope(loaded.source, subject.projectId), loaded.file)
+}
+
+async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }: ActionRunInput): Promise<ActionResult> {
   const subject = await subjectOf(deps, target)
   const loaded = await findAction(deps, subject, key)
   if (!loaded) return refuse(ACTION_GONE, 'warning')
@@ -96,19 +144,25 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
     if (trust !== true) return refuse(ACTION_UNTRUSTED, 'warning')
     await deps.trust.trust(trustScope(loaded.source, subject.projectId), loaded.file, loaded.hash)
   }
-  const cli = cliOf(deps, action)
+  const effective = effectiveOf(action, deps.defaultAgent(), storedOf(deps, subject, loaded), custom)
+  if ('problem' in effective) return refuse(effective.problem, 'warning')
+  const { cli } = effective
   if (!validAgent(cli)) return refuse(BAD_AGENT, 'danger')
-  const where = await subject.where(action)
+  const missing = missingInputs(action, effective.inputs)
+  if (missing.length > 0) return refuse(actionInputMissing(missing.map(name => action.inputs.find(input => input.name === name)?.title ?? name)), 'warning')
+  const where = await subject.where(withWorkspace(action, effective.workspace))
   if ('status' in where) return where
+  if (effective.branch !== null && !renamable(where)) return refuse(ACTION_BRANCH_FIXED, 'warning')
   const others = await subject.others(action)
   if (!Array.isArray(others)) return others
+  const promptFor = (branch: string) => effective.prompt ?? promptOf(action, effective, subject.variables(action, branch))
 
   let workspace: WorkspaceEntry
   let created = false
   if ('create' in where) {
-    const { name } = where.create
-    if (tooLong(deps, promptOf(action, cli, subject.variables(action, name)))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
-    const made = await subject.create(where.create)
+    const name = branchOf(where, effective)
+    if (tooLong(deps, promptFor(name))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
+    const made = await subject.create({ ...where.create, name })
     if ('status' in made) return made
     const listed = (await listWorkspaces(deps.call)).find(entry => entry.id === made.workspaceId)
     if (!listed) return { ...refuse(ACTION_NOT_LISTED, 'warning'), workspace: { id: made.workspaceId, name } }
@@ -124,7 +178,7 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
   const repos = await subject.repos(action, workspace, created)
   if ('status' in repos) return stopped(repos)
   const multiPr = action.output === 'pullRequestDraft' && repos.siblings.length > 0
-  const prompt = withRepos(promptOf(action, cli, subject.variables(action, branch)), [reposSection(repos.here, repos.siblings), multiPr ? multiRepoContract() : ''].filter(Boolean).join('\n\n'))
+  const prompt = withRepos(promptFor(branch), [reposSection(repos.here, repos.siblings), multiPr ? multiRepoContract() : ''].filter(Boolean).join('\n\n'))
   if (tooLong(deps, prompt)) return stopped(refuse(ACTION_PROMPT_TOO_LONG, 'danger'))
   const contextDir = contextDirOf(action.id, subject.objectId)
   try {
@@ -133,9 +187,10 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
   } catch (error) {
     return stopped(refuse(contextNotWritten(error instanceof Error ? error.message : String(error)), 'danger'))
   }
-  const name = cli === 'copilot' ? action.agent.name : null
+  const name = cli === 'copilot' ? effective.agentName : null
+  const model = MODEL_CLIS.has(cli) ? effective.model : null
   const dirs = siblingDirs(repos.siblings)
-  if (name || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs })
+  if (name || model || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs, model })
   let launched: Awaited<ReturnType<Subject['launch']>>
   try {
     launched = await subject.launch({ workspaceId: workspace.id, agent: cli, prompt })
@@ -147,6 +202,7 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust }: ActionR
     deps.agentNames.forget(workspace.id)
     return stopped(launched)
   }
+  if (custom) await deps.choices.remember(trustScope(loaded.source, subject.projectId), loaded.file, choicesToKeep(action, deps.defaultAgent(), effective), effective.model)
   if (action.output) {
     await deps.handbacks.record({
       target,
@@ -170,18 +226,24 @@ async function findAction(deps: ActionDeps, subject: Subject, key: string): Prom
 
 async function buttonOf(deps: ActionDeps, subject: Subject, loaded: LoadedAction): Promise<ActionButton> {
   const isTrusted = trusted(deps, subject, loaded)
-  const where = await subject.where(loaded.action)
+  const { action } = loaded
+  const stored = storedOf(deps, subject, loaded)
+  const effective = effectiveOf(action, deps.defaultAgent(), stored, undefined) as Effective
+  const where = await subject.where(withWorkspace(action, effective.workspace))
+  const choices = rememberedOf(action, deps.defaultAgent(), stored)
   return {
     key: loaded.key,
-    title: loaded.action.title,
+    title: action.title,
     source: loaded.source,
-    workspace: loaded.action.workspace,
+    workspace: effective.workspace,
     hash: loaded.hash,
     trusted: isTrusted,
-    confirm: !isTrusted || loaded.action.confirm === true,
-    warning: await agentWarning(deps, subject, loaded.action, cliOf(deps, loaded.action)),
+    confirm: !isTrusted || action.confirm === true,
+    warning: await agentWarning(deps, subject, effective),
     blocked: 'status' in where ? where.message : null,
-    ...(subject.covered ? { tests: subject.covered(loaded.action) } : {})
+    ...(subject.covered ? { tests: subject.covered(action) } : {}),
+    ...(Object.keys(choices).length > 0 ? { choices } : {}),
+    ...(missingInputs(action, effective.inputs).length > 0 ? { needsInput: true } : {})
   }
 }
 
@@ -189,22 +251,19 @@ function trusted(deps: ActionDeps, subject: Subject, loaded: LoadedAction): bool
   return deps.trust.trusted(trustScope(loaded.source, subject.projectId), loaded.file, loaded.hash)
 }
 
-function cliOf(deps: ActionDeps, action: ActionDef): string {
-  return action.agent.cli ?? deps.defaultAgent()
-}
-
-function promptOf(action: ActionDef, cli: string, values: Variables): string {
-  const asked = render(action.body, values)
-  const body = action.output ? `${asked}\n\n${render(outputContract(action.output), values)}` : asked
-  return cli === 'claude' && action.agent.name ? `${claudeAgentLine(action.agent.name)}\n\n${body}` : body
+function promptOf(action: ActionDef, effective: Effective, values: Variables): string {
+  const all = { ...values, ...inputVariables(effective.inputs) }
+  const asked = [render(action.body, all), effective.extra].filter(Boolean).join('\n\n')
+  const body = action.output ? `${asked}\n\n${render(outputContract(action.output), all)}` : asked
+  return effective.cli === 'claude' && effective.agentName ? `${claudeAgentLine(effective.agentName)}\n\n${body}` : body
 }
 
 function tooLong(deps: ActionDeps, prompt: string): boolean {
   return Buffer.byteLength(prompt) > (deps.platform === 'win32' ? MAX_WINDOWS_PROMPT_BYTES : MAX_PROMPT_BYTES)
 }
 
-async function agentWarning(deps: ActionDeps, subject: Subject, action: ActionDef, cli: string): Promise<string | null> {
-  const name = action.agent.name
+async function agentWarning(deps: ActionDeps, subject: Subject, { cli, agentName: name, model }: Effective): Promise<string | null> {
+  if (model !== null && !MODEL_CLIS.has(cli)) return ACTION_MODEL_IGNORED
   if (name === null || (cli !== 'copilot' && cli !== 'claude')) return null
   const roots = [subject.workspace?.path ?? subject.projectPath, deps.home].filter((root): root is string => root !== null)
   const candidates = roots.flatMap(root => agentFiles(root, root === deps.home, cli as AgentCli, name))

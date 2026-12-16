@@ -1,4 +1,4 @@
-import type { ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from './shared/actions'
+import type { ActionList, ActionPreview, ActionPreviewInput, ActionResult, ActionRunInput, ActionTarget } from './shared/actions'
 import type { CreatePrInput, Handback, HandbackResult, HandbackTarget, PublishReviewInput } from './shared/handback'
 import type { LinkInput, LinkState } from './shared/links'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
@@ -75,7 +75,7 @@ declare module 'orca' {
     'work.startAgent': { input: { org: string; id: number }; output: StartAgentResult }
     'work.openWorkspace': { input: { workspaceId: string }; output: { opened: true } }
     'actions.list': { input: { target: ActionTarget }; output: ActionList }
-    'actions.preview': { input: { target: ActionTarget; key: string }; output: ActionPreview | StartRefused }
+    'actions.preview': { input: ActionPreviewInput; output: ActionPreview | StartRefused }
     'actions.run': { input: ActionRunInput; output: ActionResult }
     'actions.handbacks': { input: { target: HandbackTarget }; output: Handback[] }
     'actions.publishReview': { input: PublishReviewInput; output: HandbackResult }

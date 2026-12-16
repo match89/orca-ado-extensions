@@ -42,7 +42,7 @@ function validSegment(raw: string): string {
   return segment
 }
 
-function validRef(raw: string): string {
+export function validRef(raw: string): string {
   return raw.replace(/[^A-Za-z0-9._/-]+/g, '-').split('/').map(validSegment).filter(Boolean).join('/')
 }
 
