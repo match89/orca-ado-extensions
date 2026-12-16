@@ -45,11 +45,15 @@ export function zipEntries(zip: Buffer): ZipEntry[] {
   return entries
 }
 
-export function zipRead(zip: Buffer, entry: ZipEntry): Buffer {
+function rawData(zip: Buffer, entry: ZipEntry): Buffer {
   const at = entry.offset
   if (at + 30 > zip.length || zip.readUInt32LE(at) !== LOCAL) throw new ZipError('Bad zip entry.')
   const start = at + 30 + zip.readUInt16LE(at + 26) + zip.readUInt16LE(at + 28)
-  const data = zip.subarray(start, start + entry.compressedSize)
+  return zip.subarray(start, start + entry.compressedSize)
+}
+
+export function zipRead(zip: Buffer, entry: ZipEntry): Buffer {
+  const data = rawData(zip, entry)
   if (entry.method === STORED) return Buffer.from(data)
   if (entry.method === DEFLATED) return inflateRawSync(data)
   throw new ZipError(`Unsupported zip compression (${entry.method}).`)
@@ -61,20 +65,41 @@ export function isDirectory(entry: ZipEntry): boolean {
 
 /** A stored (uncompressed) zip; for re-packing entries that are already compressed or small. */
 export function zipWrite(files: { name: string; data: Buffer }[]): Buffer {
+  return pack(files.map(file => ({ name: file.name, method: STORED, crc: crc32(file.data), size: file.data.length, data: file.data })))
+}
+
+/** Some of a zip's entries as a zip of their own, copied without inflating them again. */
+export function zipSubset(zip: Buffer, entries: readonly ZipEntry[]): Buffer {
+  return pack(
+    entries.map(entry => {
+      if (entry.method !== STORED && entry.method !== DEFLATED) throw new ZipError(`Unsupported zip compression (${entry.method}).`)
+      return { name: entry.name, method: entry.method, crc: entry.crc, size: entry.size, data: rawData(zip, entry) }
+    })
+  )
+}
+
+interface Packed {
+  name: string
+  method: number
+  crc: number
+  size: number
+  data: Buffer
+}
+
+function pack(files: readonly Packed[]): Buffer {
   const locals: Buffer[] = []
   const centrals: Buffer[] = []
   let offset = 0
   for (const file of files) {
     const name = Buffer.from(file.name, 'utf8')
-    const crc = crc32(file.data)
     const local = Buffer.alloc(30)
     local.writeUInt32LE(LOCAL, 0)
     local.writeUInt16LE(20, 4)
     local.writeUInt16LE(0x800, 6)
-    local.writeUInt16LE(STORED, 8)
-    local.writeUInt32LE(crc, 14)
+    local.writeUInt16LE(file.method, 8)
+    local.writeUInt32LE(file.crc, 14)
     local.writeUInt32LE(file.data.length, 18)
-    local.writeUInt32LE(file.data.length, 22)
+    local.writeUInt32LE(file.size, 22)
     local.writeUInt16LE(name.length, 26)
     locals.push(local, name, file.data)
     const central = Buffer.alloc(46)
@@ -82,10 +107,10 @@ export function zipWrite(files: { name: string; data: Buffer }[]): Buffer {
     central.writeUInt16LE(20, 4)
     central.writeUInt16LE(20, 6)
     central.writeUInt16LE(0x800, 8)
-    central.writeUInt16LE(STORED, 10)
-    central.writeUInt32LE(crc, 16)
+    central.writeUInt16LE(file.method, 10)
+    central.writeUInt32LE(file.crc, 16)
     central.writeUInt32LE(file.data.length, 20)
-    central.writeUInt32LE(file.data.length, 24)
+    central.writeUInt32LE(file.size, 24)
     central.writeUInt16LE(name.length, 28)
     central.writeUInt32LE(offset, 42)
     centrals.push(central, name)

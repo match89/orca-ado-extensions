@@ -24,6 +24,7 @@ Then open **Azure DevOps** in Orca's sidebar, connect an organisation and link t
 - **Pull requests:** release sets grouped by project, **Mine** and **To review** (yours and your teams'), Approve and Auto-complete, sharing to Teams or the clipboard, and PR reviews with diffs, votes and comment threads. [Pull requests guide](docs/pull-requests.md)
 - **Actions:** your own buttons on work items, pull requests and pipeline runs that start Copilot or Claude, optionally as one of your custom agents, with the object's details written into the workspace. An agent can hand back review comments or a pull request draft for you to edit and publish. The **Actions** tab has an agent propose action files for a project and flags agents, skills or Azure DevOps changes that need them updated. [Actions guide](docs/actions.md)
 - **Pipelines:** your runs grouped by project with their stages, approvals you can give or share, and a full-tab run view with a live log, an error summary, failed tests with their screenshots, and artifact and log downloads. [Pipelines guide](docs/pipelines.md)
+- **Releases:** classic releases with their stage chips, filtered to **Mine**, **Running** and **Failed**, and a release tab with stage logs, failed tests with their screenshots, Download all logs (whole or one stage) and Watch. [Releases guide](docs/releases.md)
 - **Wiki:** a page tree, search, Open in tab with Mermaid diagrams drawn, and Edit in Orca with a Publish that handles conflicts. [Wiki guide](docs/wiki.md)
 - **Everywhere:** desktop notifications, `ADO · N failed · N approvals · N to review` on the status bar, and proxy and certificate settings for restricted networks. [Reference](docs/reference.md)
 
@@ -66,6 +67,7 @@ Then open **Azure DevOps** in Orca's sidebar, connect an organisation and link t
 - [Actions: your own agent buttons on work items, pull requests and runs](docs/actions.md)
 - [Pull requests, sharing and reviews](docs/pull-requests.md)
 - [Pipelines and runs](docs/pipelines.md)
+- [Releases](docs/releases.md)
 - [The Wiki tab](docs/wiki.md)
 - [Notifications, polling, settings and permissions](docs/reference.md)
 - [Development](docs/development.md): building, testing, and the live checks still pending

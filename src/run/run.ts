@@ -68,9 +68,11 @@ interface State {
 
 const ROW_HEIGHT = 18
 const READ_FAILED = "Couldn't read this run file."
-const NOT_A_RUN = "This file doesn't name an Azure DevOps run."
+const NOT_A_RUN = "This file doesn't name an Azure DevOps run or release."
+// Releases have no change feed from the worker, so the tab reads a running one again on its own.
+const RELEASE_POLL_MS = 15_000
 const EDITOR_ONLY = 'This view opens only as the Azure DevOps run editor.'
-const LOADING_RUN = 'Loading run…'
+const LOADING_RUN = 'Loading…'
 const LOADING_LOG = 'Loading log…'
 
 const root = document.getElementById('app') as HTMLElement
@@ -109,6 +111,10 @@ let reported: RunRef | null = null
 let viewSeq = 0
 let visible: number[] = []
 let hits: number[] = []
+let releasePoll: ReturnType<typeof setInterval> | null = null
+
+const isRelease = (current: State) => current.ref.kind === 'release'
+const releaseRef = ({ org, projectId, buildId }: RunRef) => ({ org, projectId, releaseId: buildId })
 
 function paint(): void {
   const current = state
@@ -120,13 +126,13 @@ function paint(): void {
   note.textContent = view?.message ?? ''
   note.hidden = note.textContent === ''
   if (!view) {
-    toolbar.update({ title: 'Azure DevOps run', subtitle: '', state: '', stateTone: 'neutral', loading: current.loading, watched: false, watchDisabled: true, rerun: null, cancel: 'hidden', busy: current.busy, openable: false })
+    toolbar.update({ title: isRelease(current) ? 'Azure DevOps release' : 'Azure DevOps run', subtitle: '', state: '', stateTone: 'neutral', loading: current.loading, watched: false, watchDisabled: true, rerun: null, cancel: 'hidden', busy: current.busy, openable: false })
     body.replaceChildren(current.failure ? failureNotice(current.failure) : el('p', 'muted pad', LOADING_RUN))
     return
   }
   paintMode(current)
   const run = view.run
-  actions.sync({ kind: 'run', org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }, run.state)
+  actions.sync(isRelease(current) ? null : { kind: 'run', org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }, run.state)
   const watched = watchedOf(view, current.watch)
   toolbar.update({
     title: `${run.pipeline.name} ${run.runNumber}`,
@@ -167,18 +173,36 @@ function changeMode(mode: Mode): void {
 }
 
 function filesSource(current: State): FilesSource {
-  const ref = { org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }
   const run = current.view?.run
+  const shared = {
+    reveal: (path: string) => orca.plugin.request('files.reveal', { path }),
+    openUrl: (url: string) => void orca.shell?.openExternal(url)
+  }
+  if (isRelease(current)) {
+    const ref = releaseRef(current.ref)
+    const label = run ? `${run.pipeline.name} ${run.runNumber}` : `Release ${ref.releaseId}`
+    return {
+      ...shared,
+      key: `${ref.org}:release:${ref.releaseId}`,
+      tests: refresh => orca.plugin.request('releases.tests', refresh ? { ...ref, refresh } : ref),
+      screenshot: (key, offset) => orca.plugin.request('releases.screenshot', { ...ref, key, offset }),
+      artifacts: () => orca.plugin.request('releases.artifacts', ref),
+      download: artifact => orca.plugin.request('releases.download', artifact === undefined ? { ...ref, label } : { ...ref, artifact, label }),
+      logsLabel: 'Release logs',
+      noArtifacts: 'No stage has deployed yet.'
+    }
+  }
+  const ref = { org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }
   const label = run ? `${run.pipeline.name} ${run.runNumber}` : `Run ${ref.buildId}`
   return {
+    ...shared,
     key: `${ref.org}:${ref.buildId}`,
     tests: refresh => orca.plugin.request('runs.tests', refresh ? { ...ref, refresh } : ref),
     screenshot: (key, offset) => orca.plugin.request('runs.screenshot', { ...ref, key, offset }),
     artifacts: () => orca.plugin.request('runs.artifacts', ref),
     download: artifact => orca.plugin.request('runs.download', artifact === undefined ? { ...ref, label } : { ...ref, artifact, label }),
     logsLabel: 'Run logs',
-    reveal: path => orca.plugin.request('files.reveal', { path }),
-    openUrl: url => void orca.shell?.openExternal(url)
+    noArtifacts: 'This run published no artifacts.'
   }
 }
 
@@ -292,7 +316,7 @@ function lineRow(current: State, logId: number, n: number, text: string): ErrorR
 }
 
 function openOf(current: State, key: string, file: FileRef | null): Pick<ErrorRow, 'open' | 'opening' | 'result'> {
-  return { open: file ? () => void openFile(key, file) : null, opening: current.opening.has(key), result: current.opened.get(key) ?? null }
+  return { open: file && !isRelease(current) ? () => void openFile(key, file) : null, opening: current.opening.has(key), result: current.opened.get(key) ?? null }
 }
 
 async function loadView(): Promise<void> {
@@ -302,7 +326,7 @@ async function loadView(): Promise<void> {
   current.loading = true
   paint()
   try {
-    const view = await orca.plugin.request('runs.view', current.ref)
+    const view = isRelease(current) ? await orca.plugin.request('releases.view', releaseRef(current.ref)) : await orca.plugin.request('runs.view', runRef(current.ref))
     if (mine !== viewSeq || state !== current) return
     accept(current, view)
   } catch (error) {
@@ -313,6 +337,7 @@ async function loadView(): Promise<void> {
   current.loading = false
   paint()
   syncLog()
+  syncReleasePoll()
 }
 
 function accept(current: State, view: RunView): void {
@@ -360,7 +385,10 @@ function syncLog(): void {
   const record = recordOf(current)
   if (!record || record.logId === null) return
   if (current.buffer?.logId !== record.logId) return void readLog(current, record.logId, undefined)
-  const next = nextRead(current.buffer, 'logLines' in record ? record.logLines : null, current.follow)
+  // A release task's length isn't known until it's read, so a running one is read on from its end at every poll.
+  const known = 'logLines' in record ? record.logLines : null
+  const counted = known === null && isRelease(current) && record.state === 'running' ? lastLine(current.buffer) + 1 : known
+  const next = nextRead(current.buffer, counted, current.follow)
   if (next) void readLog(current, record.logId, next.first)
 }
 
@@ -370,7 +398,10 @@ async function readLog(current: State, logId: number, first: number | undefined)
   let progressed = false
   const { org, projectId, buildId } = current.ref
   try {
-    const chunk = await orca.plugin.request('runs.log', first === undefined ? { org, projectId, buildId, logId } : { org, projectId, buildId, logId, first })
+    const at = first === undefined ? { logId } : { logId, first }
+    const chunk = isRelease(current)
+      ? await orca.plugin.request('releases.log', { ...releaseRef(current.ref), ...at })
+      : await orca.plugin.request('runs.log', { org, projectId, buildId, ...at })
     if (state !== current || logIdOf(current) !== logId) return
     const buffer = appendChunk(current.buffer?.logId === logId ? current.buffer : null, chunk)
     progressed = before === null || lastLine(buffer) > before
@@ -512,7 +543,8 @@ async function act(name: string, work: (current: State, view: RunView) => Promis
 function watch(): Promise<void> {
   return act('watch', async (current, view) => {
     const value = !watchedOf(view, current.watch)
-    await orca.plugin.request('runs.watch', { ...current.ref, watched: value })
+    if (isRelease(current)) await orca.plugin.request('releases.watch', { ...releaseRef(current.ref), watched: value })
+    else await orca.plugin.request('runs.watch', { ...runRef(current.ref), watched: value })
     current.watch = { value, at: Date.now() }
   })
 }
@@ -520,7 +552,7 @@ function watch(): Promise<void> {
 function rerun(): Promise<void> {
   return act('rerun', async (current, view) => {
     const target = rerunTarget(view, current.selection?.stageId ?? null)
-    if (target) told(current, await orca.plugin.request('runs.retryStage', { ...current.ref, stageId: target.id }))
+    if (target) told(current, await orca.plugin.request('runs.retryStage', { ...runRef(current.ref), stageId: target.id }))
   })
 }
 
@@ -533,7 +565,7 @@ function cancel(): Promise<void> {
     return Promise.resolve()
   }
   current.cancelArmed = false
-  return act('cancel', async now => told(now, await orca.plugin.request('runs.cancel', now.ref)))
+  return act('cancel', async now => told(now, await orca.plugin.request('runs.cancel', runRef(now.ref))))
 }
 
 function disarm(): void {
@@ -559,7 +591,7 @@ async function openFile(key: string, file: FileRef): Promise<void> {
   current.opened.delete(key)
   paint()
   try {
-    current.opened.set(key, openedText(await orca.plugin.request('runs.openFile', { ...current.ref, path: file.path, line: file.line })))
+    current.opened.set(key, openedText(await orca.plugin.request('runs.openFile', { ...runRef(current.ref), path: file.path, line: file.line })))
   } catch (error) {
     current.opened.set(key, messageOf(error))
   }
@@ -567,7 +599,22 @@ async function openFile(key: string, file: FileRef): Promise<void> {
   if (state === current) paint()
 }
 
+function runRef({ org, projectId, buildId }: RunRef) {
+  return { org, projectId, buildId }
+}
+
+function syncReleasePoll(): void {
+  const current = state
+  const want = current !== null && isRelease(current) && document.visibilityState === 'visible' && (current.view === null || isActive(current.view.run))
+  if (want && releasePoll === null) releasePoll = setInterval(() => void loadView(), RELEASE_POLL_MS)
+  if (!want && releasePoll !== null) {
+    clearInterval(releasePoll)
+    releasePoll = null
+  }
+}
+
 function report(ref: RunRef, visibleNow: boolean): void {
+  if (ref.kind === 'release') return
   orca.plugin
     .request('ui.visibility', { surface: 'run', org: ref.org, visible: visibleNow, run: { projectId: ref.projectId, buildId: ref.buildId } })
     .catch(() => {})
@@ -578,10 +625,11 @@ function reportVisibility(): void {
   if (reported && !sameRun(reported, next)) report(reported, false)
   if (next) report(next, document.visibilityState === 'visible')
   reported = next
+  syncReleasePoll()
 }
 
 function sameRun(a: RunRef, b: RunRef | null): boolean {
-  return b !== null && a.org === b.org && a.projectId === b.projectId && a.buildId === b.buildId
+  return b !== null && a.kind === b.kind && a.org === b.org && a.projectId === b.projectId && a.buildId === b.buildId
 }
 
 function openRef(ref: RunRef): void {
@@ -639,7 +687,7 @@ async function start(): Promise<void> {
   applyTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light')
   orca.on('theme', theme => applyTheme(theme.colorScheme))
   orca.plugin.on('runs.viewChanged', change => {
-    if (state && change.org === state.ref.org && change.buildId === state.ref.buildId) void loadView()
+    if (state && state.ref.kind === 'run' && change.org === state.ref.org && change.buildId === state.ref.buildId) void loadView()
   })
   document.addEventListener('visibilitychange', () => {
     reportVisibility()

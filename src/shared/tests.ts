@@ -25,6 +25,8 @@ export interface TestRunSummary {
   passed: number
   failed: number
   url: string
+  /** The release stage the tests ran in. */
+  stage?: string
 }
 
 export interface TestsView {
@@ -49,7 +51,9 @@ export interface ImageChunk {
 
 export interface ArtifactSummary {
   name: string
-  kind: 'container' | 'pipeline' | 'other'
+  /** What download asks for, when it isn't the name. */
+  id?: string
+  kind: 'container' | 'pipeline' | 'stageLogs' | 'other'
   size: number | null
   canDownload: boolean
 }

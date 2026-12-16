@@ -326,7 +326,7 @@ test('an error state offers to reconnect or sign out', async () => {
   assert.ok(panel.find({ text: 'Sign out' }))
 })
 
-test('connected shows the linked project on one row with the sprint and settings icons, and the four tabs', async () => {
+test('connected shows the linked project on one row with the sprint and settings icons, and the tabs', async () => {
   await open([org('contoso')])
   assert.ok(panel.find({ text: 'contoso / Fabrikam Web' }))
   assert.ok(panel.find(OPEN_SPRINT))
@@ -339,7 +339,7 @@ test('connected shows the linked project on one row with the sprint and settings
   const tabs = panel.find({ type: 'Tabs' })
   assert.deepEqual(
     panel.findAll({ type: 'Tab' }).map(tab => tab.props?.label),
-    ['Pipelines', 'PRs', 'Wiki', 'Actions']
+    ['Pipelines', 'Releases', 'PRs', 'Wiki', 'Actions']
   )
   assert.equal(tabs?.props?.value, 'pipelines')
   await panel.select({ type: 'Tabs' }, 'wiki')

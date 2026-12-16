@@ -36,9 +36,13 @@ import { createRunActions } from './pipelines/actions'
 import { registerPipelineHandlers } from './pipelines/handlers'
 import { createNotifier, type Shown } from './pipelines/notify'
 import { adoRemotes, fileInside, gitHasHead, gitRemoteSets, gitTopLevel, openRunFile, type OpenFileDeps } from './pipelines/open-file'
-import { openRun } from './pipelines/run-file'
+import { openRelease, openRun } from './pipelines/run-file'
 import { createRunFiles } from './pipelines/run-files'
 import { createTestCollector } from './pipelines/run-tests'
+import { createReleaseFiles } from './releases/files'
+import { registerReleaseHandlers } from './releases/handlers'
+import { createReleasesService } from './releases/service'
+import { createReleaseViews } from './releases/views'
 import { createRunViews } from './pipelines/run-views'
 import { createPipelinesService } from './pipelines/service'
 import { approvalShareSource } from './pipelines/share-source'
@@ -248,6 +252,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     persisted,
     savedTables
   })
+  const releases = createReleasesService({
+    http,
+    scheduler,
+    me: org => pipelines.me(org),
+    post: snapshot => orca.panels.post('releases.changed', snapshot),
+    notify: showNotification,
+    notifyWatched: () => pipelineSettings.notify().watched,
+    now: Date.now,
+    log
+  })
   const runViews = createRunViews({
     http,
     orgs: () => connections.list(),
@@ -301,6 +315,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     scheduler.dispose()
     prs.dispose()
     pipelines.dispose()
+    releases.dispose()
     runViews.dispose()
   }
   stopSignIns = () => connections.abandon()
@@ -409,17 +424,25 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     reader: createReader({ wiki, call, fs })
   })
   const downloads = createDownloads({ fs, home, folder: () => pipelineSettings.downloadFolder(), platform: process.platform, run: runCommand })
+  const collector = createTestCollector(log)
   registerPipelineHandlers(host, {
     pipelines,
     actions: runActions,
     views: runViews,
-    files: createRunFiles({ http, collector: createTestCollector(log), downloads }),
+    files: createRunFiles({ http, collector, downloads }),
     downloads,
     openRun: input => openRun({ call, fs, now: Date.now }, input),
     openFile: input => openRunFile(openFileDeps, input)
   })
+  const releaseViews = createReleaseViews({ http, read: ref => releases.release(ref), now: Date.now })
+  registerReleaseHandlers(host, {
+    releases,
+    views: releaseViews,
+    files: createReleaseFiles({ http, views: releaseViews, collector, downloads, now: Date.now }),
+    openRelease: input => openRelease({ call, fs, now: Date.now }, input)
+  })
   registerShareHandlers(host, share)
-  registerVisibilityHandler(host, { boards, prs, pipelines, runViews })
+  registerVisibilityHandler(host, { boards, prs, pipelines, runViews, releases })
   orca.commands.register('status', async () =>
     statusText(await connections.list(), bar.counts(), network.notes(), org => metricsLines(metrics.report(org), pressure.state(org), Date.now())))
   await linkStore.reconcile(await connections.list())

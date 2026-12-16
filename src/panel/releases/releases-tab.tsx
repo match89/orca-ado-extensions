@@ -1,0 +1,74 @@
+import { Callout, EmptyState, read, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { releaseCounts, releasesFor, type ReleaseFilter, type ReleasesSnapshot } from '../../shared/releases'
+import type { OrgStatus } from '../../shared/types'
+import { LoadFailure } from '../snapshot-parts'
+import { Segmented, TabToolbar, type ToolAction } from '../toolbar'
+import { ReleaseCard } from './release-card'
+import { load, notice, refresh, refreshing, releaseFilter, retryLoad, selectFilter, snapshot } from './state'
+
+const FILTERS: { id: ReleaseFilter; label: string }[] = [
+  { id: 'mine', label: 'Mine' },
+  { id: 'running', label: 'Running' },
+  { id: 'failed', label: 'Failed' }
+]
+
+const EMPTY: Record<ReleaseFilter, { title: string; description: string }> = {
+  mine: { title: 'No releases of yours', description: 'Releases you created among the latest in this project show up here.' },
+  running: { title: 'Nothing is deploying', description: 'Releases with a stage deploying or waiting show up here.' },
+  failed: { title: 'No failed releases', description: 'Releases with a failed stage in the last 7 days show up here.' }
+}
+
+const filterOf = (stored: string): ReleaseFilter => FILTERS.find(item => item.id === stored)?.id ?? 'mine'
+
+function Toolbar({ org, filter, current, now }: { org: string; filter: ReleaseFilter; current: ReleasesSnapshot; now: number }): OrcaNode {
+  const counts = releaseCounts(current.releases, now)
+  const actions: ToolAction[] = [{ icon: 'refresh', label: 'Refresh', disabled: read(refreshing), onPress: () => refresh(org) }]
+  return (
+    <TabToolbar
+      left={
+        <Segmented<ReleaseFilter>
+          label="Releases filter"
+          value={filter}
+          options={FILTERS.map(({ id, label }) => ({ value: id, label: id !== 'mine' && counts[id] > 0 ? `${label} · ${counts[id]}` : label }))}
+          onChange={selectFilter}
+        />
+      }
+      actions={actions}
+      updatedAt={current.updatedAt}
+      message={current.message}
+      stale={current.stale}
+    />
+  )
+}
+
+export function ReleasesTab({ org }: { org: OrgStatus }): OrcaNode {
+  const stored = read(snapshot)
+  const current = stored?.org === org.org ? stored : null
+  const status = read(load)
+  if (!current) {
+    if (status.status !== 'failed') return <Skeleton lines={3} label="Loading releases" />
+    return <LoadFailure message={status.message} onRetry={retryLoad} />
+  }
+  const failure = read(notice)
+  const filter = filterOf(read(releaseFilter))
+  const now = Date.now()
+  const releases = releasesFor(filter, current.releases, now)
+  return (
+    <Stack gap="md">
+      <Toolbar org={org.org} filter={filter} current={current} now={now} />
+      {failure ? <Callout tone="danger">{failure}</Callout> : null}
+      {releases.length === 0 ? (
+        <EmptyState title={EMPTY[filter].title} description={EMPTY[filter].description} />
+      ) : (
+        <Stack gap="sm">
+          {releases.map(release => (
+            <ReleaseCard key={release.releaseId} org={org.org} filter={filter} release={release} />
+          ))}
+          <Text size="sm" muted>
+            {`The latest ${current.releases.length} releases in this project.`}
+          </Text>
+        </Stack>
+      )}
+    </Stack>
+  )
+}

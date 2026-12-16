@@ -137,6 +137,13 @@ export const YOU_CAN_APPROVE = 'You can approve it.'
 export const RUNS_TRIMMED = 'Showing the newest runs only.'
 export const RUNS_NEED_BUILD_READ = 'Pipelines need Build (Read) access.'
 export const RUNS_LOAD_FAILED = "Couldn't load pipeline runs."
+export const RELEASES_NEED_READ = 'Releases need Release (Read) access.'
+export const RELEASES_MORE_BODY = 'Open the Releases tab in the Azure DevOps panel to see them.'
+export const RELEASES_LOAD_FAILED = "Couldn't load releases."
+export const BAD_RELEASE = "That isn't an Azure DevOps release."
+export const RELEASE_NO_STAGE = 'That stage is not in this release.'
+export const RELEASE_STAGE_NO_LOGS = 'That stage has no logs yet.'
+export const NO_LOCAL_WORKSPACE_RELEASE = 'Open a local workspace first; releases open in a tab there.'
 export const APPROVALS_NEED_ACCESS = 'Pending approvals need more access, so Needs me may be incomplete.'
 export const APPROVALS_UNREADABLE = "Some pending approvals couldn't be read, so Needs me may be incomplete."
 export const APPROVAL_ENVIRONMENTS_UNREAD = "Some approval environments couldn't be read."
@@ -237,7 +244,8 @@ export const MALFORMED = {
   review: 'Azure DevOps returned an unexpected pull request review response.',
   wiki: 'Azure DevOps returned an unexpected wiki response.',
   tests: 'Azure DevOps returned an unexpected test results response.',
-  artifact: 'Azure DevOps returned an unexpected artifact response.'
+  artifact: 'Azure DevOps returned an unexpected artifact response.',
+  release: 'Azure DevOps returned an unexpected release response.'
 } as const
 
 export const ENTRA = {
@@ -621,6 +629,7 @@ export const DOWNLOAD = {
   notSaved: 'Only files this plugin saved can be revealed.',
   revealFailed: (folder: string) => `Couldn't open the folder. The file is in ${folder}.`,
   tooLarge: 'That file is too large to show here. Download it instead.',
+  logsTooLarge: 'The release logs are too large to split by stage. Download all logs instead.',
   noArtifact: 'That artifact is no longer on the run.',
   noScreenshot: 'That screenshot is no longer available. Refresh the tests.'
 } as const
@@ -630,3 +639,15 @@ export const TEST_NOTES = {
   unreadable: (name: string) => `Couldn't read ${name} when looking for screenshots.`,
   moreResults: (shown: number) => `Showing the first ${shown} failed tests.`
 } as const
+
+export function releaseFailedTitle(definition: string, release: string): string {
+  return `${definition} ${release} failed`
+}
+
+export function releaseFinishedTitle(definition: string, release: string): string {
+  return `${definition} ${release} finished deploying`
+}
+
+export function releaseBody(org: string, stages: string): string {
+  return stages ? `${org} · ${stages}` : org
+}

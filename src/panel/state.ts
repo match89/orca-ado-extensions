@@ -4,7 +4,7 @@ import type { OrgStatus } from '../shared/types'
 
 export { messageOf } from '../shared/messages'
 
-export type TabId = 'pipelines' | 'prs' | 'wiki' | 'actions'
+export type TabId = 'pipelines' | 'releases' | 'prs' | 'wiki' | 'actions'
 export type View = 'hub' | 'setup' | 'settings'
 export type Busy = 'sign-out' | 'remove' | 'cancel' | null
 export type Listing = { status: 'loading' | 'ready' } | { status: 'failed'; message: string }
@@ -13,6 +13,7 @@ export { LONG_WAIT } from '../shared/start-flow'
 
 export const TABS: readonly { id: TabId; label: string }[] = [
   { id: 'pipelines', label: 'Pipelines' },
+  { id: 'releases', label: 'Releases' },
   { id: 'prs', label: 'PRs' },
   { id: 'wiki', label: 'Wiki' },
   { id: 'actions', label: 'Actions' }

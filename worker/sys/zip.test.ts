@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib'
 import { assert, test } from 'orca/testing'
-import { crc32, zipEntries, zipRead, zipWrite } from './zip'
+import { crc32, zipEntries, zipRead, zipSubset, zipWrite } from './zip'
 
 test('zip: reads back what it writes, names in UTF-8', () => {
   const zip = zipWrite([
@@ -24,6 +24,24 @@ test('zip: inflates deflated entries', () => {
   const [entry] = zipEntries(zip)
   assert.equal(entry!.size, text.length)
   assert.equal(zipRead(zip, entry!).toString(), text.toString())
+})
+
+test('zip: a subset keeps the chosen entries compressed as they were', () => {
+  const text = Buffer.from('compressible '.repeat(200))
+  const zip = zipWrite([
+    { name: '1_Prepare/log.txt', data: Buffer.from('prepare') },
+    { name: '2_ACC2/a.txt', data: deflateRawSync(text) }
+  ])
+  const central = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+  zip.writeUInt16LE(8, zip.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]), 1) + 8)
+  zip.writeUInt16LE(8, central + 10)
+  zip.writeUInt32LE(text.length, central + 24)
+  const subset = zipSubset(zip, zipEntries(zip).filter(entry => entry.name.startsWith('2_')))
+  const [entry, ...rest] = zipEntries(subset)
+  assert.equal(rest.length, 0)
+  assert.equal(entry!.name, '2_ACC2/a.txt')
+  assert.ok(entry!.compressedSize < text.length)
+  assert.equal(zipRead(subset, entry!).toString(), text.toString())
 })
 
 test('zip: refuses data that is not a zip', () => {

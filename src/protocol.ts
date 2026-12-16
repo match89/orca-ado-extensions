@@ -3,6 +3,7 @@ import type { CreatePrInput, Handback, HandbackResult, HandbackTarget, PublishRe
 import type { LinkInput, LinkState } from './shared/links'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
+import type { ReleasesSnapshot } from './shared/releases'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
@@ -11,6 +12,9 @@ import type { ConnectFailure, ConnectionMethod, Identity, OrgStatus } from './sh
 import type { ArtifactSummary, ImageChunk, SavedFile, TestsView } from './shared/tests'
 import type { DraftSummary, WikiHit, WikiLevel, WikiPage, WikiPageRef, WikiRef, WikiResult } from './shared/wiki'
 import type { ArmIdentity, Assignee, BoardConfig, CloneTargets, DetailTask, ItemWorkspace, MoveTarget, RepoPick, StartAgentResult, StartRefused, StartRepos, StartWorkResult, WorkComment, WorkItemDetails, WorkItemSummary, WorkSnapshot } from './shared/work'
+type ReleaseProject = { org: string; projectId: string }
+type ReleaseRef = ReleaseProject & { releaseId: number }
+
 declare module 'orca' {
   interface PluginRequests {
     'plugin.ping': { input: {}; output: { version: string } }
@@ -85,7 +89,7 @@ declare module 'orca' {
     'work.cancelWorkspace': { input: ArmIdentity | { org?: undefined }; output: { ok: true } }
     'ui.visibility': {
       input: {
-        surface: 'work' | 'board' | 'prs' | 'pipelines' | 'run'
+        surface: 'work' | 'board' | 'prs' | 'pipelines' | 'run' | 'releases'
         org: string
         visible: boolean
         board?: { teamId: string; boardId: string }
@@ -130,6 +134,16 @@ declare module 'orca' {
     'runs.screenshot': { input: { org: string; projectId: string; buildId: number; key: string; offset?: number }; output: ImageChunk }
     'runs.artifacts': { input: { org: string; projectId: string; buildId: number }; output: ArtifactSummary[] }
     'runs.download': { input: { org: string; projectId: string; buildId: number; artifact?: string; label?: string }; output: SavedFile }
+    'releases.snapshot': { input: ReleaseProject; output: ReleasesSnapshot }
+    'releases.refresh': { input: ReleaseProject; output: ReleasesSnapshot }
+    'releases.watch': { input: ReleaseRef & { watched: boolean }; output: { ok: true } }
+    'releases.open': { input: ReleaseRef; output: { opened: boolean; message?: string } }
+    'releases.view': { input: ReleaseRef; output: RunView }
+    'releases.log': { input: ReleaseRef & { logId: number; first?: number }; output: LogChunk }
+    'releases.tests': { input: ReleaseRef & { refresh?: boolean }; output: TestsView }
+    'releases.screenshot': { input: ReleaseRef & { key: string; offset?: number }; output: ImageChunk }
+    'releases.artifacts': { input: ReleaseRef; output: ArtifactSummary[] }
+    'releases.download': { input: ReleaseRef & { artifact?: string; label?: string }; output: SavedFile }
     'files.reveal': { input: { path: string }; output: { revealed: boolean; message?: string } }
     'runs.openFile': {
       input: { org: string; projectId: string; buildId: number; path: string; line: number | null }
@@ -153,6 +167,7 @@ declare module 'orca' {
     'prs.changed': PrSnapshot
     'runs.changed': RunsSnapshot
     'runs.viewChanged': { org: string; buildId: number }
+    'releases.changed': ReleasesSnapshot
     'workspace.armChanged': ArmIdentity | null
     'work.workspaceReady': { org: string; itemId: number; workspaceId: string; branch: string }
     // A worktree in another repository joined an item's work.

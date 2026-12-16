@@ -31,10 +31,11 @@ What exists so far is expected to work with:
 - **Code: Read & write** (`vso.code_write`) for Approve, Auto-complete and adding reviewers. It also covers the votes and comments in a pull request review.
 - **Graph: Read** (`vso.graph`) and **Identity: Read** (`vso.identity`) for finding people to message, email, add as reviewers or assign an item to.
 - **Build: Read & execute** (`vso.build_execute`) for the Pipelines tab and the run tab: runs, logs, rerun, cancel and approvals. Without Build access the tab says so and pauses for 10 minutes. Approvals may need a scope this list doesn't name yet. Without access to them the runs still load, and the tab says Needs me may be incomplete.
-- **Test Management: Read** (`vso.test`) for the failed tests and their screenshots in the run tab. Build: Read & execute covers a run's artifacts and logs downloads.
+- **Release: Read** (`vso.release`) for the Releases tab and the release tab: releases, stage logs and log downloads.
+- **Test Management: Read** (`vso.test`) for the failed tests and their screenshots in the run and release tabs. Build: Read & execute covers a run's artifacts and logs downloads.
 - **Wiki: Read & write** (`vso.wiki_write`) for the Wiki tab: reading pages and publishing edits. Search may need a further scope this list doesn't name yet.
 
-The identity check that pins your account hasn't been confirmed against a minimal PAT yet, and the Boards, pull request, review, people-search, Pipelines and Wiki scopes haven't been checked live, so this list may change. More scopes will be listed here as features land.
+The identity check that pins your account hasn't been confirmed against a minimal PAT yet, and the Boards, pull request, review, people-search, Pipelines, Releases and Wiki scopes haven't been checked live, so this list may change. More scopes will be listed here as features land.
 
 ## Linking an Orca project
 
@@ -42,7 +43,7 @@ The panel works with the Orca project of the focused workspace. Each Orca projec
 
 - **A repository with an Azure DevOps remote:** the link screen suggests the remote's organisation and project. Press **Link to <org> / <project>**, or **Sign in to <org>** first when that organisation isn't connected.
 - **Any other project:** pick the **Organization**, **Project** and **Team** from the lists. The team is the project's default team unless you choose another. **Sign in to another organization** adds one.
-- **What a link scopes:** the board and the sprint follow the link's team. Pull requests, pipelines, the wiki and actions cover the whole linked project, with a **Repository** picker when it has more than one repository. Other projects are hidden, and board, sprint, run and wiki tabs of a project no Orca project is linked to refuse to load.
+- **What a link scopes:** the board and the sprint follow the link's team. Pull requests, pipelines, releases, the wiki and actions cover the whole linked project, with a **Repository** picker when it has more than one repository. Other projects are hidden, and board, sprint, run, release and wiki tabs of a project no Orca project is linked to refuse to load.
 - **Repositories a start adds:** a repository that **Start a workspace and agent** adds to Orca, by cloning it or from a linked folder project, is linked to the same Azure DevOps project and team (see [Repositories in the project folder](work.md#repositories-in-the-project-folder)).
 - **Changing it:** the settings button in the panel header shows `<project> is linked to <org> / <project>.`, a **Team** picker and **Unlink**. Unlinking returns the Orca project to the link screen.
 - **The panel header:** one row with `<org> / <project>`, then two icons: a calendar that opens the team's sprint (see [Work](work.md)) and a gear for the settings. While the organisation isn't connected, a badge such as **Expired** or **Signed out** replaces the calendar. The settings show the organisation's state, the account it is pinned to, the team and the tokens.

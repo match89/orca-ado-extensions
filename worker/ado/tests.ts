@@ -26,7 +26,7 @@ export interface TestAttachment {
   size: number | null
 }
 
-interface RawRun {
+export interface RawRun {
   id: unknown
   name?: unknown
   totalTests?: unknown
@@ -43,10 +43,48 @@ export async function testRunsOfBuild(http: AdoHttp, org: string, projectId: str
     query: { buildUri: `vstfs:///Build/Build/${buildId}`, includeRunDetails: true, $top: 100 },
     signal
   })
-  return shaped(() => expectList<RawRun>(data.value).map(run => runOf(org, projectId, run)), MALFORMED.tests)
+  return shaped(() => expectList<RawRun>(data.value).map(run => testRunOf(org, projectId, run)), MALFORMED.tests)
 }
 
-function runOf(org: string, projectId: string, run: RawRun): TestRunSummary {
+const QUERY_WINDOW_MS = 7 * 24 * 60 * 60_000
+const MAX_QUERY_WINDOWS = 6
+
+/**
+ * A release's test runs. The Runs Query API filters by release but only inside a window of at most 7 days, so the
+ * release's lifetime is read window by window, newest last, up to 6 weeks.
+ */
+export async function testRunsOfRelease(
+  http: AdoHttp,
+  org: string,
+  projectId: string,
+  releaseId: number,
+  span: { from: number; to: number },
+  signal?: AbortSignal
+): Promise<(TestRunSummary & { environmentId: number | null })[]> {
+  const found = new Map<number, TestRunSummary & { environmentId: number | null }>()
+  let from = span.from
+  for (let windows = 0; from < span.to && windows < MAX_QUERY_WINDOWS; windows += 1) {
+    const to = Math.min(span.to, from + QUERY_WINDOW_MS)
+    const { data } = await http.json<{ value: (RawRun & { release?: { environmentId?: unknown } })[] }>({
+      org,
+      project: projectId,
+      path: '/_apis/test/runs',
+      query: { minLastUpdatedDate: new Date(from).toISOString(), maxLastUpdatedDate: new Date(to).toISOString(), releaseIds: String(releaseId), $top: 100 },
+      signal
+    })
+    shaped(() => {
+      for (const run of expectList<RawRun & { release?: { environmentId?: unknown } }>(data.value)) {
+        const environmentId = run.release?.environmentId
+        const summary = testRunOf(org, projectId, run)
+        found.set(summary.id, { ...summary, environmentId: typeof environmentId === 'number' ? environmentId : null })
+      }
+    }, MALFORMED.tests)
+    from = to
+  }
+  return [...found.values()].sort((a, b) => a.id - b.id)
+}
+
+export function testRunOf(org: string, projectId: string, run: RawRun): TestRunSummary {
   const id = expectId(run.id)
   const total = count(run.totalTests)
   const failed = (run.runStatistics ?? []).filter(stat => stat.outcome === 'Failed').reduce((sum, stat) => sum + count(stat.count), 0)

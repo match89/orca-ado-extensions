@@ -1,5 +1,7 @@
 # Pipelines and runs
 
+Classic releases have their own tab: see [Releases](releases.md).
+
 [Back to the README](../README.md)
 
 ## The Pipelines tab

@@ -79,7 +79,8 @@
         "id": "run",
         "title": "Azure DevOps run",
         "extensions": [
-          ".adorun"
+          ".adorun",
+          ".adorelease"
         ],
         "entry": "src/run/run.html",
         "priority": "default",

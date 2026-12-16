@@ -11,6 +11,8 @@ export interface FilesSource {
   /** Saves an artifact, or the logs when artifact is undefined. */
   download(artifact: string | undefined): Promise<SavedFile>
   logsLabel: string
+  /** Shown when artifacts() lists nothing. */
+  noArtifacts: string
   reveal(path: string): Promise<{ revealed: boolean; message?: string }>
   openUrl(url: string): void
 }
@@ -132,7 +134,7 @@ export function createTestsView() {
       for (const test of view.failed) parts.push(testCard(test, view, shots))
       if (view.otherScreenshots.length > 0) {
         const other = el('section', 'test-card')
-        other.append(el('h3', 'test-title', 'Other screenshots'), el('p', 'muted small', 'Found in the files of the run; no failed test name matched them.'), thumbs(view.otherScreenshots, shots))
+        other.append(el('h3', 'test-title', 'Other screenshots'), el('p', 'muted small', 'Found in the logs and artifacts; no failed test name matched them.'), thumbs(view.otherScreenshots, shots))
         parts.push(other)
       }
     }
@@ -143,7 +145,9 @@ export function createTestsView() {
     const card = el('section', 'test-card')
     const run = current.runs.find(item => item.id === test.runId)
     const meta = el('p', 'muted small')
-    meta.append(`${run?.name ?? `Test run ${test.runId}`}${test.durationMs !== null ? ` · ${seconds(test.durationMs)}` : ''} · `)
+    const runName = run?.name ?? `Test run ${test.runId}`
+    const where = run?.stage && !runName.includes(run.stage) ? `${run.stage} · ${runName}` : runName
+    meta.append(`${where}${test.durationMs !== null ? ` · ${seconds(test.durationMs)}` : ''} · `)
     if (run) meta.append(button('Open in Azure DevOps', () => source?.openUrl(run.url), 'link small'))
     card.append(el('h3', 'test-title', `✗ ${test.title}`), meta)
     if (test.errorMessage) card.append(el('pre', 'test-error', test.errorMessage))
@@ -267,6 +271,13 @@ interface DownloadState {
   revealNote: string | null
 }
 
+const KIND_TEXT: Record<ArtifactSummary['kind'], string> = {
+  pipeline: 'pipeline artifact',
+  container: 'build artifact',
+  stageLogs: "this stage's logs as one zip",
+  other: 'artifact'
+}
+
 export function createArtifactsView() {
   const node = el('div', 'files-view')
   let source: FilesSource | null = null
@@ -337,12 +348,12 @@ export function createArtifactsView() {
     head.append(el('span', 'grow muted', loading ? 'Loading artifacts…' : 'Saved to the download folder in the plugin settings.'), button('Refresh', () => void load(), 'button secondary small'))
     const parts: HTMLElement[] = [head, row('', source?.logsLabel ?? 'Logs', 'every log as one zip', true, undefined)]
     if (error) parts.push(el('p', 'warning-text', error))
-    if (list && list.length === 0) parts.push(el('p', 'muted', 'This run published no artifacts.'))
+    if (list && list.length === 0) parts.push(el('p', 'muted', source?.noArtifacts ?? ''))
     for (const artifact of list ?? []) {
-      const meta = [artifact.kind === 'pipeline' ? 'pipeline artifact' : artifact.kind === 'container' ? 'build artifact' : 'artifact', artifact.size !== null ? sizeText(artifact.size) : '']
+      const meta = [KIND_TEXT[artifact.kind], artifact.size !== null ? sizeText(artifact.size) : '']
         .filter(Boolean)
         .join(' · ')
-      parts.push(row(`a:${artifact.name}`, artifact.name, meta, artifact.canDownload, artifact.name))
+      parts.push(row(`a:${artifact.id ?? artifact.name}`, artifact.name, meta, artifact.canDownload, artifact.id ?? artifact.name))
     }
     node.replaceChildren(...parts)
   }

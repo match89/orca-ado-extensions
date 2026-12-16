@@ -4,8 +4,8 @@ import { parseRunRef } from './ref'
 const REF = { org: 'contoso', projectId: '4f1a2c3d-1111-4a2b-9c3d-0e1f2a3b4c5d', buildId: 4512 }
 
 test('parseRunRef accepts a run file and refuses anything else', () => {
-  assert.deepEqual(parseRunRef(`${JSON.stringify(REF, null, 2)}\n`), REF)
-  assert.deepEqual(parseRunRef(JSON.stringify({ ...REF, note: 'ignored' })), REF)
+  assert.deepEqual(parseRunRef(`${JSON.stringify(REF, null, 2)}\n`), { kind: 'run', ...REF })
+  assert.deepEqual(parseRunRef(JSON.stringify({ ...REF, note: 'ignored' })), { kind: 'run', ...REF })
   const refused = [
     '',
     '  \n',
@@ -28,4 +28,11 @@ test('parseRunRef accepts a run file and refuses anything else', () => {
   assert.equal(parseRunRef(JSON.stringify(withoutOrg)), null)
   const { buildId: __, ...withoutBuild } = REF
   assert.equal(parseRunRef(JSON.stringify(withoutBuild)), null)
+})
+
+test('parseRunRef reads a release file into the same ref, keyed by kind', () => {
+  const release = { org: 'contoso', projectId: REF.projectId, releaseId: 1490 }
+  assert.deepEqual(parseRunRef(JSON.stringify(release)), { kind: 'release', org: 'contoso', projectId: REF.projectId, buildId: 1490 })
+  assert.equal(parseRunRef(JSON.stringify({ ...release, releaseId: 0 })), null)
+  assert.equal(parseRunRef(JSON.stringify({ ...release, releaseId: '1490' })), null)
 })

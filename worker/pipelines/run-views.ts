@@ -545,7 +545,7 @@ function keepRecords(view: RunView, count: number): RunView {
   return { ...view, run: { ...view.run, stages: chipsOf(stages) }, stages, failures: failuresOf(stages) }
 }
 
-function capChunk(chunk: LogChunk, tail: boolean): LogChunk {
+export function capChunk(chunk: LogChunk, tail: boolean): LogChunk {
   let room = ANSWER_BUDGET_BYTES - byteLength({ ...chunk, first: Number.MAX_SAFE_INTEGER, lines: [] })
   let count = 0
   for (const line of tail ? [...chunk.lines].reverse() : chunk.lines) {

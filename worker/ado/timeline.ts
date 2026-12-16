@@ -55,7 +55,7 @@ const TASK = 'Task'
 const CHECKPOINT = 'Checkpoint'
 const APPROVAL = 'Checkpoint.Approval'
 const RUN_STAGE_ID = '__run'
-const PATH_SEPARATOR = ' › '
+export const PATH_SEPARATOR = ' › '
 const MAX_ISSUES = 10
 const MAX_MESSAGE_CHARS = 2000
 const DIGITS = /^\d{1,9}$/
@@ -326,7 +326,7 @@ function jobFailures(stage: StageView, job: JobView): Failure[] {
   return [{ stageId: stage.id, jobId: job.id, stepId: job.id, path: [stage.name, job.name].join(PATH_SEPARATOR), issues: job.issues, logId: job.logId }]
 }
 
-function issuesOf(raw: unknown): Issue[] {
+export function issuesOf(raw: unknown): Issue[] {
   if (!Array.isArray(raw)) return []
   const reportable = raw.filter(isReportable)
   const errors = reportable.filter(issue => issue.type === 'error')

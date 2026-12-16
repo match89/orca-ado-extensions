@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import { AdoError } from '../ado/http'
 import type { HostCall } from '../workspace/focused'
-import { openRun, RUN_FILE_MAX_AGE_MS, runFileName, type RunFileFs } from './run-file'
+import { openRelease, openRun, RUN_FILE_MAX_AGE_MS, runFileName, type RunFileFs } from './run-file'
 
 const PROJECT = '4f1a2c3d-1111-4a2b-9c3d-0e1f2a3b4c5d'
 const NOW = Date.parse('2026-11-05T10:00:00Z')
@@ -70,6 +70,21 @@ test('openRun writes the run file into the focused local workspace and opens it'
     assert.equal(text, `${JSON.stringify({ org: 'contoso', projectId: PROJECT, buildId: 4512 }, null, 2)}\n`)
     assert.equal(await fs.readFile(path.join(dir, '.orca-ado', '.gitignore'), 'utf8'), '*\n')
     assert.equal(runFileName('contoso', 4512), 'contoso.4512.adorun')
+  })
+})
+
+test('openRelease writes a release file and prunes only old release files', async () => {
+  await withTempDir(async dir => {
+    const folder = path.join(dir, '.orca-ado')
+    await fs.mkdir(folder, { recursive: true })
+    await aged(path.join(folder, 'contoso.r7.adorelease'), RUN_FILE_MAX_AGE_MS + DAY)
+    await aged(path.join(folder, 'contoso.4512.adorun'), RUN_FILE_MAX_AGE_MS + DAY)
+    const { call, calls } = focusedOn(dir)
+    assert.deepEqual(await openRelease({ call, fs, now: () => NOW }, { org: 'contoso', projectId: PROJECT, releaseId: 1490 }), { opened: true })
+    assert.deepEqual(calls.at(-1), { method: 'editor.open', params: { workspaceId: 'ws-1', path: '.orca-ado/contoso.r1490.adorelease' } })
+    const text = await fs.readFile(path.join(folder, 'contoso.r1490.adorelease'), 'utf8')
+    assert.equal(text, `${JSON.stringify({ org: 'contoso', projectId: PROJECT, releaseId: 1490 }, null, 2)}\n`)
+    assert.deepEqual((await fs.readdir(folder)).filter(name => name.startsWith('contoso.')).sort(), ['contoso.4512.adorun', 'contoso.r1490.adorelease'])
   })
 })
 
