@@ -37,6 +37,8 @@ import { registerPipelineHandlers } from './pipelines/handlers'
 import { createNotifier, type Shown } from './pipelines/notify'
 import { adoRemotes, fileInside, gitHasHead, gitRemoteSets, gitTopLevel, openRunFile, type OpenFileDeps } from './pipelines/open-file'
 import { openRun } from './pipelines/run-file'
+import { createRunFiles } from './pipelines/run-files'
+import { createTestCollector } from './pipelines/run-tests'
 import { createRunViews } from './pipelines/run-views'
 import { createPipelinesService } from './pipelines/service'
 import { approvalShareSource } from './pipelines/share-source'
@@ -62,6 +64,7 @@ import { createShareService } from './share/service'
 import { createStatusBar, statusText } from './status-bar'
 import { createClipboard, spawnWithInput } from './sys/clipboard'
 import { findExecutable } from './sys/find-executable'
+import { createDownloads } from './sys/downloads'
 import { runCommand, stopAllCommands } from './sys/run'
 import { registerVisibilityHandler } from './visibility-handler'
 import { createDrafts } from './wiki/drafts'
@@ -405,10 +408,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     publisher: createPublisher({ http, drafts, wiki, now: Date.now }),
     reader: createReader({ wiki, call, fs })
   })
+  const downloads = createDownloads({ fs, home, folder: () => pipelineSettings.downloadFolder(), platform: process.platform, run: runCommand })
   registerPipelineHandlers(host, {
     pipelines,
     actions: runActions,
     views: runViews,
+    files: createRunFiles({ http, collector: createTestCollector(log), downloads }),
+    downloads,
     openRun: input => openRun({ call, fs, now: Date.now }, input),
     openFile: input => openRunFile(openFileDeps, input)
   })

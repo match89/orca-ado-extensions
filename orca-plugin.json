@@ -244,6 +244,14 @@
         "default": "Approval needed for {environment}: [{pipeline} {run}]({url}) on {branch}"
       },
       {
+        "key": "downloadFolder",
+        "title": "Download folder",
+        "description": "Where downloaded logs and artifacts are saved. Empty means your Downloads folder.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/Downloads"
+      },
+      {
         "key": "entraClientId",
         "title": "Microsoft sign-in: app (client) ID",
         "description": "From the app registration your admin created. See the README's admin guide.",

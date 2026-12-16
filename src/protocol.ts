@@ -8,6 +8,7 @@ import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteC
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
 import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates } from './shared/sprints'
 import type { ConnectFailure, ConnectionMethod, Identity, OrgStatus } from './shared/types'
+import type { ArtifactSummary, ImageChunk, SavedFile, TestsView } from './shared/tests'
 import type { DraftSummary, WikiHit, WikiLevel, WikiPage, WikiPageRef, WikiRef, WikiResult } from './shared/wiki'
 import type { ArmIdentity, Assignee, BoardConfig, CloneTargets, DetailTask, ItemWorkspace, MoveTarget, RepoPick, StartAgentResult, StartRefused, StartRepos, StartWorkResult, WorkComment, WorkItemDetails, WorkItemSummary, WorkSnapshot } from './shared/work'
 declare module 'orca' {
@@ -125,6 +126,11 @@ declare module 'orca' {
     'runs.open': { input: { org: string; projectId: string; buildId: number }; output: { opened: boolean; message?: string } }
     'runs.view': { input: { org: string; projectId: string; buildId: number }; output: RunView }
     'runs.log': { input: { org: string; projectId: string; buildId: number; logId: number; first?: number }; output: LogChunk }
+    'runs.tests': { input: { org: string; projectId: string; buildId: number; refresh?: boolean }; output: TestsView }
+    'runs.screenshot': { input: { org: string; projectId: string; buildId: number; key: string; offset?: number }; output: ImageChunk }
+    'runs.artifacts': { input: { org: string; projectId: string; buildId: number }; output: ArtifactSummary[] }
+    'runs.download': { input: { org: string; projectId: string; buildId: number; artifact?: string; label?: string }; output: SavedFile }
+    'files.reveal': { input: { path: string }; output: { revealed: boolean; message?: string } }
     'runs.openFile': {
       input: { org: string; projectId: string; buildId: number; path: string; line: number | null }
       output: { opened: boolean; path?: string; line?: number | null; message?: string }

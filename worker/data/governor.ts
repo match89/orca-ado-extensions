@@ -205,6 +205,8 @@ export function createGovernor(deps: GovernorDeps): Governor {
       const answer = key === null ? enqueue(req.org, () => deps.http.json<unknown>(req), req.signal) : share(key, req)
       return answer as Promise<{ data: T; headers: Headers }>
     },
+    // Downloads skip the queue and the merging: each is one request someone asked for.
+    raw: deps.http.raw ? req => deps.http.raw!(req) : undefined,
     dispose: stopHearingRaises
   }
 }

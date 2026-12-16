@@ -4,6 +4,7 @@ import { messageOf, OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import type { FileRef, Issue, JobView, RunActionResult, RunView, StepView } from '../shared/pipelines'
 import { isActive, RUN_STATE_TEXT, RUN_STATE_TONE } from '../shared/runs'
 import { createActionsBar } from './actions-bar'
+import { createArtifactsView, createModeSwitch, createTestsView, testsLabel, type FilesSource, type Mode } from './files-view'
 import { plainText } from './ansi'
 import { appendChunk, earlierStart, errorLines, lastLine, nextHit, nextRead, searchHits, visibleIndexes, type LogBuffer } from './log-model'
 import { parseRunRef, type RunRef } from './ref'
@@ -61,6 +62,8 @@ interface State {
   drafts: Map<string, DraftView>
   opened: Map<string, string>
   opening: Set<string>
+  mode: Mode
+  runState: string | null
 }
 
 const ROW_HEIGHT = 18
@@ -94,7 +97,11 @@ const detail = el('section', 'detail')
 detail.append(errors.node, log.node)
 const split = el('div', 'split')
 split.append(steps, detail)
-body.append(stages.node, approvalsSlot, split)
+const modes = createModeSwitch(changeMode)
+const testsView = createTestsView()
+const artifactsView = createArtifactsView()
+testsView.onChange(() => paint())
+body.append(modes.node, stages.node, approvalsSlot, split)
 
 let state: State | null = null
 let shownText: string | null = null
@@ -117,7 +124,7 @@ function paint(): void {
     body.replaceChildren(current.failure ? failureNotice(current.failure) : el('p', 'muted pad', LOADING_RUN))
     return
   }
-  if (!body.contains(split)) body.replaceChildren(stages.node, approvalsSlot, split)
+  paintMode(current)
   const run = view.run
   actions.sync({ kind: 'run', org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }, run.state)
   const watched = watchedOf(view, current.watch)
@@ -141,6 +148,38 @@ function paint(): void {
   errors.update(failureModels(current, view))
   paintLog(current)
   restoreFocus(root, mark)
+}
+
+function paintMode(current: State): void {
+  modes.update(current.mode, { tests: testsLabel(testsView.view) })
+  const shown = current.mode === 'logs' ? [stages.node, approvalsSlot, split] : current.mode === 'tests' ? [testsView.node] : [artifactsView.node]
+  const want = [modes.node, ...shown]
+  if (want.length !== body.children.length || want.some((node, index) => body.children[index] !== node)) body.replaceChildren(...want)
+}
+
+function changeMode(mode: Mode): void {
+  const current = state
+  if (!current || current.mode === mode) return
+  current.mode = mode
+  if (mode === 'tests') testsView.show(filesSource(current))
+  if (mode === 'artifacts') artifactsView.show(filesSource(current))
+  paint()
+}
+
+function filesSource(current: State): FilesSource {
+  const ref = { org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }
+  const run = current.view?.run
+  const label = run ? `${run.pipeline.name} ${run.runNumber}` : `Run ${ref.buildId}`
+  return {
+    key: `${ref.org}:${ref.buildId}`,
+    tests: refresh => orca.plugin.request('runs.tests', refresh ? { ...ref, refresh } : ref),
+    screenshot: (key, offset) => orca.plugin.request('runs.screenshot', { ...ref, key, offset }),
+    artifacts: () => orca.plugin.request('runs.artifacts', ref),
+    download: artifact => orca.plugin.request('runs.download', artifact === undefined ? { ...ref, label } : { ...ref, artifact, label }),
+    logsLabel: 'Run logs',
+    reveal: path => orca.plugin.request('files.reveal', { path }),
+    openUrl: url => void orca.shell?.openExternal(url)
+  }
 }
 
 function paintBanner(current: State): void {
@@ -284,6 +323,12 @@ function accept(current: State, view: RunView): void {
   if (!view.canCancel) current.cancelArmed = false
   current.selection = nextSelection(view, current.selection, current.pinned)
   if (logIdOf(current) !== before) resetLog(current)
+  // Test results and artifacts arrive as the run goes; read them again once it moves on.
+  if (current.runState !== null && current.runState !== view.run.state) {
+    testsView.invalidate()
+    if (current.mode === 'tests') testsView.show(filesSource(current))
+  }
+  current.runState = view.run.state
   const pending = new Set(view.run.approvals.map(approval => approval.approvalId))
   for (const id of current.drafts.keys()) if (!pending.has(id)) current.drafts.delete(id)
 }
@@ -561,10 +606,12 @@ function openRef(ref: RunRef): void {
     watch: null,
     drafts: new Map(),
     opened: new Map(),
-    opening: new Set()
+    opening: new Set(),
+    mode: 'logs',
+    runState: null
   }
   actions.sync(null, '')
-  root.replaceChildren(toolbar.node, actions.node, banner, note, body, actions.dialog)
+  root.replaceChildren(toolbar.node, actions.node, banner, note, body, actions.dialog, testsView.lightbox)
   reportVisibility()
   void loadView()
 }

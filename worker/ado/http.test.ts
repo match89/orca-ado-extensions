@@ -467,3 +467,26 @@ test('aborting between attempts stops the retry before it asks for auth again', 
   assert.equal(authCalls, 1)
   assert.equal(calls.length, 1)
 })
+
+test('raw follows a redirect to storage without the credentials', async () => {
+  const { fetch, calls } = fakeFetch(
+    new Response(null, { status: 302, headers: { location: 'https://artprodweu.blob.core.windows.net/drop.zip?sig=abc' } }),
+    new Response('zip bytes', { status: 200, headers: { 'content-type': 'application/zip' } })
+  )
+  const res = await clientFor(fetch).raw!({ org: 'contoso', project: 'Web', path: '/_apis/build/builds/7/logs', query: { $format: 'zip' } })
+  assert.equal(await res.text(), 'zip bytes')
+  assert.equal(calls[0]!.headers.get('authorization'), AUTH)
+  assert.equal(calls[1]!.url, 'https://artprodweu.blob.core.windows.net/drop.zip?sig=abc')
+  assert.equal(calls[1]!.headers.get('authorization'), null)
+})
+
+test('raw treats a redirect to sign-in as a credentials problem', async () => {
+  const { fetch } = fakeFetch(new Response(null, { status: 302, headers: { location: 'https://login.microsoftonline.com/common/oauth2/authorize' } }))
+  assert.equal((await failure(clientFor(fetch).raw!({ org: 'contoso', path: '/_apis/x' }))).code, 'unauthorized')
+})
+
+test('raw refuses a download URL outside Azure DevOps', async () => {
+  const { fetch, calls } = fakeFetch(new Response('x'))
+  assert.equal((await failure(clientFor(fetch).raw!({ org: 'contoso', path: '', url: 'https://example.com/a.zip' }))).code, 'bad_request')
+  assert.equal(calls.length, 0)
+})

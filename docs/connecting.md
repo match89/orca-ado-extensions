@@ -31,6 +31,7 @@ What exists so far is expected to work with:
 - **Code: Read & write** (`vso.code_write`) for Approve, Auto-complete and adding reviewers. It also covers the votes and comments in a pull request review.
 - **Graph: Read** (`vso.graph`) and **Identity: Read** (`vso.identity`) for finding people to message, email, add as reviewers or assign an item to.
 - **Build: Read & execute** (`vso.build_execute`) for the Pipelines tab and the run tab: runs, logs, rerun, cancel and approvals. Without Build access the tab says so and pauses for 10 minutes. Approvals may need a scope this list doesn't name yet. Without access to them the runs still load, and the tab says Needs me may be incomplete.
+- **Test Management: Read** (`vso.test`) for the failed tests and their screenshots in the run tab. Build: Read & execute covers a run's artifacts and logs downloads.
 - **Wiki: Read & write** (`vso.wiki_write`) for the Wiki tab: reading pages and publishing edits. Search may need a further scope this list doesn't name yet.
 
 The identity check that pins your account hasn't been confirmed against a minimal PAT yet, and the Boards, pull request, review, people-search, Pipelines and Wiki scopes haven't been checked live, so this list may change. More scopes will be listed here as features land.

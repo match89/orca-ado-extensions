@@ -101,6 +101,7 @@ In Orca, open Settings and find **Azure DevOps** in the list of plugins.
 - `notifyReviewRequests` (Notify when someone asks for my review): on by default.
 - `notifyPrComments` (Notify about new comments on my pull requests): on by default. Off, the plugin reads no comment threads for notifications.
 - `approvalShareTemplate` (Approval share line): one line per approval in a share. Defaults to `Approval needed for {environment}: [{pipeline} {run}]({url}) on {branch}`. See The Pipelines tab for the placeholders.
+- `downloadFolder` (Download folder): where downloaded logs and artifacts are saved. Empty by default, which means the Downloads folder in your home folder. `~` stands for your home folder. A name that's taken gets a number added, so nothing is overwritten.
 - `entraClientId` (Microsoft sign-in: app (client) ID): the app registration your admin created for Sign in with Microsoft. Empty by default. See Registering the app (for admins).
 - `entraTenant` (Microsoft sign-in: tenant): a tenant ID or domain, used only when an organisation's tenant can't be found. Empty by default. Leave it empty for any work or school account.
 - `httpsProxy` (HTTPS proxy): an `http://` or `https://` proxy address for the plugin's traffic, like `http://proxy.example.com:8080`. Proxies that need a password aren't supported. Empty by default. See Proxies and certificates.

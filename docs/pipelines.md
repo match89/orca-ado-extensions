@@ -99,6 +99,7 @@ It writes `<workspace>/.orca-ado/<org>.<buildId>.adorun` in your focused workspa
 
 ### What the tab shows
 
+- **Logs**, **Tests** and **Artifacts** along the top. Logs is the stage strip, steps and log below. See [Failed tests and screenshots](#failed-tests-and-screenshots) and [Artifacts and downloads](#artifacts-and-downloads).
 - A strip of the run's stages, each with its state and duration. The tab starts on the failed stage, else the one that is running or waiting, else the last one. It stays on the stage you click.
 - The jobs and steps of that stage, each with its duration and its error and warning counts.
 - The log of the selected step, with an **Errors** box above it when a step failed.
@@ -130,6 +131,26 @@ Open in Orca looks for the file in your local workspaces. It picks the ones whos
 - Orca opens the file without a line number. The tab shows what it opened: `Opened src/Api/Program.cs, line 12.`
 - Workspaces on a remote host are skipped.
 - A workspace whose git remotes can't be read, because git failed or took over 5 seconds, is skipped and the others are still searched.
+
+### Failed tests and screenshots
+
+**Tests** lists the run's failed tests, read from the test runs Azure DevOps published for it. The label counts them, like **Tests · 2 failed**, once they've been read. Each test shows its test run, how long it took, the error message, its stack trace behind **Stack trace**, and its screenshots. **Open in Azure DevOps** opens the test run there. The tab reads up to 200 failed tests and says so when there are more.
+
+The plugin looks for screenshots in this order, and stops once every failed test has one:
+
+1. Images attached to the failed test result. These belong to that test.
+2. Images and zips attached to the test run.
+3. Images and zips in the run's artifacts. A classic build artifact (`PublishBuildArtifacts`) is read file by file, so only its zips and images are downloaded. A pipeline artifact can only be read whole, as one zip.
+
+Zips are opened, including zips inside zips, three levels deep. Zips over 100 MB are skipped, and the tab notes which. An image found in a zip or an artifact goes to the failed test whose name matches its file name or folder name. That matches Cypress's `<describe> -- <it> (failed).png`, including retries (`(attempt 2)`) and names cut off at the file system's limit, and Playwright's `test-results/<test-name>/` folders. When the same test failed in more than one test run, each one shows the screenshot. Images that match no test show under **Other screenshots**, but only when their path looks like test output (`screenshots`, `failed`, `test-results` and similar), so the pictures of the app itself stay out.
+
+Click a screenshot to see it full size. **Previous** and **Next**, or the arrow keys, step through every screenshot of the run. Images come through the plugin, so they never load from Azure DevOps directly. **Refresh** reads the tests again. The tab also reads them again when the run's state changes.
+
+### Artifacts and downloads
+
+**Artifacts** lists what the run published, with its kind and size, and **Run logs**, every log of the run as one zip. **Download** saves it to your download folder (`downloadFolder` in the [settings](reference.md#settings), your Downloads folder unless you change it). The file is named after the pipeline and run, like `Web CI 20261215.4 drop.zip`. A name that's taken gets a number added, so nothing is overwritten. The row then says where it saved the file. **Reveal** shows it in Finder or Explorer, or opens its folder on Linux. Reveal works only on files the plugin saved.
+
+There's no size limit and the download can't be stopped from the tab. It keeps going if you close the tab.
 
 ### Rerun and cancel
 

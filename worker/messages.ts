@@ -235,7 +235,9 @@ export const MALFORMED = {
   log: 'Azure DevOps returned an unexpected log response.',
   approval: 'Azure DevOps returned an unexpected approval response.',
   review: 'Azure DevOps returned an unexpected pull request review response.',
-  wiki: 'Azure DevOps returned an unexpected wiki response.'
+  wiki: 'Azure DevOps returned an unexpected wiki response.',
+  tests: 'Azure DevOps returned an unexpected test results response.',
+  artifact: 'Azure DevOps returned an unexpected artifact response.'
 } as const
 
 export const ENTRA = {
@@ -611,3 +613,20 @@ export function actionFileProblem(problem: string): string {
 export function actionFileWritten(file: string): string {
   return `Wrote ${file}. Its button shows on matching objects now.`
 }
+
+export const DOWNLOAD = {
+  noName: "Couldn't pick a free file name in the download folder.",
+  folder: (folder: string) => `Couldn't create the download folder ${folder}. Check Download folder in the plugin settings.`,
+  empty: 'Azure DevOps sent an empty download.',
+  notSaved: 'Only files this plugin saved can be revealed.',
+  revealFailed: (folder: string) => `Couldn't open the folder. The file is in ${folder}.`,
+  tooLarge: 'That file is too large to show here. Download it instead.',
+  noArtifact: 'That artifact is no longer on the run.',
+  noScreenshot: 'That screenshot is no longer available. Refresh the tests.'
+} as const
+
+export const TEST_NOTES = {
+  tooLarge: (name: string, mb: number) => `Skipped ${name} when looking for screenshots: it's over ${mb} MB.`,
+  unreadable: (name: string) => `Couldn't read ${name} when looking for screenshots.`,
+  moreResults: (shown: number) => `Showing the first ${shown} failed tests.`
+} as const

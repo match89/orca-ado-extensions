@@ -1,5 +1,5 @@
 import { currentContext } from '../data/context'
-import { orgSearchUrl, orgVsspsUrl, orgWebUrl } from './org'
+import { orgReleaseUrl, orgSearchUrl, orgTestResultsUrl, orgVsspsUrl, orgWebUrl } from './org'
 
 export type AdoErrorCode = 'unauthorized' | 'forbidden' | 'not_found' | 'conflict' | 'precondition_failed'
   | 'rate_limited' | 'bad_request' | 'server' | 'network'
@@ -20,7 +20,7 @@ export class AdoError extends Error {
 
 export interface AdoRequest {
   org: string
-  host?: 'vssps' | 'almsearch'
+  host?: 'vssps' | 'almsearch' | 'vsrm' | 'vstmr'
   project?: string
   path: string
   query?: Record<string, string | number | boolean | undefined>
@@ -32,8 +32,16 @@ export interface AdoRequest {
   signal?: AbortSignal
 }
 
+export interface AdoRawRequest extends AdoRequest {
+  accept?: string
+  /** An absolute Azure DevOps URL Azure DevOps handed out, such as an artifact's download URL; replaces path and query. */
+  url?: string
+}
+
 export interface AdoHttp {
   json<T>(req: AdoRequest): Promise<{ data: T; headers: Headers }>
+  /** A successful response with its body unread, for files and zips. A redirect to storage is followed without the credentials. */
+  raw?(req: AdoRawRequest): Promise<Response>
 }
 
 export type ResponseObserver = (req: AdoRequest, status: number, headers: Headers) => void
@@ -55,8 +63,11 @@ const MAX_RETRY_WAIT_MS = 10_000
 const PREVIEW_VERSION_EXCEPTION = 'VssInvalidPreviewVersionException'
 const HOST_URL: Record<NonNullable<AdoRequest['host']>, (org: string) => string> = {
   vssps: orgVsspsUrl,
-  almsearch: orgSearchUrl
+  almsearch: orgSearchUrl,
+  vsrm: orgReleaseUrl,
+  vstmr: orgTestResultsUrl
 }
+const MAX_REDIRECTS = 5
 
 const FIXED_MESSAGE: Record<AdoErrorCode, string> = {
   unauthorized: 'Azure DevOps rejected the credentials.',
@@ -79,7 +90,14 @@ interface RawResponse {
 }
 
 export function withSignal(http: AdoHttp, signal?: AbortSignal): AdoHttp {
-  return signal ? { json: req => http.json({ ...req, signal: req.signal ?? signal }) } : http
+  if (!signal) return http
+  const raw = http.raw?.bind(http)
+  return { json: req => http.json({ ...req, signal: req.signal ?? signal }), ...(raw ? { raw: (req: AdoRawRequest) => raw({ ...req, signal: req.signal ?? signal }) } : {}) }
+}
+
+export function rawOf(http: AdoHttp): NonNullable<AdoHttp['raw']> {
+  if (!http.raw) throw new AdoError('network', 0, FIXED_MESSAGE.network)
+  return http.raw.bind(http)
 }
 
 export function createAdoHttp(deps: AdoHttpDeps): AdoHttp {
@@ -151,7 +169,79 @@ export function createAdoHttp(deps: AdoHttpDeps): AdoHttp {
     }
   }
 
-  return { json }
+  // Only the headers count against the timeout; a download's body may take longer.
+  async function fetchRaw(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+    const deadline = new AbortController()
+    const timer = setTimeout(() => deadline.abort(), timeoutMs)
+    try {
+      return await deps.fetch(url, { ...init, redirect: 'manual', signal: signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal })
+    } catch {
+      if (signal?.aborted) throw signal.reason
+      throw new AdoError('network', 0, deadline.signal.aborted ? TIMEOUT_MESSAGE : FIXED_MESSAGE.network)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function raw(req: AdoRawRequest): Promise<Response> {
+    let refreshed = false
+    for (;;) {
+      req.signal?.throwIfAborted()
+      const auth = await deps.authHeader(req.org)
+      const accept = req.accept ?? 'application/octet-stream'
+      const first = req.url ?? buildUrl(req, req.apiVersion ?? DEFAULT_API_VERSION)
+      if (!isAdoHost(new URL(first).hostname)) throw new AdoError('bad_request', 0, FIXED_MESSAGE.bad_request)
+      let res = await fetchRaw(first, { method: 'GET', headers: { Authorization: auth, Accept: accept } }, req.signal)
+      deps.observe?.(req, res.status, res.headers)
+      for (let hops = 0; isRedirect(res.status) && hops < MAX_REDIRECTS; hops += 1) {
+        const target = storageRedirect(res)
+        if (!target) break
+        await res.body?.cancel()
+        const headers: Record<string, string> = isAdoHost(target.hostname) ? { Authorization: auth, Accept: accept } : {}
+        res = await fetchRaw(target.toString(), { method: 'GET', headers }, req.signal)
+      }
+      const head = { status: res.status, headers: res.headers, text: '' }
+      if (isSuccess(head)) return res
+      const text = await res.text().catch(() => '')
+      const problem = readProblem(text)
+      if (isAuthFailure(head)) {
+        if (!refreshed && (await deps.onUnauthorized?.(req.org))) {
+          refreshed = true
+          continue
+        }
+        throw adoError('unauthorized', head, problem.message)
+      }
+      throw adoError(isThrottle(head) ? 'rate_limited' : codeFor(res.status), head, problem.message)
+    }
+  }
+
+  return { json, raw }
+}
+
+function isRedirect(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+}
+
+function isAdoHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return host === 'dev.azure.com' || host.endsWith('.dev.azure.com') || host.endsWith('.visualstudio.com')
+}
+
+// Artifacts and attachments redirect to Azure storage with a signed URL, which gets no credentials; Azure DevOps hosts keep them.
+// A redirect to a sign-in page is a credentials problem.
+function storageRedirect(res: Response): URL | null {
+  const location = res.headers.get('location')
+  if (!location) return null
+  let url: URL
+  try {
+    url = new URL(location, res.url || undefined)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:') return null
+  const host = url.hostname.toLowerCase()
+  if (/_signin|\/login|oauth2/i.test(url.pathname) || host.startsWith('login.') || host.endsWith('.microsoftonline.com')) return null
+  return url
 }
 
 function buildUrl(req: AdoRequest, apiVersion: string): string {

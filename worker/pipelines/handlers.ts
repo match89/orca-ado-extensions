@@ -1,6 +1,8 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import type { Downloads } from '../sys/downloads'
 import type { RunActions } from './actions'
 import type { OpenFileInput, OpenFileResult } from './open-file'
+import type { RunFiles } from './run-files'
 import type { RunViews } from './run-views'
 import type { PipelinesService } from './service'
 
@@ -8,11 +10,13 @@ export interface PipelineHandlerDeps {
   pipelines: PipelinesService
   actions: RunActions
   views: RunViews
+  files: RunFiles
+  downloads: Downloads
   openRun: (input: { org: string; projectId: string; buildId: number }) => Promise<{ opened: boolean; message?: string }>
   openFile: (input: OpenFileInput) => Promise<OpenFileResult>
 }
 
-export function registerPipelineHandlers(orca: OrcaWorkerApi, { pipelines, actions, views, openRun, openFile }: PipelineHandlerDeps): void {
+export function registerPipelineHandlers(orca: OrcaWorkerApi, { pipelines, actions, views, files, downloads, openRun, openFile }: PipelineHandlerDeps): void {
   orca.panels.handle('runs.snapshot', input => pipelines.snapshot(input.org))
   orca.panels.handle('runs.refresh', input => pipelines.refresh(input.org))
   orca.panels.handle('runs.watch', input => pipelines.watch(input))
@@ -22,6 +26,11 @@ export function registerPipelineHandlers(orca: OrcaWorkerApi, { pipelines, actio
   orca.panels.handle('runs.open', input => openRun(input))
   orca.panels.handle('runs.view', input => views.view(input))
   orca.panels.handle('runs.log', input => views.log(input))
+  orca.panels.handle('runs.tests', input => files.tests(input))
+  orca.panels.handle('runs.screenshot', input => files.screenshot(input))
+  orca.panels.handle('runs.artifacts', input => files.artifacts(input))
+  orca.panels.handle('runs.download', input => files.download(input))
+  orca.panels.handle('files.reveal', input => downloads.reveal(input.path))
   orca.panels.handle('runs.openFile', async ({ org, projectId, buildId, path, line }) => {
     const run = pipelines.cachedRun(org, buildId) ?? (await views.view({ org, projectId, buildId })).run
     return openFile({ run, path, line })

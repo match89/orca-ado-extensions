@@ -477,30 +477,31 @@ export function createConnections(deps: ConnectionsDeps): Connections {
     return unauthorized(MESSAGES.otherAccount)
   }
 
-  const http: AdoHttp = {
-    async json<T>(req: AdoRequest) {
-      let rejected = false
-      let refreshed = false
-      const client = createAdoHttp({
-        fetch: deps.fetch,
-        authHeader,
-        observe: deps.observe,
-        onUnauthorized: async org => {
-          rejected = true
-          refreshed = await refresh(org)
-          return refreshed
-        }
-      })
-      try {
-        return await client.json<T>(req)
-      } catch (error) {
-        if (!rejected || !(error instanceof AdoError) || error.code !== 'unauthorized') throw error
-        if (refreshed) throw await diagnose(req.org, error)
-        const cfg = find(req.org)
-        const blocked = cfg && stateOf(cfg) !== 'connected' ? blockedMessage(cfg) : null
-        throw blocked ? unauthorized(blocked) : error
+  function guarded<T>(req: AdoRequest, call: (client: AdoHttp) => Promise<T>): Promise<T> {
+    let rejected = false
+    let refreshed = false
+    const client = createAdoHttp({
+      fetch: deps.fetch,
+      authHeader,
+      observe: deps.observe,
+      onUnauthorized: async org => {
+        rejected = true
+        refreshed = await refresh(org)
+        return refreshed
       }
-    }
+    })
+    return call(client).catch(async error => {
+      if (!rejected || !(error instanceof AdoError) || error.code !== 'unauthorized') throw error
+      if (refreshed) throw await diagnose(req.org, error)
+      const cfg = find(req.org)
+      const blocked = cfg && stateOf(cfg) !== 'connected' ? blockedMessage(cfg) : null
+      throw blocked ? unauthorized(blocked) : error
+    })
+  }
+
+  const http: AdoHttp = {
+    json: <T>(req: AdoRequest) => guarded(req, client => client.json<T>(req)),
+    raw: req => guarded(req, client => client.raw!(req))
   }
 
   async function identify(org: string, header: string, tenantId: string | null): Promise<PinnedAccount | null> {

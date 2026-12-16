@@ -11,6 +11,7 @@ export interface NotifyPrefs {
 export interface PipelineSettings {
   notify(): NotifyPrefs
   approvalTemplate(): string
+  downloadFolder(): string
 }
 
 export async function watchPipelineSettings(settings: OrcaWorkerApi['settings'], log: (message: string) => void): Promise<PipelineSettings> {
@@ -24,6 +25,10 @@ export async function watchPipelineSettings(settings: OrcaWorkerApi['settings'],
     approvalTemplate: () => {
       const template = values().approvalShareTemplate
       return typeof template === 'string' && template.trim() !== '' ? template : APPROVAL_TEMPLATE
+    },
+    downloadFolder: () => {
+      const folder = values().downloadFolder
+      return typeof folder === 'string' ? folder : ''
     }
   }
 }
