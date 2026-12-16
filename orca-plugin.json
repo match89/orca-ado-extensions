@@ -152,6 +152,13 @@
         "default": "fix/{pipeline}-{runNumber}"
       },
       {
+        "key": "releaseBranchTemplate",
+        "title": "Branch name for fixing a release",
+        "description": "Used when a release action starts from a release whose primary build artifact was built from the repository's default branch. {definition} is the release definition, {release} the release name, {releaseId} its id and {branch} the artifact's branch.",
+        "type": "string",
+        "default": "fix/{definition}-{release}"
+      },
+      {
         "key": "setupAgent",
         "title": "Agent for setting up actions",
         "description": "A custom agent that writes action files, as cli:name, such as copilot:action-setup. Leave empty to use the Default agent.",

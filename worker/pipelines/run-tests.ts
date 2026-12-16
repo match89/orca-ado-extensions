@@ -45,6 +45,8 @@ interface Collection {
 export interface TestCollector {
   tests(source: TestSource, refresh: boolean): Promise<TestsView>
   image(sourceKey: string, key: string, offset: number): Promise<ImageChunk>
+  /** A whole screenshot of a collection read before, for copying it into an agent's context. */
+  bytes(sourceKey: string, key: string): Promise<{ name: string; mime: string; data: Buffer }>
 }
 
 export function createTestCollector(log: (message: string) => void): TestCollector {
@@ -71,18 +73,24 @@ export function createTestCollector(log: (message: string) => void): TestCollect
     },
 
     async image(sourceKey, key, offset) {
-      const image = (await collections.get(sourceKey)?.catch(() => null))?.images.get(key)
-      if (!image) throw new Error(DOWNLOAD.noScreenshot)
-      if (!image.data && image.load) {
-        const bytes = await readCapped(await image.load(), MAX_IMAGE_BYTES)
-        if (!bytes) throw new Error(DOWNLOAD.tooLarge)
-        image.data = bytes
-      }
-      const data = image.data
-      if (!data) throw new Error(DOWNLOAD.noScreenshot)
+      const { mime, data } = await bytes(sourceKey, key)
       const end = Math.min(data.length, offset + IMAGE_CHUNK_BYTES)
-      return { mime: image.mime, data: data.subarray(offset, end).toString('base64'), total: data.length, next: end < data.length ? end : null }
+      return { mime, data: data.subarray(offset, end).toString('base64'), total: data.length, next: end < data.length ? end : null }
+    },
+
+    bytes
+  }
+
+  async function bytes(sourceKey: string, key: string): Promise<{ name: string; mime: string; data: Buffer }> {
+    const image = (await collections.get(sourceKey)?.catch(() => null))?.images.get(key)
+    if (!image) throw new Error(DOWNLOAD.noScreenshot)
+    if (!image.data && image.load) {
+      const read = await readCapped(await image.load(), MAX_IMAGE_BYTES)
+      if (!read) throw new Error(DOWNLOAD.tooLarge)
+      image.data = read
     }
+    if (!image.data) throw new Error(DOWNLOAD.noScreenshot)
+    return { name: image.name, mime: image.mime, data: image.data }
   }
 }
 

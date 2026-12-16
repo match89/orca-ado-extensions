@@ -132,7 +132,12 @@ function paint(): void {
   }
   paintMode(current)
   const run = view.run
-  actions.sync(isRelease(current) ? null : { kind: 'run', org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId }, run.state)
+  actions.sync(
+    isRelease(current)
+      ? { kind: 'release', org: current.ref.org, projectId: current.ref.projectId, releaseId: current.ref.buildId }
+      : { kind: 'run', org: current.ref.org, projectId: current.ref.projectId, buildId: current.ref.buildId },
+    run.state
+  )
   const watched = watchedOf(view, current.watch)
   toolbar.update({
     title: `${run.pipeline.name} ${run.runNumber}`,
@@ -184,6 +189,7 @@ function filesSource(current: State): FilesSource {
     return {
       ...shared,
       key: `${ref.org}:release:${ref.releaseId}`,
+      testTarget: { kind: 'test', org: ref.org, projectId: ref.projectId, source: { kind: 'release', releaseId: ref.releaseId }, tests: [] },
       tests: refresh => orca.plugin.request('releases.tests', refresh ? { ...ref, refresh } : ref),
       screenshot: (key, offset) => orca.plugin.request('releases.screenshot', { ...ref, key, offset }),
       artifacts: () => orca.plugin.request('releases.artifacts', ref),
@@ -197,6 +203,7 @@ function filesSource(current: State): FilesSource {
   return {
     ...shared,
     key: `${ref.org}:${ref.buildId}`,
+    testTarget: { kind: 'test', org: ref.org, projectId: ref.projectId, source: { kind: 'run', buildId: ref.buildId }, tests: [] },
     tests: refresh => orca.plugin.request('runs.tests', refresh ? { ...ref, refresh } : ref),
     screenshot: (key, offset) => orca.plugin.request('runs.screenshot', { ...ref, key, offset }),
     artifacts: () => orca.plugin.request('runs.artifacts', ref),
@@ -659,7 +666,7 @@ function openRef(ref: RunRef): void {
     runState: null
   }
   actions.sync(null, '')
-  root.replaceChildren(toolbar.node, actions.node, banner, note, body, actions.dialog, testsView.lightbox)
+  root.replaceChildren(toolbar.node, actions.node, banner, note, body, actions.dialog, testsView.dialog, testsView.lightbox)
   reportVisibility()
   void loadView()
 }

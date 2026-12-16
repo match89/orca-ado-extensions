@@ -54,7 +54,7 @@ function titleOf({ run }: RunView): string {
   return `${run.pipeline.name} ${run.runNumber}`
 }
 
-function runMarkdown(view: RunView): string {
+export function runMarkdown(view: RunView): string {
   const { run } = view
   const at = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
   const facts = [
@@ -74,7 +74,7 @@ function runMarkdown(view: RunView): string {
   return [`# Run ${titleOf(view)}`, facts.join('\n')].join('\n\n')
 }
 
-function failuresMarkdown(view: RunView): string {
+export function failuresMarkdown(view: RunView): string {
   if (view.failures.length === 0) return `# Failures in ${titleOf(view)}\n\nNo failed steps.`
   const parts = view.failures.map(failure => {
     const issues = failure.issues.map(issue => {
@@ -86,7 +86,7 @@ function failuresMarkdown(view: RunView): string {
   return [`# Failures in ${titleOf(view)}`, ...parts].join('\n\n')
 }
 
-function logsMarkdown(view: RunView, logs: readonly FailedLog[], omitted: readonly string[]): string {
+export function logsMarkdown(view: RunView, logs: readonly FailedLog[], omitted: readonly string[]): string {
   if (logs.length === 0 && omitted.length === 0) return `# Failed step logs of ${titleOf(view)}\n\nNo failed step has a log.`
   const parts = [`# Failed step logs of ${titleOf(view)}`]
   for (const log of logs) {

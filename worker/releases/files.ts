@@ -11,6 +11,8 @@ import type { ReleaseRef, ReleaseViews } from './views'
 export interface ReleaseFiles {
   tests(input: ReleaseRef & { refresh?: boolean }): Promise<TestsView>
   screenshot(input: ReleaseRef & { key: string; offset?: number }): Promise<ImageChunk>
+  /** A screenshot whole, once tests() has read the release's tests. */
+  screenshotBytes(input: ReleaseRef & { key: string }): Promise<{ name: string; mime: string; data: Buffer }>
   artifacts(input: ReleaseRef): Promise<ArtifactSummary[]>
   /** artifact is a stage id; without one, every stage's logs. */
   download(input: ReleaseRef & { artifact?: string; label?: string }): Promise<SavedFile>
@@ -66,6 +68,7 @@ export function createReleaseFiles(deps: { http: AdoHttp; views: ReleaseViews; c
   return {
     tests: input => collector.tests(sourceOf(input), input.refresh === true),
     screenshot: input => collector.image(sourceOf(input).key, input.key, input.offset ?? 0),
+    screenshotBytes: input => collector.bytes(sourceOf(input).key, input.key),
     async artifacts(ref) {
       const { raw } = await views.detail(ref, 0)
       return (raw.environments ?? [])

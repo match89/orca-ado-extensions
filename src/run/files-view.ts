@@ -1,10 +1,14 @@
+import { testKey, type ActionButton, type ActionTarget, type TestRef } from '../shared/actions'
 import { messageOf } from '../shared/messages'
 import type { ArtifactSummary, FailedTest, ImageChunk, SavedFile, ScreenshotRef, TestsView } from '../shared/tests'
+import { createActionsBar } from './actions-bar'
 import { button, el } from './render'
 
 /** What the Tests and Artifacts views read; a run tab and a release tab each supply their own. */
 export interface FilesSource {
   key: string
+  /** The failed tests as an action target, with no tests named (all of them). */
+  testTarget: ActionTarget
   tests(refresh: boolean): Promise<TestsView>
   screenshot(key: string, offset: number): Promise<ImageChunk>
   artifacts(): Promise<ArtifactSummary[]>
@@ -97,7 +101,40 @@ export function createTestsView() {
   let error: string | null = null
   let loading = false
   let stale = false
+  let loads = 0
   let onChange: () => void = () => {}
+  const selected = new Set<string>()
+  const cards = new Map<string, { test: FailedTest; slot: HTMLElement }>()
+  const actions = createActionsBar({
+    narrow: target => (target.kind === 'test' ? { ...target, tests: selection() } : target),
+    blocks: action => (selected.size > 0 && !(action.tests ?? []).some(ref => selected.has(testKey(ref))) ? 'None of the selected tests match this action.' : null),
+    heading: () => (selected.size > 0 ? `Actions on ${selected.size} selected` : 'Actions on all failed tests'),
+    painted: paintCardActions
+  })
+
+  function selection(): TestRef[] {
+    return (view?.failed ?? []).filter(test => selected.has(testKey(test))).map(({ runId, resultId }) => ({ runId, resultId }))
+  }
+
+  function paintCardActions(): void {
+    for (const [key, { test, slot }] of cards) {
+      const applying = actions.actions.filter(action => action.blocked === null && (action.tests ?? []).some(ref => testKey(ref) === key))
+      slot.replaceChildren()
+      slot.hidden = applying.length === 0
+      for (const action of applying) {
+        const item = button(action.title, () => onTest(action, test), 'button secondary small')
+        item.disabled = actions.busy
+        item.title = `Run ${action.title} on this test only`
+        slot.append(item)
+      }
+    }
+  }
+
+  function onTest(action: ActionButton, test: FailedTest): void {
+    const target = source?.testTarget
+    if (target?.kind !== 'test') return
+    actions.pressOn(action, { ...target, tests: [{ runId: test.runId, resultId: test.resultId }] })
+  }
 
   async function load(refresh: boolean): Promise<void> {
     const from = source
@@ -111,6 +148,9 @@ export function createTestsView() {
       if (refresh) images.forget()
       view = next
       stale = false
+      loads += 1
+      const present = new Set(next.failed.map(testKey))
+      for (const key of selected) if (!present.has(key)) selected.delete(key)
     } catch (failure) {
       if (source === from) error = messageOf(failure)
     } finally {
@@ -127,7 +167,12 @@ export function createTestsView() {
     const summary = el('span', 'grow muted', loading ? 'Loading tests…' : view ? summaryText(view) : '')
     head.append(summary, button('Refresh', () => void load(true), 'button secondary small'))
     const parts: HTMLElement[] = [head]
+    cards.clear()
     if (error) parts.push(el('p', 'warning-text', error))
+    if (view && source && view.failed.length > 0) {
+      actions.sync(source.testTarget, String(loads))
+      parts.push(actions.node)
+    } else actions.sync(null, '')
     if (view) {
       for (const text of view.notes) parts.push(el('p', 'muted small', text))
       const shots = [...view.failed.flatMap(test => test.screenshots), ...view.otherScreenshots]
@@ -139,6 +184,7 @@ export function createTestsView() {
       }
     }
     node.replaceChildren(...parts)
+    paintCardActions()
   }
 
   function testCard(test: FailedTest, current: TestsView, all: ScreenshotRef[]): HTMLElement {
@@ -149,7 +195,21 @@ export function createTestsView() {
     const where = run?.stage && !runName.includes(run.stage) ? `${run.stage} · ${runName}` : runName
     meta.append(`${where}${test.durationMs !== null ? ` · ${seconds(test.durationMs)}` : ''} · `)
     if (run) meta.append(button('Open in Azure DevOps', () => source?.openUrl(run.url), 'link small'))
-    card.append(el('h3', 'test-title', `✗ ${test.title}`), meta)
+    const key = testKey(test)
+    const title = el('label', 'test-title')
+    const pick = el('input')
+    pick.type = 'checkbox'
+    pick.checked = selected.has(key)
+    pick.setAttribute('aria-label', `Select ${test.title}`)
+    pick.addEventListener('change', () => {
+      if (pick.checked) selected.add(key)
+      else selected.delete(key)
+      actions.repaint()
+    })
+    title.append(pick, ` ✗ ${test.title}`)
+    const slot = el('div', 'actions test-actions')
+    cards.set(key, { test, slot })
+    card.append(title, meta, slot)
     if (test.errorMessage) card.append(el('pre', 'test-error', test.errorMessage))
     if (test.stackTrace) {
       const stack = el('details', 'test-stack')
@@ -183,6 +243,7 @@ export function createTestsView() {
   return {
     node,
     lightbox: lightbox.node,
+    dialog: actions.dialog,
     get view() {
       return view
     },
@@ -194,6 +255,7 @@ export function createTestsView() {
         view = null
         error = null
         stale = false
+        selected.clear()
       }
       source = next
       images.reset(next)

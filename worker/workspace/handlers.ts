@@ -132,6 +132,7 @@ export async function registerWorkspaceHandlers(
     me,
     branchTemplate: settings.branchTemplate,
     runBranchTemplate: settings.runBranchTemplate,
+    releaseBranchTemplate: settings.releaseBranchTemplate,
     defaultAgent: settings.defaultAgent,
     creating,
     ...objects

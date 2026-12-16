@@ -50,7 +50,7 @@ Each pipeline shows one chip per branch with the latest finished run on that bra
 Which branches show:
 
 - **Branches for every pipeline** (the branch icon in the toolbar): up to 5 branch names, separated by commas, for the whole project.
-- The branch icon on a pipeline: up to 5 for that pipeline alone. They replace the project's list for it, and the icon is filled while it has its own. **Use project branches** drops them.
+- The branch icon on a pipeline: up to 5 for that pipeline alone. They replace the project's list for it, and the icon is highlighted while it has its own. **Use project branches** drops them.
 - With no list, each pipeline shows its repository's default branch. A pipeline that doesn't build an Azure Repos repository then shows no chip.
 
 The lists are kept by the plugin, for each linked project, on this machine.
@@ -160,6 +160,8 @@ The plugin looks for screenshots in this order, and stops once every failed test
 3. Images and zips in the run's artifacts. A classic build artifact (`PublishBuildArtifacts`) is read file by file, so only its zips and images are downloaded. A pipeline artifact can only be read whole, as one zip.
 
 Zips are opened, including zips inside zips, three levels deep. Zips over 100 MB are skipped, and the tab notes which. An image found in a zip or an artifact goes to the failed test whose name matches its file name or folder name. That matches Cypress's `<describe> -- <it> (failed).png`, including retries (`(attempt 2)`) and names cut off at the file system's limit, and Playwright's `test-results/<test-name>/` folders. When the same test failed in more than one test run, each one shows the screenshot. Images that match no test show under **Other screenshots**, but only when their path looks like test output (`screenshots`, `failed`, `test-results` and similar), so the pictures of the app itself stay out.
+
+Failed test actions show at the top of **Tests** and on each test, and ticking tests runs an action on just those. See [Actions](actions.md#where-the-buttons-show).
 
 Click a screenshot to see it full size. **Previous** and **Next**, or the arrow keys, step through every screenshot of the run. Images come through the plugin, so they never load from Azure DevOps directly. **Refresh** reads the tests again. The tab also reads them again when the run's state changes.
 

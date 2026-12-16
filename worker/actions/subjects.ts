@@ -1,12 +1,16 @@
-import type { ActionTarget } from '../../src/shared/actions'
+import { createHash } from 'node:crypto'
+import { testKey, type ActionTarget, type TestRef, type TestSourceRef } from '../../src/shared/actions'
 import type { LogChunk, RunState, RunSummary, RunView } from '../../src/shared/pipelines'
 import type { PrSummary } from '../../src/shared/prs'
+import type { ReleaseSummary } from '../../src/shared/releases'
+import type { FailedTest, TestsView } from '../../src/shared/tests'
 import type { FileDiff, PrReview, ReviewKey } from '../../src/shared/reviews'
 import { messageOf } from '../../src/shared/messages'
 import { MAX_SIBLING_REPOS, type StartRefused, type WorkItemDetails } from '../../src/shared/work'
 import { mapLimit } from '../ado/limit'
 import { branchName } from '../ado/pr-links'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
+import type { PrimaryArtifact } from '../ado/releases'
 import {
   ACTION_NEEDS_REPO,
   actionRepoNotInOrca,
@@ -15,6 +19,8 @@ import {
   NO_PROJECT,
   noRepoWorkspace,
   prNoWorkspace,
+  RELEASE_NO_REPO,
+  RELEASE_NOT_A_BRANCH,
   REPO_GONE,
   REVIEW_PR_CLOSED,
   RUN_NO_REPO,
@@ -22,7 +28,7 @@ import {
   runNoWorkspace
 } from '../messages'
 import { adoRemotes } from '../pipelines/open-file'
-import { branchFor, runBranchFor } from '../workspace/arm'
+import { branchFor, releaseBranchFor, runBranchFor } from '../workspace/arm'
 import type { CreateGuard } from '../workspace/create-guard'
 import { focusedWorkspace, isLocalWorkspace, listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
 import { createItemWorkspace, launchItemAgent, projectIdOf, refuse, refusedBy, type Created, type LaunchDeps } from '../workspace/launch'
@@ -34,10 +40,11 @@ import { projectOf } from '../workspace/repo-for-item'
 import { siblingsOf, type Sibling } from '../workspace/siblings'
 import { workspaceOfItem } from '../workspace/start'
 import { createSiblings, NO_EXTRAS } from '../workspace/start-siblings'
-import { contextDirOf, contextFiles } from './context'
-import { globMatches, type ActionDef, type PrWhen, type RunResult, type RunWhen, type Variables, type WorkItemWhen } from './definition'
+import { contextDirOf, contextFiles, filesOf, type ContextFiles } from './context'
+import { globMatches, type ActionDef, type FailedTestSource, type PrWhen, type ReleaseSource, type ReleaseWhen, type RunResult, type RunWhen, type TestWhen, type Variables, type WorkItemWhen } from './definition'
 import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, MAX_RELATED_ITEMS, prContextFiles, type FileDiffText, type RelatedPr } from './pr-context'
-import { FAILED_LOG_TAIL_LINES, fitLogs, MAX_FAILED_LOGS, runContextFiles, type FailedLog } from './run-context'
+import { FAILED_LOG_TAIL_LINES, failuresMarkdown, fitLogs, logsMarkdown, MAX_FAILED_LOGS, runContextFiles, runMarkdown, type FailedLog } from './run-context'
+import { collectScreenshots, releaseMarkdown, releaseTitle, testsMarkdown } from './test-context'
 
 /** Where pull request and run data comes from; main wires these to the review and run services. */
 export interface ObjectSources {
@@ -48,6 +55,11 @@ export interface ObjectSources {
   runView: (input: { org: string; projectId: string; buildId: number }) => Promise<RunView>
   runLog: (input: { org: string; projectId: string; buildId: number; logId: number; first?: number }) => Promise<LogChunk>
   defaultBranch: (org: string, projectId: string, repoId: string) => Promise<string | null>
+  releaseView: (input: { org: string; projectId: string; releaseId: number }) => Promise<{ view: RunView; summary: ReleaseSummary; artifact: PrimaryArtifact | null }>
+  releaseLog: (input: { org: string; projectId: string; releaseId: number; logId: number; first?: number }) => Promise<LogChunk>
+  /** The failed tests of a run or a release; screenshot reads one of their screenshots whole. */
+  tests: (org: string, projectId: string, source: TestSourceRef) => Promise<TestsView>
+  screenshot: (org: string, projectId: string, source: TestSourceRef, key: string) => Promise<{ name: string; data: Buffer }>
 }
 
 export interface SubjectDeps extends LaunchDeps, ObjectSources {
@@ -59,6 +71,7 @@ export interface SubjectDeps extends LaunchDeps, ObjectSources {
   me: (org: string) => Promise<string | null>
   branchTemplate: () => string
   runBranchTemplate: () => string
+  releaseBranchTemplate: () => string
 }
 
 export interface CreatePlan { projectId: string; name: string; baseBranch?: string }
@@ -77,13 +90,15 @@ export interface Subject {
   applies(action: ActionDef): Promise<boolean>
   where(action: ActionDef): Promise<Where>
   variables(action: ActionDef, branch: string): Variables
-  context(action: ActionDef): Promise<Record<string, string>>
+  context(action: ActionDef): Promise<ContextFiles>
   create(plan: CreatePlan): Promise<Created | StartRefused>
   /** The names of the other repositories the agent will work in, for the preview. */
   others(action: ActionDef): Promise<string[] | StartRefused>
   /** The other repositories' worktrees, made on the workspace's branch when `created`. */
   repos(action: ActionDef, workspace: WorkspaceEntry, created: boolean): Promise<Repos | StartRefused>
   launch(input: { workspaceId: string; agent: string; prompt: string }): Promise<{ terminalId: string } | StartRefused>
+  /** Failed test actions: the targeted tests the action's filters match. */
+  covered?(action: ActionDef): TestRef[]
 }
 
 const OUTPUT_FILE = 'output.json'
@@ -111,6 +126,10 @@ export function subjectOf(deps: SubjectDeps, target: ActionTarget): Promise<Subj
       return prSubject(deps, target)
     case 'run':
       return runSubject(deps, target)
+    case 'release':
+      return releaseSubject(deps, target)
+    case 'test':
+      return testSubject(deps, target)
   }
 }
 
@@ -141,6 +160,19 @@ export function runApplies(when: RunWhen, run: RunSummary): boolean {
   const result = RESULT_OF[run.state]
   if (when.result !== null && (result === undefined || !when.result.includes(result))) return false
   return globbed(when.pipeline, run.pipeline.name) && globbed(when.branch, run.branch)
+}
+
+export function releaseApplies(when: ReleaseWhen, release: ReleaseSummary, artifact: PrimaryArtifact | null): boolean {
+  const globbed = (patterns: string[] | null, value: string) => patterns === null || patterns.some(pattern => globMatches(pattern, value))
+  const result = RESULT_OF[release.state]
+  if (when.result !== null && (result === undefined || !when.result.includes(result))) return false
+  if (when.stage !== null && !release.stages.some(stage => stage.state === 'failed' && globbed(when.stage, stage.name))) return false
+  return globbed(when.definition, release.definition.name) && globbed(when.branch, artifact?.branch ?? '')
+}
+
+/** A test name pattern matches the test's title or its automated name. */
+export function testMatches(when: TestWhen, test: FailedTest): boolean {
+  return when.test === null || when.test.some(pattern => globMatches(pattern, test.title) || (test.automatedName !== '' && globMatches(pattern, test.automatedName)))
 }
 
 function common(action: ActionDef, objectId: string | number, branch: string, org: string, project: string): Variables {
@@ -289,41 +321,84 @@ async function prSubject(deps: SubjectDeps, { org, projectId: adoProject, repoId
   }
 }
 
-async function runSubject(deps: SubjectDeps, { org, projectId: adoProject, buildId }: Extract<ActionTarget, { kind: 'run' }>): Promise<Subject> {
-  const view = await deps.runView({ org, projectId: adoProject, buildId })
-  const built = await builtBranch(deps, org, adoProject, view.run)
-  const run = { ...view.run, branch: built.branch }
-  const repo = run.repository ? await repoWorkspaces(deps, { org, project: run.projectName, repo: run.repository.name }) : null
-  const onBranch = repo?.on(run.branch) ?? null
+interface Place {
+  projectId: string | null
+  projectPath: string | null
+  workspace: WorkspaceEntry | null
+  where(action: ActionDef): Promise<Where>
+}
+
+interface BranchSpot {
+  org: string
+  repo: { id: string; name: string; projectId: string; projectName: string } | null
+  branch: string
+  fork: boolean
+  noRepo: string
+  notABranch: string
+  /** The new branch to work on when `branch` is the repository's default. */
+  fixBranch: () => string
+}
+
+/** Where an action on a run or a release works: its branch, or a new fix branch when it built the default branch. */
+async function placeOf(deps: SubjectDeps, spot: BranchSpot): Promise<Place> {
+  const { repo: source, branch } = spot
+  const repo = source ? await repoWorkspaces(deps, { org: spot.org, project: source.projectName, repo: source.name }) : null
+  const onBranch = repo?.on(branch) ?? null
   const projectId = (onBranch ?? repo?.home)?.workspace.projectId ?? null
   let fixBranch: Promise<string> | null = null
-  const branchToFix = (repoId: string) =>
+  const branchToFix = (repoId: string, repoProject: string) =>
     (fixBranch ??= deps
-      .defaultBranch(org, adoProject, repoId)
+      .defaultBranch(spot.org, repoProject, repoId)
       .catch(() => null)
-      .then(found => {
-        const onDefault = found === null ? DEFAULT_NAMES.has(run.branch) : run.branch === found
-        const naming = { pipeline: run.pipeline.name, runNumber: run.runNumber, runId: run.buildId, branch: run.branch }
-        return onDefault ? runBranchFor(deps.runBranchTemplate(), naming) : run.branch
-      }))
+      .then(found => ((found === null ? DEFAULT_NAMES.has(branch) : branch === found) ? spot.fixBranch() : branch)))
   return {
-    objectId: `run-${buildId}`,
     projectId,
     projectPath: await projectPathOf(deps, projectId),
     workspace: onBranch?.workspace ?? null,
-    applies: async action => action.on === 'run' && runApplies(action.when, run),
     async where(action) {
-      if (!run.repository || !repo) return refuse(RUN_NO_REPO, 'warning')
-      if (built.fork) return refuse(CHECKOUT_FORK, 'warning')
-      if (run.branch.startsWith('refs/')) return refuse(RUN_NOT_A_BRANCH, 'warning')
-      if (!repo.home) return refuse(noRepoWorkspace(run.repository.name), 'warning')
-      if (action.workspace === 'current') return onBranch ? { workspace: onBranch.workspace } : refuse(runNoWorkspace(run.branch), 'warning')
-      const wanted = await branchToFix(run.repository.id)
+      if (!source || !repo) return refuse(spot.noRepo, 'warning')
+      if (spot.fork) return refuse(CHECKOUT_FORK, 'warning')
+      if (branch === '' || branch.startsWith('refs/')) return refuse(spot.notABranch, 'warning')
+      if (!repo.home) return refuse(noRepoWorkspace(source.name), 'warning')
+      if (action.workspace === 'current') return onBranch ? { workspace: onBranch.workspace } : refuse(runNoWorkspace(branch), 'warning')
+      const wanted = await branchToFix(source.id, source.projectId)
       const found = repo.on(wanted)
       if (found) return { workspace: found.workspace }
       if (!projectId) return refuse(NO_PROJECT, 'danger')
-      return { create: { projectId, name: wanted, baseBranch: `${repo.home.remote.remote}/${run.branch}` } }
-    },
+      return { create: { projectId, name: wanted, baseBranch: `${repo.home.remote.remote}/${branch}` } }
+    }
+  }
+}
+
+interface RunBase {
+  view: RunView
+  run: RunView['run']
+  place: Place
+  logs: () => Promise<{ logs: FailedLog[]; omitted: string[] }>
+}
+
+async function runBase(deps: SubjectDeps, org: string, adoProject: string, buildId: number): Promise<RunBase> {
+  const view = await deps.runView({ org, projectId: adoProject, buildId })
+  const built = await builtBranch(deps, org, adoProject, view.run)
+  const run = { ...view.run, branch: built.branch }
+  const place = await placeOf(deps, {
+    org,
+    repo: run.repository ? { id: run.repository.id, name: run.repository.name, projectId: adoProject, projectName: run.projectName } : null,
+    branch: run.branch,
+    fork: built.fork,
+    noRepo: RUN_NO_REPO,
+    notABranch: RUN_NOT_A_BRANCH,
+    fixBranch: () => runBranchFor(deps.runBranchTemplate(), { pipeline: run.pipeline.name, runNumber: run.runNumber, runId: run.buildId, branch: run.branch })
+  })
+  return { view, run, place, logs: () => failedLogsOf(input => deps.runLog({ org, projectId: adoProject, buildId, ...input }), view) }
+}
+
+async function runSubject(deps: SubjectDeps, { org, projectId: adoProject, buildId }: Extract<ActionTarget, { kind: 'run' }>): Promise<Subject> {
+  const { view, run, place, logs } = await runBase(deps, org, adoProject, buildId)
+  return {
+    objectId: `run-${buildId}`,
+    ...place,
+    applies: async action => action.on === 'run' && runApplies(action.when, run),
     variables: (action, branch) => ({
       ...common(action, `run-${buildId}`, branch, org, run.projectName),
       'run.id': String(run.buildId),
@@ -334,9 +409,154 @@ async function runSubject(deps: SubjectDeps, { org, projectId: adoProject, build
     }),
     async context(action) {
       if (action.on !== 'run') return {}
-      const read = action.context.includes('failedLogs') ? await failedLogsOf(deps, { org, projectId: adoProject, buildId }, view) : { logs: [], omitted: [] }
+      const read = action.context.includes('failedLogs') ? await logs() : { logs: [], omitted: [] }
       const related = action.context.includes('relatedPrs') ? await runRelatedOf(deps, run) : null
       return runContextFiles(action.context, { view, logs: read.logs, omittedLogs: read.omitted, related })
+    },
+    create: plan => createGuarded(deps, plan),
+    ...ALONE,
+    launch: input => launchAgent(deps, input)
+  }
+}
+
+interface ReleaseBase {
+  view: RunView
+  summary: ReleaseSummary
+  artifact: PrimaryArtifact | null
+  place: Place
+  logs: () => Promise<{ logs: FailedLog[]; omitted: string[] }>
+}
+
+async function releaseBase(deps: SubjectDeps, org: string, adoProject: string, releaseId: number): Promise<ReleaseBase> {
+  const { view, summary, artifact } = await deps.releaseView({ org, projectId: adoProject, releaseId })
+  const branch = artifact?.branch ?? ''
+  const place = await placeOf(deps, {
+    org,
+    repo: artifact?.repository ?? null,
+    branch,
+    fork: false,
+    noRepo: RELEASE_NO_REPO,
+    notABranch: RELEASE_NOT_A_BRANCH,
+    fixBranch: () => releaseBranchFor(deps.releaseBranchTemplate(), { definition: summary.definition.name, release: summary.name, releaseId, branch })
+  })
+  return { view, summary, artifact, place, logs: () => failedLogsOf(input => deps.releaseLog({ org, projectId: adoProject, releaseId, ...input }), view) }
+}
+
+async function releaseSubject(deps: SubjectDeps, { org, projectId: adoProject, releaseId }: Extract<ActionTarget, { kind: 'release' }>): Promise<Subject> {
+  const { view, summary, artifact, place, logs } = await releaseBase(deps, org, adoProject, releaseId)
+  const objectId = `release-${releaseId}`
+  const source: TestSourceRef = { kind: 'release', releaseId }
+  return {
+    objectId,
+    ...place,
+    applies: async action => action.on === 'release' && releaseApplies(action.when, summary, artifact),
+    variables: (action, branch) => ({
+      ...common(action, objectId, branch, org, artifact?.repository?.projectName ?? ''),
+      'release.id': String(releaseId),
+      'release.name': summary.name,
+      'release.definition': summary.definition.name,
+      'release.url': summary.url,
+      'release.branch': artifact?.branch ?? '',
+      'release.build': artifact?.version ?? ''
+    }),
+    async context(action) {
+      if (action.on !== 'release') return {}
+      const wants = (name: ReleaseSource) => action.context.includes(name)
+      const read = wants('failedLogs') ? await logs() : { logs: [], omitted: [] }
+      const tests = wants('tests') || wants('screenshots') ? await deps.tests(org, adoProject, source) : null
+      const shots = tests && wants('screenshots') ? await collectScreenshots(tests.failed, key => deps.screenshot(org, adoProject, source, key)) : null
+      const title = releaseTitle(summary)
+      const files: ContextFiles = filesOf(action.context.filter(name => name !== 'screenshots'), name => {
+        switch (name) {
+          case 'release':
+            return releaseMarkdown(summary, artifact, view)
+          case 'failures':
+            return failuresMarkdown(view)
+          case 'failedLogs':
+            return logsMarkdown(view, read.logs, read.omitted)
+          default:
+            return testsMarkdown({ title, view: tests!, tests: tests!.failed, shots })
+        }
+      })
+      return { ...files, ...(shots?.files ?? {}) }
+    },
+    create: plan => createGuarded(deps, plan),
+    ...ALONE,
+    launch: input => launchAgent(deps, input)
+  }
+}
+
+async function testSubject(deps: SubjectDeps, target: Extract<ActionTarget, { kind: 'test' }>): Promise<Subject> {
+  const { org, projectId: adoProject, source } = target
+  const base =
+    source.kind === 'run'
+      ? await runBase(deps, org, adoProject, source.buildId).then(({ view, run, place, logs }) => ({
+          view,
+          place,
+          logs,
+          name: `${run.pipeline.name} ${run.runNumber}`,
+          pipeline: run.pipeline.name,
+          url: run.url,
+          branch: run.branch,
+          project: run.projectName,
+          markdown: () => runMarkdown(view)
+        }))
+      : await releaseBase(deps, org, adoProject, source.releaseId).then(({ view, summary, artifact, place, logs }) => ({
+          view,
+          place,
+          logs,
+          name: releaseTitle(summary),
+          pipeline: summary.definition.name,
+          url: summary.url,
+          branch: artifact?.branch ?? '',
+          project: artifact?.repository?.projectName ?? '',
+          markdown: () => releaseMarkdown(summary, artifact, view)
+        }))
+  const tests = await deps.tests(org, adoProject, source)
+  const asked = new Set(target.tests.map(testKey))
+  const targeted = asked.size === 0 ? tests.failed : tests.failed.filter(test => asked.has(testKey(test)))
+  const matching = (action: ActionDef) => (action.on === 'test' ? targeted.filter(test => testMatches(action.when, test)) : [])
+  const selection = asked.size === 0 ? '' : `-${createHash('sha256').update([...asked].sort().join(',')).digest('hex').slice(0, 8)}`
+  const objectId = `tests-${source.kind}-${source.kind === 'run' ? source.buildId : source.releaseId}${selection}`
+  return {
+    objectId,
+    ...base.place,
+    async applies(action) {
+      if (action.on !== 'test') return false
+      if (action.when.source !== null && !action.when.source.includes(source.kind)) return false
+      if (action.when.pipeline !== null && !action.when.pipeline.some(pattern => globMatches(pattern, base.pipeline))) return false
+      return matching(action).length > 0
+    },
+    covered: action => matching(action).map(({ runId, resultId }) => ({ runId, resultId })),
+    variables: (action, branch) => {
+      const chosen = matching(action)
+      return {
+        ...common(action, objectId, branch, org, base.project),
+        'test.count': String(chosen.length),
+        'test.title': chosen.length === 1 ? chosen[0].title : `${chosen.length} failed tests`,
+        'source.kind': source.kind,
+        'source.name': base.name,
+        'source.url': base.url,
+        'source.branch': base.branch
+      }
+    },
+    async context(action) {
+      if (action.on !== 'test') return {}
+      const chosen = matching(action)
+      const wants = (name: FailedTestSource) => action.context.includes(name)
+      const read = wants('failedLogs') ? await base.logs() : { logs: [], omitted: [] }
+      const shots = wants('screenshots') ? await collectScreenshots(chosen, key => deps.screenshot(org, adoProject, source, key)) : null
+      const files: ContextFiles = filesOf(action.context.filter(name => name !== 'screenshots'), name => {
+        switch (name) {
+          case 'source':
+            return base.markdown()
+          case 'failedLogs':
+            return logsMarkdown(base.view, read.logs, read.omitted)
+          default:
+            return testsMarkdown({ title: base.name, view: tests, tests: chosen, shots })
+        }
+      })
+      return { ...files, ...(shots?.files ?? {}) }
     },
     create: plan => createGuarded(deps, plan),
     ...ALONE,
@@ -479,28 +699,27 @@ function repoOfUrl(url: string): string | null {
 }
 
 async function failedLogsOf(
-  deps: SubjectDeps,
-  run: { org: string; projectId: string; buildId: number },
+  read: (input: { logId: number; first?: number }) => Promise<LogChunk>,
   view: RunView
 ): Promise<{ logs: FailedLog[]; omitted: string[] }> {
   const failures = view.failures.filter(failure => failure.logId !== null)
   const lineCounts = new Map(view.stages.flatMap(stage => stage.jobs.flatMap(job => job.steps.map(step => [step.id, step.logLines] as const))))
   const tailFrom = (total: number) => Math.max(1, total - FAILED_LOG_TAIL_LINES + 1)
   const omitted = failures.slice(MAX_FAILED_LOGS).map(failure => failure.path)
-  const read = await mapLimit(failures.slice(0, MAX_FAILED_LOGS), READS_AT_ONCE, async (failure): Promise<FailedLog | string> => {
+  const tails = await mapLimit(failures.slice(0, MAX_FAILED_LOGS), READS_AT_ONCE, async (failure): Promise<FailedLog | string> => {
     const logId = failure.logId as number
     try {
       const known = lineCounts.get(failure.stepId) ?? null
-      let chunk = await deps.runLog({ ...run, logId, ...(known ? { first: tailFrom(known) } : {}) })
-      if (chunk.first + chunk.lines.length - 1 < chunk.total) chunk = await deps.runLog({ ...run, logId, first: tailFrom(chunk.total) })
+      let chunk = await read({ logId, ...(known ? { first: tailFrom(known) } : {}) })
+      if (chunk.first + chunk.lines.length - 1 < chunk.total) chunk = await read({ logId, first: tailFrom(chunk.total) })
       const lines = chunk.lines.slice(-FAILED_LOG_TAIL_LINES)
       return { path: failure.path, first: chunk.first + chunk.lines.length - lines.length, lines, total: chunk.total }
     } catch {
       return failure.path
     }
   })
-  const fitted = fitLogs(read.filter((each): each is FailedLog => typeof each !== 'string'))
-  return { logs: fitted.logs, omitted: [...read.filter((each): each is string => typeof each === 'string'), ...fitted.omitted, ...omitted] }
+  const fitted = fitLogs(tails.filter((each): each is FailedLog => typeof each !== 'string'))
+  return { logs: fitted.logs, omitted: [...tails.filter((each): each is string => typeof each === 'string'), ...fitted.omitted, ...omitted] }
 }
 
 export function placeText(where: Exclude<Where, StartRefused>): string {

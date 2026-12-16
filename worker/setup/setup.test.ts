@@ -8,11 +8,13 @@ import type { ProjectTarget, SetupOverview } from '../../src/shared/setup'
 import type { AdoHttp, AdoRequest } from '../ado/http'
 import { createAgentNames } from '../actions/agent-name'
 import { createActionTrust } from '../actions/catalog'
+import { readAction } from '../actions/definition'
 import { createHandbacks } from '../actions/handback'
 import { ACTION_CHANGED, ACTION_FILE_OUTSIDE, HANDBACK_CHANGED, SETUP_NO_CHANGES, SETUP_NO_CHECKOUT } from '../messages'
 import { memoryStore } from '../test-support'
 import type { WorkspaceEntry } from '../workspace/focused'
 import { createBaselines } from './baseline'
+import { staleFilters } from './changes'
 import { registerSetupHandlers, type SetupDeps } from './handlers'
 
 const T0 = Date.parse('2026-12-14T09:00:00Z')
@@ -53,6 +55,8 @@ async function deskOf(dir: string) {
   await put(path.join(proj, '.github/skills/build/SKILL.md'), '---\ndescription: Builds it.\n---\nBuild.\n')
   await put(path.join(proj, '.github/prompts/fix.prompt.md'), 'Fix it.\n')
   await put(path.join(proj, 'AGENTS.md'), '# Agents\n')
+  await put(path.join(proj, 'azure-pipelines.yml'), 'steps:\n  - task: PublishTestResults@2\n')
+  await put(path.join(proj, 'pipelines/deploy/release.yaml'), 'stages:\n  - stage: QA\n')
   await put(path.join(proj, '.github/ado-actions/implement.md'), IMPLEMENT)
   await put(path.join(proj, '.github/ado-actions/broken.md'), 'no front matter\n')
   await put(path.join(proj, '.github/ado-actions/setup-instructions.md'), 'Prefer the reviewer agent.\n')
@@ -83,6 +87,7 @@ async function deskOf(dir: string) {
         return answer({ value: [{ name: 'User Story', states: [{ name: 'New' }, { name: 'Active' }] }, { name: 'Old', isDisabled: true, states: [] }] })
       }
       if (req.path === '/_apis/pipelines') return answer({ value: [{ name: 'web-ci', folder: '\\' }] })
+      if (req.path === '/_apis/release/definitions' && req.host === 'vsrm') return answer({ value: [{ name: 'Web Deploy', path: '\\' }] })
       throw new Error(`unexpected ${req.path}`)
     }
   }
@@ -149,6 +154,9 @@ test('setup writes its context, launches the agent in the main checkout, waits f
     assert.match((await context('format.md')) ?? '', /### on: pullRequest/)
     assert.match((await context('inventory.md')) ?? '', /reviewer: Copilot, the repository/)
     assert.match((await context('ado.md')) ?? '', /User Story: New, Active/)
+    assert.match((await context('ado.md')) ?? '', /## Release definitions\n\n- Web Deploy/)
+    assert.match((await context('inventory.md')) ?? '', /## Pipeline files\n\n- azure-pipelines\.yml: publishes test results\n- pipelines\/deploy\/release\.yaml: has stages/)
+    assert.match(launch.prompt, /releases and failed tests/)
     assert.match((await context('actions.md')) ?? '', /Not usable/)
     assert.equal(await context('setup-instructions.md'), 'Prefer the reviewer agent.\n')
     assert.equal(await context('changes.md'), null)
@@ -240,3 +248,19 @@ test('a file is trusted only at the content reviewed, and Mark as seen clears ag
     await w.request('setup.markSeen', { org: 'contoso', projectId: 'p1' })
     assert.deepEqual((await overview()).changes.filter(change => 'found' in change), [])
   }))
+
+test('release and failed test filters that name no release definition or pipeline are flagged, unless releases are unknown', () => {
+  const loaded = (text: string) => {
+    const read = readAction('a.md', text)
+    assert.ok('action' in read)
+    return { key: 'project:a', source: 'project' as const, file: 'a.md', hash: 'h', action: read.action }
+  }
+  const facts = { types: [], pipelines: [{ name: 'web-ci', folder: '\\' }], releases: [{ name: 'Web Deploy', folder: '\\' }] }
+  const release = loaded('---\ntitle: R\non: release\nworkspace: current\nwhen:\n  definition: [web *, Gone]\n---\nGo.\n')
+  assert.deepEqual(staleFilters(release, facts), ['definition: Gone'])
+  assert.deepEqual(staleFilters(release, { ...facts, releases: null }), [], "unread release definitions aren't stale")
+  const tests = loaded('---\ntitle: T\non: test\nworkspace: current\nwhen:\n  pipeline: [web-ci, web deploy, Gone]\n---\nGo.\n')
+  assert.deepEqual(staleFilters(tests, facts), ['pipeline: Gone'], 'a test pipeline filter matches pipelines and release definitions')
+  const runTests = loaded('---\ntitle: T\non: test\nworkspace: current\nwhen:\n  source: [run]\n  pipeline: [web deploy]\n---\nGo.\n')
+  assert.deepEqual(staleFilters(runTests, { ...facts, releases: null }), ['pipeline: web deploy'])
+})

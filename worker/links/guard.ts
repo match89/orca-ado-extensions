@@ -41,6 +41,9 @@ const PROJECT_REQUESTS = new Set([
   'wiki.edit'
 ])
 
+// Requests that name the project inside an action target.
+const TARGET_REQUESTS = new Set(['actions.list', 'actions.preview', 'actions.run'])
+
 type Handler = (input: unknown, context: unknown) => unknown
 
 function projectOf(input: unknown): { org: string; projectId: string } | null {
@@ -60,9 +63,10 @@ export function withLinkGuard(orca: OrcaWorkerApi, links: Pick<Links, 'isLinked'
         return wikis.filter((_, index) => linked[index])
       }
     }
-    if (!PROJECT_REQUESTS.has(name)) return handler
+    const targeted = TARGET_REQUESTS.has(name)
+    if (!PROJECT_REQUESTS.has(name) && !targeted) return handler
     return async (input, context) => {
-      const project = projectOf(input)
+      const project = projectOf(targeted ? (input as { target?: unknown } | null)?.target : input)
       if (project && !(await links.isLinked(project.org, project.projectId))) throw badRequest(NOT_LINKED)
       return handler(input, context)
     }

@@ -412,7 +412,7 @@ test('each toolbar is two rows, the controls then Updated and the icon buttons, 
     )
     assert.ok(!body.includes('under the toolbar'), `${title}: Updated isn't under the toolbar`)
   }
-  assert.ok(section(text, 'The Pipelines tab').includes('The four filters are one switch in the toolbar.'), 'the run filters are one switch')
+  assert.ok(section(text, 'The Pipelines tab').includes('The filters are one switch in the toolbar.'), 'the run filters are one switch')
   assert.ok(!text.includes('is filled'), 'a chosen button is not called filled')
 })
 

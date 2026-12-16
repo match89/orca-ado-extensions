@@ -307,7 +307,9 @@ function placeOf(target: HandbackTarget): string {
   if (target.kind === 'project') return 'the Actions tab'
   if (target.kind === 'workItem') return `#${target.id}`
   if (target.kind === 'pullRequest') return `!${target.prId}`
-  return `run ${target.buildId}`
+  if (target.kind === 'run') return `run ${target.buildId}`
+  if (target.kind === 'release') return `release ${target.releaseId}`
+  return 'the failed tests'
 }
 
 export function refused(message: string): HandbackResult {

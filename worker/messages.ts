@@ -58,6 +58,8 @@ export const ACTION_GONE = 'That action is gone or no longer applies here. The l
 export const ACTION_RUNNING = 'This action is already starting. Wait for it to finish.'
 export const RUN_NO_REPO = "This run doesn't build an Azure Repos Git repository, so it has no workspace to run in."
 export const RUN_NOT_A_BRANCH = "This run built a tag or another ref, not a branch, so there's no branch to work on."
+export const RELEASE_NO_REPO = "This release's primary artifact isn't a build of an Azure Repos Git repository, so it has no workspace to run in."
+export const RELEASE_NOT_A_BRANCH = "This release's primary artifact was built from a tag or another ref, not a branch, so there's no branch to work on."
 
 export function prNoWorkspace(branch: string): string {
   return `No Orca workspace is on ${branch} yet. Check out the pull request first.`

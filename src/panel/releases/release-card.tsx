@@ -1,7 +1,9 @@
-import { Badge, Box, Button, Callout, IconButton, read, RelativeTime, Row, Text, type OrcaNode } from 'orca'
+import { atom, Badge, Box, Button, Callout, IconButton, read, RelativeTime, Row, set, Text, type OrcaNode } from 'orca'
+import { ACTION_LABELS } from '../../shared/action-flow'
 import type { RunState } from '../../shared/pipelines'
 import type { ReleaseFilter, ReleaseSummary } from '../../shared/releases'
 import { RUN_STATE_TONE } from '../../shared/runs'
+import { ActionsSection } from '../actions/actions-section'
 import { StageChips } from '../pipelines/run-card'
 import { isBusy, noteOf, openInAzureDevOps, openRelease, toggleWatch } from './state'
 
@@ -16,12 +18,15 @@ const STATE_BADGE: Record<RunState, string> = {
   canceled: 'abandoned'
 }
 
+const actionsOf = atom<number | null>(null)
+
 function describe(release: ReleaseSummary, filter: ReleaseFilter): string {
   return [release.name, release.source, filter === 'mine' ? '' : release.createdBy.name].filter(part => part !== '').join(' · ')
 }
 
 export function ReleaseCard({ org, filter, release }: { org: string; filter: ReleaseFilter; release: ReleaseSummary }): OrcaNode {
   const note = noteOf(release.releaseId)
+  const showsActions = read(actionsOf) === release.releaseId
   return (
     <Box border radius="md" background="card" padding="sm" gap="xs">
       <Row justify="between" align="center" gap="xs">
@@ -58,7 +63,11 @@ export function ReleaseCard({ org, filter, release }: { org: string; filter: Rel
           onPress={() => toggleWatch(org, release)}
         />
         <IconButton icon="open-external" label="Open in Azure DevOps" size="xs" variant="ghost" onPress={() => openInAzureDevOps(org, release)} />
+        <Button size="xs" variant={showsActions ? 'solid' : 'ghost'} onPress={() => set(actionsOf, showsActions ? null : release.releaseId)}>
+          {showsActions ? ACTION_LABELS.hide : ACTION_LABELS.show}
+        </Button>
       </Row>
+      {showsActions ? <ActionsSection target={{ kind: 'release', org, projectId: release.projectId, releaseId: release.releaseId }} asked /> : null}
       {note ? <Callout tone="danger">{note}</Callout> : null}
     </Box>
   )

@@ -180,7 +180,8 @@ async function buttonOf(deps: ActionDeps, subject: Subject, loaded: LoadedAction
     trusted: isTrusted,
     confirm: !isTrusted || loaded.action.confirm === true,
     warning: await agentWarning(deps, subject, loaded.action, cliOf(deps, loaded.action)),
-    blocked: 'status' in where ? where.message : null
+    blocked: 'status' in where ? where.message : null,
+    ...(subject.covered ? { tests: subject.covered(loaded.action) } : {})
   }
 }
 

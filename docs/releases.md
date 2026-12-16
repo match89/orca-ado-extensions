@@ -29,6 +29,7 @@ Running and Failed show their counts. The tab remembers the filter for each work
 - **Open release** opens the release tab.
 - **Watch** (the bell) notifies you when the release stops deploying: `<definition> <release> failed` or `<definition> <release> finished deploying`, with the state of its stages. It works while a stage is deploying or waiting. The plugin keeps up to 20 watched releases, and forgets them when it restarts. Watching follows the `notifyWatchedRuns` setting.
 - **Open in Azure DevOps** opens the release there.
+- **Actions** shows the release's agent actions; **Hide actions** closes them. See [Actions](actions.md).
 
 ## The release tab
 
@@ -39,7 +40,8 @@ The tab is the run tab's layout, with stages in place of a run's stages, and the
 - **Logs**: the stage strip, the jobs and tasks of the selected stage with their durations, the **Errors** box, and the log of the selected task. [The log](pipelines.md#the-log) and [Errors and Open in Orca](pipelines.md#errors-and-open-in-orca) work as in a run. A stage that hasn't deployed has no jobs yet.
 - **Tests**: the failed tests of every stage. Each names its stage and test run. See below.
 - **Artifacts**: **Release logs**, every log of the release as one zip, and one row per stage that has deployed, with that stage's logs. This is Azure DevOps's **Download all logs**, whole or split by stage.
-- The toolbar has the state, **Watch** and **Open in Azure DevOps**. There's no rerun or cancel, and no actions.
+- The toolbar has the state, **Watch** and **Open in Azure DevOps**. There's no rerun or cancel.
+- Your release actions show below the toolbar, and failed test actions in **Tests**. See [Actions](actions.md).
 
 The tab reads the release again every 15 seconds while it is visible and a stage is deploying or waiting.
 

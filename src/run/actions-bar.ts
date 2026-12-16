@@ -17,13 +17,25 @@ interface BarState {
   busy: boolean
   notice: StartNotice | null
   preview: ActionPreview | null
+  /** The target the open preview runs on; a test action can narrow the bar's target. */
+  pressed: ActionTarget | null
+}
+
+export interface ActionsBarOptions {
+  /** The target a strip button runs on; defaults to the bar's target. */
+  narrow?(target: ActionTarget): ActionTarget
+  /** Why a strip button can't run right now, beyond what the worker says. */
+  blocks?(action: ActionButton): string | null
+  heading?(): string
+  /** Called after each paint, so a view can show per-object buttons from the same list. */
+  painted?(): void
 }
 
 /**
  * The run's agent actions under the toolbar, with a dialog that shows an action's prompt
  * before it runs. Hidden while no action applies and no action file has a problem.
  */
-export function createActionsBar() {
+export function createActionsBar(options: ActionsBarOptions = {}) {
   const node = el('section', 'run-actions')
   node.setAttribute('aria-label', ACTION_LABELS.heading)
   node.hidden = true
@@ -58,20 +70,28 @@ export function createActionsBar() {
     if (state === current) paint()
   }
 
-  function press(action: ActionButton): void {
-    if (!action.confirm && action.warning === null) return void run(action, false)
+  function press(action: ActionButton, on?: ActionTarget): void {
+    const current = state
+    if (!current) return
+    const target = on ?? options.narrow?.(current.target) ?? current.target
+    if (!action.confirm && action.warning === null) return void run(action, false, target)
     void act(async current => {
-      const shown = await orca.plugin.request('actions.preview', { target: current.target, key: action.key })
+      const shown = await orca.plugin.request('actions.preview', { target, key: action.key })
       if ('status' in shown) current.notice = { tone: shown.tone, text: shown.message }
-      else current.preview = shown
+      else {
+        current.preview = shown
+        current.pressed = target
+      }
     })
   }
 
-  function run(action: { key: string; hash: string; title: string }, trust: boolean): Promise<void> {
+  function run(action: { key: string; hash: string; title: string }, trust: boolean, on?: ActionTarget): Promise<void> {
     return act(async current => {
-      const input = { target: current.target, key: action.key, hash: action.hash, ...(trust ? { trust } : {}) }
+      const target = on ?? current.pressed ?? current.target
+      const input = { target, key: action.key, hash: action.hash, ...(trust ? { trust } : {}) }
       const result = await orca.plugin.request('actions.run', input, LONG_WAIT)
       current.preview = null
+      current.pressed = null
       current.notice = actionNotice(action.title, result)
       if (trust || result.status !== 'sent') void load(current)
     })
@@ -86,6 +106,7 @@ export function createActionsBar() {
   function cancelPreview(): void {
     if (!state) return
     state.preview = null
+    state.pressed = null
     paint()
   }
 
@@ -111,6 +132,11 @@ export function createActionsBar() {
   }
 
   function paint(): void {
+    paintBar()
+    options.painted?.()
+  }
+
+  function paintBar(): void {
     const current = state
     node.replaceChildren()
     if (!current) {
@@ -130,11 +156,12 @@ export function createActionsBar() {
     }
     node.hidden = false
     const row = el('div', 'actions')
-    row.append(el('span', 'muted', ACTION_LABELS.heading))
+    row.append(el('span', 'muted', options.heading?.() ?? ACTION_LABELS.heading))
     for (const action of listed.actions) {
       const pressable = button(action.title, () => press(action), 'button secondary small')
-      pressable.disabled = current.busy || current.preview !== null || action.blocked !== null
-      const hint = action.blocked ?? (action.source === 'user' ? ACTION_LABELS.userAction : null)
+      const blocked = action.blocked ?? options.blocks?.(action) ?? null
+      pressable.disabled = current.busy || current.preview !== null || blocked !== null
+      const hint = blocked ?? (action.source === 'user' ? ACTION_LABELS.userAction : null)
       if (hint) pressable.title = hint
       row.append(pressable)
     }
@@ -171,6 +198,21 @@ export function createActionsBar() {
     node,
     dialog,
     /** Shows the actions for this run; `revision` changes when the run's result does, which can change what applies. */
+    /** The listed actions, or none while loading. */
+    get actions(): readonly ActionButton[] {
+      return state?.listed?.actions ?? []
+    },
+    get busy(): boolean {
+      return !state || state.busy || state.preview !== null
+    },
+    /** Runs an action on another target, such as one failed test of the bar's tests. */
+    pressOn(action: ActionButton, target: ActionTarget): void {
+      press(action, target)
+    },
+    /** Paints again, after something the options read changed. */
+    repaint(): void {
+      paint()
+    },
     sync(target: ActionTarget | null, revision: string): void {
       if (target === null) {
         state = null
@@ -184,7 +226,7 @@ export function createActionsBar() {
         void load(state)
         return
       }
-      state = { target, key, revision, ticket: 0, listed: null, failure: null, busy: false, notice: null, preview: null }
+      state = { target, key, revision, ticket: 0, listed: null, failure: null, busy: false, notice: null, preview: null, pressed: null }
       paint()
       void load(state)
     }

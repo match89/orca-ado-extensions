@@ -1,6 +1,6 @@
-# Actions: your own agent buttons on work items, pull requests and runs
+# Actions: your own agent buttons on work items, pull requests, runs, releases and failed tests
 
-An action is a Markdown file that adds a button to a work item, a pull request or a pipeline run. Pressing it creates or uses a workspace, writes the object's details into files there, and starts Copilot or Claude with your prompt, optionally as one of your custom agents.
+An action is a Markdown file that adds a button to a work item, a pull request, a pipeline run, a release or failed tests. Pressing it creates or uses a workspace, writes the object's details into files there, and starts Copilot or Claude with your prompt, optionally as one of your custom agents.
 
 An action can also have its agent hand back a draft, review comments or a pull request, for you to check, edit and publish. See Drafts.
 
@@ -9,6 +9,8 @@ An action can also have its agent hand back a draft, review comments or a pull r
 - **Work items:** in the footer of the full-tab board's item panel, below the start buttons, and in the right-hand column of the sprint's item popup. They follow the start: while the item has no workspace, they read from the repository chosen under **Repository**, and a workspace an action creates becomes the item's workspace.
 - **Pull requests:** in the review, below **Check out**. The rows of the pull request list have no buttons.
 - **Pipeline runs:** press **Actions** on a run in the Pipelines tab; **Hide actions** closes them. One run shows its actions at a time. A run opened in the editor shows its buttons below the toolbar, and its preview opens as a dialog.
+- **Releases:** press **Actions** on a release in the Releases tab, as on a run. The release tab shows its buttons below the toolbar.
+- **Failed tests:** in the **Tests** view of a run or release tab. The strip at the top, **Actions on all failed tests**, runs an action on every failed test it matches. Tick tests to run it on just those: the strip then reads **Actions on 2 selected**, and an action matching none of them is off. Each test also shows the buttons that match it, which run on that test alone.
 
 Each list has a reload button that reads the files again.
 
@@ -21,7 +23,9 @@ The repository is:
 
 - for a work item, the item's workspace's project, or the repository chosen under **Repository** while the item has no workspace;
 - for a pull request, the Orca project of a local workspace of the pull request's repository;
-- for a run, the Orca project of a local workspace of the repository the run built.
+- for a run, the Orca project of a local workspace of the repository the run built;
+- for a release, the same for the repository of its primary build artifact;
+- for failed tests, that of their run or release.
 
 Without one, only your own actions show. The plugin reads at most 50 files of at most 64 KB from each folder. The file name, without `.md`, is the action's id: letters, digits, dots, dashes and underscores.
 
@@ -53,12 +57,12 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 | Key | Required | Values |
 | --- | --- | --- |
 | `title` | yes | The button's label, at most 60 characters. |
-| `on` | yes | `workItem`, `pullRequest` or `run`. |
+| `on` | yes | `workItem`, `pullRequest`, `run`, `release` or `test`. |
 | `workspace` | yes | Where the agent works, see Workspaces. |
 | `when` | no | Show the button only for matching objects, see Filters. All given filters must match. |
 | `agent.cli` | no | `copilot` or `claude`. Without it, your **Default agent** setting. |
 | `agent.name` | no | A custom agent to run, see Custom agents. |
-| `context` | no | What to write into the context folder, see Context files. Default: `[item]`, `[pr]` or `[run]`. |
+| `context` | no | What to write into the context folder, see Context files. Default: `[item]`, `[pr]`, `[run]`, `[release]` or `[tests]`. |
 | `confirm` | no | `true` shows the prompt every time before it runs. |
 | `output` | no | `none`, the default; `reviewComments` on a pull request; `pullRequestDraft` on a work item. See Drafts. |
 | `repos` | no | Work item actions only: patterns of the other repositories the work needs, such as `[api, shared-*]`. See More than one repository. |
@@ -73,11 +77,16 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 | `pullRequest` | `current` | A workspace on the source branch only; otherwise the button says to check out the pull request first. |
 | `run` | `runBranch` | A workspace on the branch the run built, or a new one on it. A run of a pull request builds the pull request's source branch. |
 | `run` | `current` | A workspace on the run's branch only. |
+| `release` | `artifactBranch` | A workspace on the branch the release's primary build artifact was built from, or a new one on it. |
+| `release` | `current` | A workspace on that branch only. |
+| `test` | `sourceBranch` | As `runBranch` for a run's tests, and as `artifactBranch` for a release's. |
+| `test` | `current` | A workspace on that branch only. |
 
 - A new workspace is only made for a pull request that is still active and doesn't come from a fork. A run of a fork's pull request has no workspace either.
 - A run on the repository's default branch works on a new branch made from it, named by the **Branch name for fixing a run** setting (`runBranchTemplate`, default `fix/{pipeline}-{runNumber}`). A second press finds that branch's workspace.
-- A run that built a tag, or a repository outside Azure Repos, has no workspace, and its buttons are off.
-- One action runs at a time per pull request or run; a second press while it starts says so.
+- A release whose primary build artifact was built from the default branch works the same way, on a branch named by **Branch name for fixing a release** (`releaseBranchTemplate`, default `fix/{definition}-{release}`).
+- A run that built a tag, or a repository outside Azure Repos, has no workspace, and its buttons are off. So does a release with no build artifact from Azure Repos.
+- One action runs at a time per pull request, run, release or set of tests; a second press while it starts says so.
 
 ### More than one repository
 
@@ -98,6 +107,12 @@ A work item action can work in several repositories, each in a worktree on the s
 | `pullRequest` | `repo`, `target` | The repository name or target branch, as a pattern or a list of them. |
 | `run` | `result` | `succeeded`, `partiallySucceeded`, `failed` or `canceled`, or a list. A run still going matches none. |
 | `run` | `pipeline`, `branch` | The pipeline name or the branch, as a pattern or a list of them. |
+| `release` | `result` | As for a run, from the release's overall state. |
+| `release` | `stage` | A stage name pattern or a list; matches when a stage of that name failed. |
+| `release` | `definition`, `branch` | The release definition's name, or the primary artifact's branch, as a pattern or a list. |
+| `test` | `test` | A pattern or a list, matched against the test's title or its automated name. Only the failed tests that match go to the agent. |
+| `test` | `source` | `run` or `release`, or both. |
+| `test` | `pipeline` | The pipeline name of a run, or the release definition's name, as a pattern or a list. |
 
 Patterns compare without case; `*` stands for any text and `?` for one character, so `release/*` matches `release/2.1`.
 
@@ -107,13 +122,17 @@ Everything after the front matter is the prompt. `{{name}}` is replaced with the
 
 | Variable | Value |
 | --- | --- |
-| `{{contextDir}}` | The context folder, relative to the workspace: `.orca-ado/context/<action>-<item id>`, `<action>-pr-<id>` or `<action>-run-<id>` |
+| `{{contextDir}}` | The context folder, relative to the workspace: `.orca-ado/context/<action>-<item id>`, `<action>-pr-<id>`, `<action>-run-<id>`, `<action>-release-<id>` or `<action>-tests-run-<id>` (`-tests-release-<id>`; a selection of tests adds a short hash) |
 | `{{outputFile}}` | `{{contextDir}}/output.json`, where an action with `output` hands its draft back |
 | `{{branch}}` | The workspace's branch |
 | `{{org}}`, `{{project}}` | The object's organisation and project |
 | `{{item.id}}`, `{{item.type}}`, `{{item.title}}`, `{{item.url}}` | The work item |
 | `{{pr.id}}`, `{{pr.title}}`, `{{pr.url}}`, `{{pr.source}}`, `{{pr.target}}`, `{{pr.repo}}` | The pull request |
 | `{{run.id}}`, `{{run.number}}`, `{{run.pipeline}}`, `{{run.url}}`, `{{run.branch}}` | The run |
+| `{{release.id}}`, `{{release.name}}`, `{{release.definition}}`, `{{release.url}}` | The release |
+| `{{release.branch}}`, `{{release.build}}` | Its primary artifact's branch and build number |
+| `{{test.count}}`, `{{test.title}}` | How many failed tests the action got, and the title of the one test, or `3 failed tests` |
+| `{{source.kind}}`, `{{source.name}}`, `{{source.url}}`, `{{source.branch}}` | `run` or `release`, and the run or release the tests come from |
 
 Each kind knows only its own variables; `{{pr.id}}` in a work item action is a problem. Values from Azure DevOps are pasted as they are. Treat them as data in your prompt, for example by pointing the agent at the files rather than pasting the description.
 
@@ -154,6 +173,27 @@ For a run (default `[run]`):
 | `failedLogs` | `failed-logs.md` | The last 200 lines of up to 10 failed steps' logs, at most 150 KB; logs past that are listed |
 | `timeline` | `timeline.md` | Stages, jobs and steps with their state and times |
 | `relatedPrs` | `related-prs.md` | For a run of a pull request, the other pull requests of that pull request's work items, as above |
+
+For a release (default `[release]`):
+
+| Source | File | Holds |
+| --- | --- | --- |
+| `release` | `release.md` | Definition, release, state, stages, primary artifact with its build, branch and repository, who created it and when |
+| `failures` | `failures.md` | The failed tasks with their errors and warnings |
+| `failedLogs` | `failed-logs.md` | The tail of the failed tasks' logs, as for a run |
+| `tests` | `tests.md` | The failed tests of every stage, with their errors and stack traces |
+| `screenshots` | `screenshots/` | The failed tests' screenshots, see below |
+
+For failed tests (default `[tests]`):
+
+| Source | File | Holds |
+| --- | --- | --- |
+| `tests` | `tests.md` | The failed tests the action got: test run, duration, error, stack trace and screenshot file names |
+| `screenshots` | `screenshots/` | Their screenshots, see below |
+| `source` | `source.md` | The run or release they come from, as `run.md` or `release.md` |
+| `failedLogs` | `failed-logs.md` | The tail of the run's or release's failed logs |
+
+Screenshots are copied as image files named `01-<name>.png`, `02-…`, in the order of `tests.md`, which names each test's files. At most 25 images and 50 MB are copied; `tests.md` lists the ones left out.
 
 ## Drafts
 
@@ -264,8 +304,8 @@ The **Actions** tab helps you write action files and keeps them current. It show
 | File | Holds |
 | --- | --- |
 | `format.md` | The action file format: keys, filters, context sources and outputs |
-| `inventory.md` | The agents, skills and prompts found in the repository and your home folder |
-| `ado.md` | The project's work item types and their states, and its pipelines (at most 300) |
+| `inventory.md` | The agents, skills and prompts found in the repository and your home folder, and the repository's pipeline YAML files (at most 50), each with hints such as `publishes test results` |
+| `ado.md` | The project's work item types and their states, its pipelines and its release definitions (at most 300 each) |
 | `actions.md` | The action files that exist now, with their text (at most 200 KB) |
 | `changes.md` | Only when updating: the changes since the last setup |
 | `setup-instructions.md` | A copy of `.github/ado-actions/setup-instructions.md`, if the repository has one |
@@ -295,7 +335,7 @@ The tab checks the project whenever you open it; nothing runs in the background.
 
 - an agent or skill added, removed or edited since the last setup (prompts are listed but not followed);
 - an action naming an agent that the plugin can't find;
-- a filter naming a work item type, state or pipeline the Azure DevOps project no longer has;
+- a filter naming a work item type, state, pipeline or release definition the Azure DevOps project no longer has;
 - an action file that isn't trusted yet, or has changed since you trusted it;
 - an action file with a problem.
 
@@ -340,4 +380,19 @@ context: [run, failures, failedLogs]
 ---
 Run {{run.number}} of {{run.pipeline}} failed on {{run.branch}}. Read {{contextDir}}/failures.md and
 failed-logs.md, find the cause, fix it on {{branch}} and run the failing step locally.
+```
+
+Fix a failed end-to-end test from its screenshot:
+
+```markdown
+---
+title: Fix this test
+on: test
+workspace: sourceBranch
+when:
+  test: ["*"]
+context: [tests, screenshots, source]
+---
+{{test.title}} failed in {{source.kind}} {{source.name}}. Read {{contextDir}}/tests.md and look at the
+screenshots it names, find why it failed, and fix it on {{branch}}.
 ```

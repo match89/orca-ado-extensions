@@ -37,6 +37,7 @@ import { registerPipelineHandlers } from './pipelines/handlers'
 import { createNotifier, type Shown } from './pipelines/notify'
 import { adoRemotes, fileInside, gitHasHead, gitRemoteSets, gitTopLevel, openRunFile, type OpenFileDeps } from './pipelines/open-file'
 import { openRelease, openRun } from './pipelines/run-file'
+import { primaryArtifact } from './ado/releases'
 import { createRunFiles } from './pipelines/run-files'
 import { createTestCollector } from './pipelines/run-tests'
 import { createReleaseFiles } from './releases/files'
@@ -399,7 +400,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       fileDiff: input => reviews.diff(input),
       runView: input => runViews.view(input),
       runLog: input => runViews.log(input),
-      defaultBranch: (org, projectId, repoId) => repositoryDefaultBranch(http, org, projectId, repoId)
+      defaultBranch: (org, projectId, repoId) => repositoryDefaultBranch(http, org, projectId, repoId),
+      releaseView: async ref => {
+        const [{ raw, summary }, view] = await Promise.all([releaseViews.detail(ref), releaseViews.view(ref)])
+        return { view, summary, artifact: primaryArtifact(raw) }
+      },
+      releaseLog: input => releaseViews.log(input),
+      tests: (org, projectId, source) => (source.kind === 'run' ? runFiles.tests({ org, projectId, buildId: source.buildId }) : releaseFiles.tests({ org, projectId, releaseId: source.releaseId })),
+      screenshot: (org, projectId, source, key) =>
+        source.kind === 'run' ? runFiles.screenshotBytes({ org, projectId, buildId: source.buildId, key }) : releaseFiles.screenshotBytes({ org, projectId, releaseId: source.releaseId, key })
     },
     http,
     projects: linkStore
@@ -435,20 +444,22 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
   const downloads = createDownloads({ fs, home, folder: () => pipelineSettings.downloadFolder(), platform: process.platform, run: runCommand })
   const collector = createTestCollector(log)
+  const runFiles = createRunFiles({ http, collector, downloads })
   registerPipelineHandlers(host, {
     pipelines,
     actions: runActions,
     views: runViews,
-    files: createRunFiles({ http, collector, downloads }),
+    files: runFiles,
     downloads,
     openRun: input => openRun({ call, fs, now: Date.now }, input),
     openFile: input => openRunFile(openFileDeps, input)
   })
   const releaseViews = createReleaseViews({ http, read: ref => releases.release(ref), now: Date.now })
+  const releaseFiles = createReleaseFiles({ http, views: releaseViews, collector, downloads, now: Date.now })
   registerReleaseHandlers(host, {
     releases,
     views: releaseViews,
-    files: createReleaseFiles({ http, views: releaseViews, collector, downloads, now: Date.now }),
+    files: releaseFiles,
     openRelease: input => openRelease({ call, fs, now: Date.now }, input)
   })
   host.panels.handle('runs.overview', input => overview.pipelines(input))

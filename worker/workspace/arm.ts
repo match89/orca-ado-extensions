@@ -3,6 +3,7 @@ import type { Job, Scheduler } from '../poll/scheduler'
 
 export const DEFAULT_BRANCH_TEMPLATE = 'feature/{id}-{slug}'
 export const DEFAULT_RUN_BRANCH_TEMPLATE = 'fix/{pipeline}-{runNumber}'
+export const DEFAULT_RELEASE_BRANCH_TEMPLATE = 'fix/{definition}-{release}'
 
 const ARMED_MS = 600_000
 const SLUG_MAX = 40
@@ -70,6 +71,25 @@ export function runBranchFor(template: string, run: RunNaming): string {
         .join(run.branch)
     )
   return fill(template) || fill(DEFAULT_RUN_BRANCH_TEMPLATE)
+}
+
+export interface ReleaseNaming { definition: string; release: string; releaseId: number; branch: string }
+
+/** A branch for fixing a release: {definition} and {release} are slugged, {releaseId} and {branch} kept as far as git allows. */
+export function releaseBranchFor(template: string, release: ReleaseNaming): string {
+  const fill = (text: string) =>
+    validRef(
+      text
+        .split('{definition}')
+        .join(slugOf(release.definition))
+        .split('{release}')
+        .join(slugOf(release.release))
+        .split('{releaseId}')
+        .join(String(release.releaseId))
+        .split('{branch}')
+        .join(release.branch)
+    )
+  return fill(template) || fill(DEFAULT_RELEASE_BRANCH_TEMPLATE)
 }
 
 function identityOf(armed: ArmedBranch): ArmIdentity {

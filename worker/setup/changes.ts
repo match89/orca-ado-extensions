@@ -59,8 +59,22 @@ export function staleFilters({ action }: LoadedAction, facts: AdoFacts): string[
     const states = types.flatMap(type => type.states)
     for (const state of action.when.state ?? []) if (!known(state, states)) stale.push(`state: ${state}`)
   }
+  const names = (list: readonly { name: string }[] | null) => (list ?? []).map(each => each.name)
+  const matchesNone = (pattern: string, list: readonly string[]) => !list.some(name => globMatches(pattern, name))
   if (action.on === 'run') {
-    for (const pattern of action.when.pipeline ?? []) if (!facts.pipelines.some(pipeline => globMatches(pattern, pipeline.name))) stale.push(`pipeline: ${pattern}`)
+    for (const pattern of action.when.pipeline ?? []) if (matchesNone(pattern, names(facts.pipelines))) stale.push(`pipeline: ${pattern}`)
+  }
+  if (action.on === 'release' && facts.releases !== null) {
+    for (const pattern of action.when.definition ?? []) if (matchesNone(pattern, names(facts.releases))) stale.push(`definition: ${pattern}`)
+  }
+  if (action.on === 'test') {
+    // A test's pipeline filter names a pipeline or a release definition, depending on its source.
+    const runs = action.when.source === null || action.when.source.includes('run')
+    const releases = action.when.source === null || action.when.source.includes('release')
+    if (!releases || facts.releases !== null) {
+      const known = [...(runs ? names(facts.pipelines) : []), ...(releases ? names(facts.releases) : [])]
+      for (const pattern of action.when.pipeline ?? []) if (matchesNone(pattern, known)) stale.push(`pipeline: ${pattern}`)
+    }
   }
   return stale
 }

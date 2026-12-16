@@ -15,6 +15,8 @@ export interface RunRef {
 export interface RunFiles {
   tests(input: RunRef & { refresh?: boolean }): Promise<TestsView>
   screenshot(input: RunRef & { key: string; offset?: number }): Promise<ImageChunk>
+  /** A screenshot whole, once tests() has read the run's tests. */
+  screenshotBytes(input: RunRef & { key: string }): Promise<{ name: string; mime: string; data: Buffer }>
   artifacts(input: RunRef): Promise<ArtifactSummary[]>
   download(input: RunRef & { artifact?: string; label?: string }): Promise<SavedFile>
 }
@@ -63,6 +65,7 @@ export function createRunFiles(deps: { http: AdoHttp; collector: TestCollector; 
   return {
     tests: input => collector.tests(sourceOf(input), input.refresh === true),
     screenshot: input => collector.image(sourceOf(input).key, input.key, input.offset ?? 0),
+    screenshotBytes: input => collector.bytes(sourceOf(input).key, input.key),
     async artifacts({ org, projectId, buildId }) {
       return (await listArtifacts(http, org, projectId, buildId)).map(({ name, kind, size, canDownload }) => ({ name, kind, size, canDownload }))
     },

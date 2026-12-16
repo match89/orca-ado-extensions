@@ -3,10 +3,13 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, hostError, mountWorker, test } from 'orca/testing'
 import type { ActionList, ActionTarget } from '../../src/shared/actions'
+import type { ReleaseSummary } from '../../src/shared/releases'
+import type { TestsView } from '../../src/shared/tests'
+import type { PrimaryArtifact } from '../ado/releases'
 import type { LogChunk, RunSummary, RunView } from '../../src/shared/pipelines'
 import type { PrReview } from '../../src/shared/reviews'
 import type { DetailPr, WorkItemDetails, WorkItemSummary } from '../../src/shared/work'
-import { ACTION_CHANGED, ACTION_GONE, ACTION_NEEDS_REPO, ACTION_UNTRUSTED, agentNotFound, CHECKOUT_FORK, NO_ITEM_WORKSPACE, REPO_GONE, RUN_NO_REPO } from '../messages'
+import { ACTION_CHANGED, ACTION_GONE, ACTION_NEEDS_REPO, ACTION_UNTRUSTED, agentNotFound, CHECKOUT_FORK, NO_ITEM_WORKSPACE, RELEASE_NO_REPO, REPO_GONE, RUN_NO_REPO } from '../messages'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
 import { memoryStore } from '../test-support'
 import type { WorkspaceEntry } from '../workspace/focused'
@@ -20,7 +23,7 @@ import { multiRepoContract, outputContract } from './output'
 import { runContextFiles } from './run-context'
 import { createCreateGuard } from '../workspace/create-guard'
 import { applies, registerActionHandlers, type ActionDeps } from './runner'
-import { prApplies, runApplies } from './subjects'
+import { prApplies, releaseApplies, runApplies, testMatches } from './subjects'
 
 const T0 = Date.parse('2026-12-11T09:00:00Z')
 const ITEM_URL = 'https://dev.azure.com/contoso/Fabrikam%20Web/_workitems/edit/1204'
@@ -115,6 +118,49 @@ function logOf(logId: number, first = 1): LogChunk {
   return { logId, first, lines, total }
 }
 
+const RELEASE_TARGET: ActionTarget = { kind: 'release', org: 'contoso', projectId: 'proj-1', releaseId: 88 }
+const RELEASE_BRANCH = 'fix/web-deploy-release-12'
+const RELEASE_FIX = '---\ntitle: Fix the release\non: release\nworkspace: artifactBranch\nwhen:\n  stage: [QA*]\ncontext: [release, failures, tests, screenshots]\n---\nFix {{release.definition}} {{release.name}} ({{release.build}} on {{release.branch}}) on {{branch}}.\n'
+const TEST_FIX = '---\ntitle: Fix the test\non: test\nworkspace: sourceBranch\nwhen:\n  test: ["*search*"]\ncontext: [tests, screenshots, source]\n---\nFix {{test.title}} ({{test.count}}) from {{source.kind}} {{source.name}} on {{branch}}.\n'
+
+function releaseOf(over: { summary?: Partial<ReleaseSummary>; artifact?: PrimaryArtifact | null } = {}): { view: RunView; summary: ReleaseSummary; artifact: PrimaryArtifact | null } {
+  const summary: ReleaseSummary = {
+    org: 'contoso',
+    projectId: 'proj-1',
+    releaseId: 88,
+    name: 'Release-12',
+    definition: { id: 3, name: 'Web Deploy' },
+    url: 'https://dev.azure.com/contoso/proj-1/_releaseProgress?releaseId=88',
+    source: '20261211.3 · main',
+    createdBy: { id: 'u1', name: 'Ada' },
+    createdAt: T0,
+    changedAt: T0,
+    state: 'failed',
+    stages: [
+      { id: '1', name: 'Dev', state: 'succeeded' },
+      { id: '2', name: 'QA West', state: 'failed' }
+    ],
+    active: false,
+    mine: true,
+    watched: false,
+    ...over.summary
+  }
+  const artifact: PrimaryArtifact | null =
+    over.artifact === undefined
+      ? { pipeline: 'Web App CI', buildId: 4512, version: '20261211.3', branch: 'main', repository: { id: 'repo-1', name: 'web-app', projectId: 'proj-1', projectName: 'Fabrikam Web' } }
+      : over.artifact
+  return { view: runViewOf(), summary, artifact }
+}
+
+function testsOf(): TestsView {
+  const shot = (key: string, name: string) => ({ key, name, size: 8 })
+  const failed = [
+    { runId: 5, resultId: 1, title: 'search finds vehicles', automatedName: 'Search.finds', errorMessage: 'expected 3 rows', stackTrace: 'at search.spec.ts:12', durationMs: 1200, screenshots: [shot('s1', 'search -- finds (failed).png')] },
+    { runId: 5, resultId: 2, title: 'login works', automatedName: 'Login.works', errorMessage: 'timeout', stackTrace: '', durationMs: null, screenshots: [shot('s2', '../evil.png')] }
+  ]
+  return { runs: [{ id: 5, name: 'Cypress', total: 10, passed: 8, failed: 2, url: 'https://example.test/run/5' }], failed, more: false, otherScreenshots: [], notes: [] }
+}
+
 function detailsOf(over: Partial<WorkItemSummary> = {}): WorkItemDetails {
   const item = { org: 'contoso', id: 1204, type: 'User Story', title: 'Add vehicle search filters', state: 'Active', url: ITEM_URL, parentId: null, ...over } as WorkItemSummary
   return { item, descriptionMd: 'Filter by make.', acceptanceMd: '', comments: [], links: [], assignee: null, tasks: [], moreTasks: 0, tasksRead: true, prs: [], taskTypes: [], taskType: null, readAt: 0 }
@@ -207,6 +253,7 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     me: async () => null,
     branchTemplate: () => 'feature/{id}-{slug}',
     runBranchTemplate: () => 'fix/{pipeline}-{runNumber}',
+    releaseBranchTemplate: () => 'fix/{definition}-{release}',
     defaultAgent: () => 'claude',
     creating,
     myId: async () => ME_ID,
@@ -216,6 +263,10 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     runView: async () => runViewOf(),
     runLog: async ({ logId, first }) => logOf(logId, first),
     defaultBranch: async () => 'main',
+    releaseView: async () => releaseOf(),
+    releaseLog: async ({ logId, first }) => logOf(logId, first),
+    tests: async () => testsOf(),
+    screenshot: async (_org, _project, _source, key) => ({ name: `${key}.png`, data: Buffer.from(`png ${key}`) }),
     ...over
   }
   const w = await mountWorker({ default: orca => registerActionHandlers(orca, deps, new Map()) })
@@ -540,4 +591,69 @@ test('run actions follow the result filter and use the run branch off the defaul
   assert.equal(runApplies({ ...when, result: ['partiallySucceeded'] }, { ...run, state: 'warning' }), true)
   assert.equal(runApplies({ ...when, result: ['failed'] }, { ...run, state: 'running' }), false, 'a running run has no result yet')
   assert.equal(runApplies({ ...when, pipeline: ['web app *'], branch: ['ma?n'] }, run), true)
+})
+
+test('a release action works on the primary artifact branch, or a fix branch off the default one, with tests and screenshots', () =>
+  setup(async ({ w, calls, main }) => {
+    await writeAction(main, 'fix-release', RELEASE_FIX)
+    const [action] = ((await w.request('actions.list', { target: RELEASE_TARGET })) as ActionList).actions
+    assert.equal(action.workspace, 'artifactBranch')
+    const result = await w.request('actions.run', { target: RELEASE_TARGET, key: action.key, hash: action.hash, trust: true })
+    assert.deepEqual(result, { status: 'created', branch: RELEASE_BRANCH, agent: 'claude', workspace: { id: `new:${RELEASE_BRANCH}`, name: RELEASE_BRANCH } })
+    assert.deepEqual(calls.find(call => call.method === 'workspace.create')?.params, { projectId: PROJECT, name: RELEASE_BRANCH, baseBranch: 'origin/main', open: true })
+    assert.equal((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt, `Fix Web Deploy Release-12 (20261211.3 on main) on ${RELEASE_BRANCH}.`)
+    const dir = path.join(main.path, '..', RELEASE_BRANCH.replace(/\W+/g, '-'), '.orca-ado/context/fix-release-release-88')
+    assert.match(await fs.readFile(path.join(dir, 'release.md'), 'utf8'), /- Primary artifact: Web App CI 20261211\.3 \(build 4512\)\n- Branch: main\n- Repository: Fabrikam Web\/web-app/)
+    const tests = await fs.readFile(path.join(dir, 'tests.md'), 'utf8')
+    assert.match(tests, /## search finds vehicles[\s\S]*screenshots\/01-search -- finds -failed-\.png/)
+    assert.match(tests, /screenshots\/02-evil\.png/, 'a screenshot name is reduced to a safe file name')
+    assert.deepEqual((await fs.readdir(path.join(dir, 'screenshots'))).sort(), ['01-search -- finds -failed-.png', '02-evil.png'])
+    assert.equal(await fs.readFile(path.join(dir, 'screenshots', '02-evil.png'), 'utf8'), 'png s2')
+  }))
+
+test('release actions follow their filters and need a build artifact from Azure Repos', async () => {
+  const { summary, artifact } = releaseOf()
+  const when = { result: null, definition: null, stage: null, branch: null }
+  assert.equal(releaseApplies({ ...when, stage: ['qa*'] }, summary, artifact), true, 'a failed stage matching the pattern')
+  assert.equal(releaseApplies({ ...when, stage: ['Dev'] }, summary, artifact), false, "Dev didn't fail")
+  assert.equal(releaseApplies({ ...when, definition: ['web *'], branch: ['main'], result: ['failed'] }, summary, artifact), true)
+  assert.equal(releaseApplies({ ...when, branch: ['main'] }, summary, null), false, 'no artifact, no branch')
+  await setup(
+    async ({ w, home }) => {
+      await fs.mkdir(path.join(home, '.orca-azure-devops/actions'), { recursive: true })
+      await fs.writeFile(path.join(home, '.orca-azure-devops/actions/fix-release.md'), RELEASE_FIX)
+      const [action] = ((await w.request('actions.list', { target: RELEASE_TARGET })) as ActionList).actions
+      assert.equal(action.blocked, RELEASE_NO_REPO)
+    },
+    undefined,
+    { releaseView: async () => releaseOf({ artifact: { pipeline: 'Web App CI', buildId: 4512, version: '1', branch: 'main', repository: null } }) }
+  )
+})
+
+test('test actions list the tests they match, and get only those tests and their screenshots', () =>
+  setup(async ({ w, calls, main }) => {
+    await writeAction(main, 'fix-test', TEST_FIX)
+    const all: ActionTarget = { kind: 'test', org: 'contoso', projectId: 'proj-1', source: { kind: 'run', buildId: 4512 }, tests: [] }
+    const [action] = ((await w.request('actions.list', { target: all })) as ActionList).actions
+    assert.deepEqual(action.tests, [{ runId: 5, resultId: 1 }], 'the test filter picks the matching failed tests')
+    const login: ActionTarget = { ...all, tests: [{ runId: 5, resultId: 2 }] }
+    assert.deepEqual(((await w.request('actions.list', { target: login })) as ActionList).actions, [], 'nothing applies to a test the filter leaves out')
+
+    const one: ActionTarget = { ...all, tests: [{ runId: 5, resultId: 1 }] }
+    await w.request('actions.run', { target: one, key: action.key, hash: action.hash, trust: true })
+    assert.equal((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt, `Fix search finds vehicles (1) from run Web App CI 20261211.3 on ${FIX_BRANCH}.`)
+    const root = path.join(main.path, '..', FIX_BRANCH.replace(/\W+/g, '-'), '.orca-ado/context')
+    const [dir] = (await fs.readdir(root)).filter(name => name.startsWith('fix-test-tests-run-4512-'))
+    assert.ok(dir, 'a selection gets its own folder')
+    const tests = await fs.readFile(path.join(root, dir, 'tests.md'), 'utf8')
+    assert.ok(tests.includes('search finds vehicles') && !tests.includes('login works'))
+    assert.deepEqual(await fs.readdir(path.join(root, dir, 'screenshots')), ['01-search -- finds -failed-.png'])
+    assert.match(await fs.readFile(path.join(root, dir, 'source.md'), 'utf8'), /# Run Web App CI 20261211\.3/)
+  }))
+
+test('a test name pattern matches the title or the automated name', () => {
+  const [test1] = testsOf().failed
+  assert.equal(testMatches({ test: ['Search.*'], source: null, pipeline: null }, test1), true)
+  assert.equal(testMatches({ test: ['login*'], source: null, pipeline: null }, test1), false)
+  assert.equal(testMatches({ test: null, source: null, pipeline: null }, test1), true)
 })

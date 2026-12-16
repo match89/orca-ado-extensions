@@ -8,7 +8,7 @@ export interface ActionFileRow {
   file: string
   /** Null when the file has a problem. */
   title: string | null
-  on: 'workItem' | 'pullRequest' | 'run' | null
+  on: 'workItem' | 'pullRequest' | 'run' | 'release' | 'test' | null
   hash: string | null
   trust: 'trusted' | 'changed' | 'new' | null
   problem: string | null

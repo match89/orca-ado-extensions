@@ -62,9 +62,30 @@ export interface RawEnvironment {
   deploySteps?: RawDeployStep[]
 }
 
+interface RawRef { id?: unknown; name?: unknown }
+
 interface RawArtifact {
+  type?: unknown
   isPrimary?: unknown
-  definitionReference?: { version?: { name?: unknown }; branch?: { name?: unknown } }
+  definitionReference?: {
+    version?: RawRef
+    branch?: RawRef
+    definition?: RawRef
+    project?: RawRef
+    repository?: RawRef
+    'repository.provider'?: RawRef
+  }
+}
+
+/** The build the release deploys first: its pipeline, its run and the Azure Repos branch it built. */
+export interface PrimaryArtifact {
+  pipeline: string
+  buildId: number | null
+  version: string
+  /** Without refs/heads/. */
+  branch: string
+  /** Null unless the build came from an Azure Repos repository. */
+  repository: { id: string; name: string; projectId: string; projectName: string } | null
 }
 
 export interface RawRelease {
@@ -223,6 +244,26 @@ function lastStep(env: RawEnvironment): RawDeployStep | null {
 
 function identity(raw: RawIdentity | undefined): { id: string; name: string } {
   return { id: typeof raw?.id === 'string' ? raw.id : '', name: text(raw?.displayName, 'Unknown') }
+}
+
+export function primaryArtifact(release: RawRelease): PrimaryArtifact | null {
+  const artifacts = release.artifacts ?? []
+  const primary = artifacts.find(artifact => artifact.isPrimary === true) ?? artifacts[0]
+  if (!primary || primary.type !== 'Build') return null
+  const ref = primary.definitionReference ?? {}
+  const textOf = (value: unknown) => (typeof value === 'string' ? value : '')
+  const buildId = Number(textOf(ref.version?.id))
+  const branch = textOf(ref.branch?.id) || textOf(ref.branch?.name)
+  const repoId = textOf(ref.repository?.id)
+  const projectId = textOf(ref.project?.id)
+  const fromAzureRepos = textOf(ref['repository.provider']?.id) === 'TfsGit' && repoId !== '' && projectId !== ''
+  return {
+    pipeline: textOf(ref.definition?.name),
+    buildId: Number.isSafeInteger(buildId) && buildId > 0 ? buildId : null,
+    version: textOf(ref.version?.name),
+    branch: branch.replace(/^refs\/heads\//, ''),
+    repository: fromAzureRepos ? { id: repoId, name: textOf(ref.repository?.name), projectId, projectName: textOf(ref.project?.name) } : null
+  }
 }
 
 function sourceOf(release: RawRelease): string {

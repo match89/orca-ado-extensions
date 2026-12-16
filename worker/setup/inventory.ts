@@ -10,7 +10,10 @@ const MAX_DESCRIPTION = 300
 /** A found file with the hash of its content, so a later look can tell it changed. */
 export interface Found extends FoundFile { hash: string }
 
-export interface Inventory { found: Found[]; instructions: string[] }
+/** A pipeline YAML file in the repository, with what it seems to publish. */
+export interface PipelineFile { file: string; hints: string[] }
+
+export interface Inventory { found: Found[]; instructions: string[]; pipelines: PipelineFile[] }
 
 type Cli = FoundFile['cli']
 type Where = FoundFile['where']
@@ -35,6 +38,17 @@ const HOME_PLACES: Place[] = [
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', '.github/copilot-instructions.md']
 const INSTRUCTION_FOLDER = '.github/instructions'
 
+export const MAX_PIPELINE_FILES = 50
+const PIPELINE_FOLDERS = ['.azure-pipelines', '.pipelines', 'pipelines', 'build', '.azuredevops', 'azure-pipelines', 'ci', 'eng/pipelines']
+const YAML = /\.ya?ml$/i
+const PIPELINE_HINTS: [RegExp, string][] = [
+  [/PublishTestResults@|publishTestResults:|\btestResultsFiles\b/, 'publishes test results'],
+  [/PublishBuildArtifacts@|PublishPipelineArtifact@|^\s*-\s*publish:/m, 'publishes artifacts'],
+  [/screenshot/i, 'mentions screenshots'],
+  [/^\s*-?\s*stage:/m, 'has stages'],
+  [/^\s*-?\s*deployment:/m, 'deploys']
+]
+
 /** The custom agents, skills and prompts the CLIs would find for this project, and for you. */
 export async function readInventory(fs: ActionFs, { projectPath, home }: { projectPath: string; home: string }): Promise<Inventory> {
   const found: Found[] = []
@@ -45,7 +59,31 @@ export async function readInventory(fs: ActionFs, { projectPath, home }: { proje
   for (const name of (await names(fs, path.join(projectPath, ...INSTRUCTION_FOLDER.split('/')))).filter(name => name.endsWith('.instructions.md'))) {
     instructions.push(`${INSTRUCTION_FOLDER}/${name}`)
   }
-  return { found, instructions }
+  return { found, instructions, pipelines: await readPipelines(fs, projectPath) }
+}
+
+/** Pipeline YAML at the repository root (azure-pipelines*.yml) and in the usual folders, one level deep. */
+async function readPipelines(fs: ActionFs, projectPath: string): Promise<PipelineFile[]> {
+  const files = (await names(fs, projectPath)).filter(name => /^azure-pipelines.*\.ya?ml$/i.test(name))
+  for (const folder of PIPELINE_FOLDERS) {
+    const absolute = path.join(projectPath, ...folder.split('/'))
+    for (const name of await names(fs, absolute)) {
+      if (YAML.test(name)) files.push(`${folder}/${name}`)
+      else if (await isFolder(fs, path.join(absolute, name))) {
+        for (const inner of (await names(fs, path.join(absolute, name))).filter(each => YAML.test(each))) files.push(`${folder}/${name}/${inner}`)
+      }
+      if (files.length >= MAX_PIPELINE_FILES) break
+    }
+  }
+  const read: PipelineFile[] = []
+  for (const file of [...new Set(files)].slice(0, MAX_PIPELINE_FILES)) {
+    const absolute = path.join(projectPath, ...file.split('/'))
+    const stat = await fs.stat(absolute).catch(() => null)
+    if (!stat?.isFile()) continue
+    const text = stat.size <= MAX_FOUND_BYTES ? await fs.readFile(absolute, 'utf8').catch(() => '') : ''
+    read.push({ file, hints: PIPELINE_HINTS.filter(([pattern]) => pattern.test(text)).map(([, hint]) => hint) })
+  }
+  return read
 }
 
 /** One key per agent, skill or prompt, the same however often it is read. */
@@ -78,6 +116,10 @@ async function names(fs: ActionFs, folder: string): Promise<string[]> {
   } catch {
     return []
   }
+}
+
+async function isFolder(fs: ActionFs, folder: string): Promise<boolean> {
+  return (await fs.stat(folder).catch(() => null))?.isDirectory() ?? false
 }
 
 async function isFile(fs: ActionFs, file: string): Promise<boolean> {

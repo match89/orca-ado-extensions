@@ -23,8 +23,18 @@ const FILE_OF: Record<ContextSource, string> = {
   run: 'run.md',
   failures: 'failures.md',
   failedLogs: 'failed-logs.md',
-  timeline: 'timeline.md'
+  timeline: 'timeline.md',
+  release: 'release.md',
+  tests: 'tests.md',
+  screenshots: 'screenshots',
+  source: 'source.md'
 }
+
+/** Sources written as a folder of files named `<folder>/<file>`. */
+const FOLDERS: ReadonlySet<string> = new Set([FILE_OF.screenshots])
+
+/** Context file names to their text; a folder source's files are named `<folder>/<file>` and may be bytes. */
+export type ContextFiles = Record<string, string | Buffer>
 
 export interface ContextInput { details: WorkItemDetails; parent: WorkItemDetails | null }
 
@@ -34,7 +44,7 @@ export function contextDirOf(actionId: string, objectId: string | number): strin
 }
 
 export function contextFileNames(sources: readonly ContextSource[]): string[] {
-  return sources.map(source => FILE_OF[source])
+  return sources.map(source => (FOLDERS.has(FILE_OF[source]) ? `${FILE_OF[source]}/` : FILE_OF[source]))
 }
 
 export function filesOf<S extends ContextSource>(sources: readonly S[], markdown: (source: S) => string): Record<string, string> {
@@ -48,14 +58,24 @@ export function contextFiles(sources: readonly WorkItemSource[], { details, pare
 }
 
 // Files of sources the action no longer asks for are removed, so a rerun never leaves stale context.
-export async function writeContext(fs: DraftFs, workspacePath: string, folder: string, files: Record<string, string>): Promise<void> {
+export async function writeContext(fs: DraftFs, workspacePath: string, folder: string, files: ContextFiles): Promise<void> {
   const relative = folder.slice(`${TAB_FOLDER}/`.length)
   // Checked before .orca-ado is made, so a committed symlink there can't take even the .gitignore elsewhere.
   await assertInside(fs, workspacePath, `${relative}/${FILE_OF.item}`, CONTEXT_OUTSIDE)
   await ensureTabFolder(fs, workspacePath)
-  for (const name of Object.values(FILE_OF)) {
+  for (const name of new Set(Object.values(FILE_OF))) {
     const target = await assertInside(fs, workspacePath, `${relative}/${name}`, CONTEXT_OUTSIDE)
-    if (name in files) {
+    if (FOLDERS.has(name)) {
+      await fs.rm(target, { force: true, recursive: true })
+      for (const [file, data] of Object.entries(files)) {
+        if (!file.startsWith(`${name}/`)) continue
+        const inner = file.slice(name.length + 1)
+        if (!SAFE_FILE.test(inner)) continue
+        const placed = await assertInside(fs, workspacePath, `${relative}/${name}/${inner}`, CONTEXT_OUTSIDE)
+        await fs.mkdir(path.dirname(placed), { recursive: true })
+        await fs.writeFile(placed, data)
+      }
+    } else if (name in files) {
       await fs.mkdir(path.dirname(target), { recursive: true })
       await fs.writeFile(target, files[name])
     } else {
@@ -63,6 +83,8 @@ export async function writeContext(fs: DraftFs, workspacePath: string, folder: s
     }
   }
 }
+
+const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,119}$/
 
 function markdownOf(source: WorkItemSource, details: WorkItemDetails, parent: WorkItemDetails | null): string {
   switch (source) {

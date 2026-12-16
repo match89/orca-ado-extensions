@@ -41,9 +41,9 @@ export function setupFiles(input: SetupContextInput): Record<string, string> {
 export function setupPrompt({ project, changesOnly, instructions }: { project: string; changesOnly: boolean; instructions: boolean }): string {
   const dir = SETUP_CONTEXT_DIR
   const parts = [
-    `Set up Azure DevOps actions for the ${project} project in Orca. An action is a Markdown file that adds a button to a work item, a pull request or a pipeline run; pressing it starts an agent with the action's prompt and the object's details.`,
-    `Read ${dir}/format.md for the action file format, ${dir}/inventory.md for the custom agents, skills and prompts found, ${dir}/ado.md for the Azure DevOps project's work item types, states and pipelines, and ${dir}/actions.md for the action files that already exist. Look at the repository too: its README, how it builds and tests, and the agents' and skills' own files.`,
-    `Propose a small set of actions that put this project's agents and skills to work on its work items, pull requests and runs, such as implementing a story, reviewing a pull request or investigating a failed run. Prefer the project's own agents and skills. Use filters so each button shows only where it helps, and ask for a draft with output where the agent would otherwise write to Azure DevOps. Don't duplicate existing actions; propose a new version of one only to fix or improve it.`
+    `Set up Azure DevOps actions for the ${project} project in Orca. An action is a Markdown file that adds a button to a work item, a pull request, a pipeline run, a release or failed tests; pressing it starts an agent with the action's prompt and the object's details.`,
+    `Read ${dir}/format.md for the action file format, ${dir}/inventory.md for the custom agents, skills, prompts and pipeline files found, ${dir}/ado.md for the Azure DevOps project's work item types, states, pipelines and release definitions, and ${dir}/actions.md for the action files that already exist. Look at the repository too: its README, how it builds and tests, its pipeline files, and the agents' and skills' own files.`,
+    `Propose a small set of actions that put this project's agents and skills to work on its work items, pull requests, runs, releases and failed tests, such as implementing a story, reviewing a pull request, investigating a failed run or release, or fixing a failed test from its error and screenshots. Suggest release actions only when ado.md lists release definitions, and failed test actions when its pipelines publish test results. Prefer the project's own agents and skills. Use filters so each button shows only where it helps, and ask for a draft with output where the agent would otherwise write to Azure DevOps. Don't duplicate existing actions; propose a new version of one only to fix or improve it.`
   ]
   if (changesOnly) {
     parts.push(`Things changed since the last setup; they are listed in ${dir}/changes.md. Propose only the new or updated action files those changes call for. If none are needed, propose no files and say why in notes.`)
@@ -80,7 +80,10 @@ function inventoryMarkdown({ project, inventory }: SetupContextInput): string {
     }
     lines.push('')
   }
-  lines.push('## Instructions files', '', ...(inventory.instructions.length > 0 ? inventory.instructions.map(file => `- ${file}`) : ['None found.']))
+  lines.push('## Instructions files', '', ...(inventory.instructions.length > 0 ? inventory.instructions.map(file => `- ${file}`) : ['None found.']), '')
+  lines.push('## Pipeline files', '')
+  if (inventory.pipelines.length === 0) lines.push('None found.')
+  for (const each of inventory.pipelines) lines.push(`- ${each.file}${each.hints.length > 0 ? `: ${each.hints.join(', ')}` : ''}`)
   return lines.join('\n')
 }
 
@@ -92,6 +95,11 @@ function adoMarkdown({ facts, adoNote }: SetupContextInput): string {
   if (facts.pipelines.length === 0) lines.push('None.')
   for (const pipeline of facts.pipelines.slice(0, MAX_PIPELINES_LISTED)) lines.push(`- ${pipeline.name}${pipeline.folder !== '\\' ? ` (folder ${pipeline.folder})` : ''}`)
   if (facts.pipelines.length > MAX_PIPELINES_LISTED) lines.push(`- …and ${facts.pipelines.length - MAX_PIPELINES_LISTED} more`)
+  lines.push('', '## Release definitions', '')
+  if (facts.releases === null) lines.push("Couldn't be read; the project may not use classic releases.")
+  else if (facts.releases.length === 0) lines.push('None.')
+  for (const definition of (facts.releases ?? []).slice(0, MAX_PIPELINES_LISTED)) lines.push(`- ${definition.name}${definition.folder !== '\\' ? ` (folder ${definition.folder})` : ''}`)
+  if ((facts.releases?.length ?? 0) > MAX_PIPELINES_LISTED) lines.push(`- …and ${(facts.releases?.length ?? 0) - MAX_PIPELINES_LISTED} more`)
   return lines.join('\n')
 }
 
