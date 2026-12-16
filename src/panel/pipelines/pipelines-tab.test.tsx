@@ -392,7 +392,7 @@ test('the filters are one labelled switch of small buttons inside the toolbar ro
   assert.ok(filters)
   assert.deepEqual(
     panel.findAll({ type: 'Button' }).filter(button => button.path.startsWith(`${filters.path}/`)).map(button => button.text),
-    ['Mine', 'Running', 'Needs me', 'Failed']
+    ['Mine', 'Running', 'Needs me', 'Failed', 'All']
   )
   const rows = panel.findAll({ type: 'Row' }).filter(row => filters.path.startsWith(`${row.path}/`))
   assert.ok(rows.some(row => row.props.wrap === true))

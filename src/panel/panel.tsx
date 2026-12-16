@@ -32,9 +32,10 @@ import { acceptLinkState, LinkError, LinkScreen, loadLinkState, unlink } from '.
 import { Setup, connecting, openSetup, openSignIn, reconnect, showConnectFailure, signInNotice, syncSignIn } from './setup'
 import { TABS, actionError, busy, currentOrg, isTab, linkOf, linkState, listing, messageOf, orgs, shownTab, tab, view } from './state'
 import { PipelinesTab } from './pipelines/pipelines-tab'
-import { acceptRuns, hidePipelines, syncPipelines } from './pipelines/state'
+import { acceptRuns, hidePipelines, runFilter, syncPipelines } from './pipelines/state'
 import { ReleasesTab } from './releases/releases-tab'
-import { acceptReleases, hideReleases, syncReleases } from './releases/state'
+import { acceptReleases, hideReleases, releaseFilter, syncReleases } from './releases/state'
+import { acceptPipelinesOverview, acceptReleasesOverview, hideOverviews, syncOverviews } from './overview/state'
 import { PrsTab } from './prs/prs-tab'
 import { syncReview } from './prs/review/state'
 import { acceptPrs, hidePrs, syncPrs } from './prs/state'
@@ -84,6 +85,8 @@ export function setup(ctx: PanelContext): () => void {
     plugin.on('prs.changed', acceptPrs),
     plugin.on('runs.changed', acceptRuns),
     plugin.on('releases.changed', acceptReleases),
+    plugin.on('runs.overviewChanged', acceptPipelinesOverview),
+    plugin.on('releases.overviewChanged', acceptReleasesOverview),
     plugin.on('workspace.armChanged', acceptArm),
     plugin.on('actions.handbackChanged', reloadHandbacks)
   )
@@ -93,6 +96,7 @@ export function setup(ctx: PanelContext): () => void {
     hidePrs()
     hidePipelines()
     hideReleases()
+    hideOverviews()
     forgetAsked()
     forgetHandbacks()
     forgetSetup()
@@ -266,6 +270,7 @@ export default function Panel(): OrcaNode {
   syncPrs(org, onScreen)
   syncPipelines(org, onScreen)
   syncReleases(org, onScreen)
+  syncOverviews(org, onScreen, read(runFilter) === 'all', read(releaseFilter) === 'all')
   syncShare(org?.org ?? null)
   syncReview(loaded.status === 'ready' && org?.state === 'connected' ? org.org : null)
   syncWiki(loaded.status === 'ready' && org?.state === 'connected' ? org.org : null, current?.projectId ?? null)

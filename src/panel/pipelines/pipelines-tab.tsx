@@ -12,16 +12,18 @@ import { Composer } from '../share/composer'
 import { shareView } from '../share/state'
 import { LoadFailure } from '../snapshot-parts'
 import { foldActions, ScopePickers, Segmented, TabToolbar, type ToolAction } from '../toolbar'
+import { PipelinesAll } from '../overview/pipelines-all'
 import { RunCard } from './run-card'
-import { load, notice, refresh, refreshing, retryLoad, runFilter, runPlaces, selectFilter, snapshot } from './state'
+import { load, notice, refresh, refreshing, retryLoad, runFilter, runPlaces, selectFilter, snapshot, type RunsView } from './state'
 
 const MAX_RUNS = 30
 
-const FILTERS: { id: RunFilter; label: string }[] = [
+const FILTERS: { id: RunsView; label: string }[] = [
   { id: 'mine', label: 'Mine' },
   { id: 'running', label: 'Running' },
   { id: 'needsMe', label: 'Needs me' },
-  { id: 'failed', label: 'Failed' }
+  { id: 'failed', label: 'Failed' },
+  { id: 'all', label: 'All' }
 ]
 
 const EMPTY: Record<RunFilter, { title: string; description: string }> = {
@@ -31,7 +33,7 @@ const EMPTY: Record<RunFilter, { title: string; description: string }> = {
   failed: { title: 'No failed runs', description: 'Your runs that failed in the last 24 hours show up here until a newer run replaces them.' }
 }
 
-const filterOf = (stored: string): RunFilter => FILTERS.find(item => item.id === stored)?.id ?? 'mine'
+export const filterOf = (stored: string): RunsView => FILTERS.find(item => item.id === stored)?.id ?? 'mine'
 
 interface View {
   org: string
@@ -40,11 +42,11 @@ interface View {
   failed: ReadonlySet<number>
 }
 
-function Filters({ filter, current, choices, now }: { filter: RunFilter; current: RunsSnapshot; choices: Choices; now: number }): OrcaNode {
-  const counts = runCounts(inScope(current.runs, runPlaces, choices.scope), now)
-  const numbers: Partial<Record<RunFilter, number>> = { needsMe: counts.approvals, failed: counts.failedRuns }
+function Filters({ filter, current, choices, now }: { filter: RunsView; current: RunsSnapshot | null; choices: Choices | null; now: number }): OrcaNode {
+  const counts = current && choices ? runCounts(inScope(current.runs, runPlaces, choices.scope), now) : null
+  const numbers: Partial<Record<RunsView, number>> = counts ? { needsMe: counts.approvals, failed: counts.failedRuns } : {}
   return (
-    <Segmented<RunFilter>
+    <Segmented<RunsView>
       label="Runs filter"
       value={filter}
       options={FILTERS.map(({ id, label }) => ({ value: id, label: (numbers[id] ?? 0) > 0 ? `${label} · ${numbers[id]}` : label }))}
@@ -121,13 +123,18 @@ export function PipelinesTab({ org }: { org: OrgStatus }): OrcaNode {
   if (shown === 'channels') return <Channels />
   const stored = read(snapshot)
   const current = stored?.org === org.org ? stored : null
+  const chosen = filterOf(read(runFilter))
+  if (chosen === 'all') {
+    const scoped = current ? choicesOf(current.runs, runPlaces, scopeIn(read(runsPrefs) ?? {}, org.org), linkedProject(org)) : null
+    return <PipelinesAll org={org} filters={<Filters filter="all" current={current} choices={scoped} now={Date.now()} />} />
+  }
   const status = read(load)
   if (!current) {
     if (status.status !== 'failed') return <Skeleton lines={3} label="Loading pipeline runs" />
     return <LoadFailure message={status.message} onRetry={retryLoad} />
   }
   const failure = read(notice)
-  const filter = filterOf(read(runFilter))
+  const filter = chosen
   const now = Date.now()
   const choices = choicesOf(current.runs, runPlaces, scopeIn(read(runsPrefs) ?? {}, org.org), linkedProject(org))
   const failed = new Set(failedRuns(current.runs, now).map(run => run.buildId))

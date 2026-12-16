@@ -13,8 +13,13 @@ The tab lists the latest 25 releases of the linked Azure DevOps project, newest 
 - **Mine**: releases you created, or that were created for you.
 - **Running**: releases with a stage deploying, or waiting for an approval, a gate or an agent.
 - **Failed**: releases with a failed stage that changed in the last 7 days.
+- **All**: every release definition with the release last deployed to each of its stages.
 
 Running and Failed show their counts. The tab remembers the filter for each workspace.
+
+### All release definitions
+
+**All** lists every enabled release definition of the linked project, by folder, with a search box. Each stage shows one chip with the state of the release last deployed to it, the way the Azure DevOps releases overview does, so one definition can show stages from different releases. The chip's tooltip names the release, and pressing it opens that release in the release tab. A stage nothing was ever deployed to shows `<stage> · never`, greyed out.
 
 ### A release card
 

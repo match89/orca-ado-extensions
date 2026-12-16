@@ -33,12 +33,27 @@ A run is yours when Azure DevOps names you as who it was requested for. The tab 
 
 ### Filters
 
-The filter you pick is remembered. The four filters are one switch in the toolbar. The counts on **Needs me** and **Failed** are this organisation's share of the numbers on the status bar.
+The filter you pick is remembered. The filters are one switch in the toolbar. The counts on **Needs me** and **Failed** are this organisation's share of the numbers on the status bar.
 
 - **Mine:** your runs from the last 7 days.
 - **Running:** every run that hasn't finished, whoever started it: queued, running, waiting for approval or cancelling.
 - **Needs me:** runs with a pending approval you can give, and your own runs while they wait for an approval.
 - **Failed:** your runs that failed in the last 24 hours. A run leaves this list when a newer run of the same pipeline and branch is queued, in progress or has succeeded (even with issues).
+- **All:** every pipeline in the linked project, whoever ran it. See [All pipelines](#all-pipelines).
+
+### All pipelines
+
+**All** lists every pipeline of the linked Azure DevOps project, by folder: pipelines at the root first, then one collapsible group per folder. A search box filters by pipeline name or folder, and the repository picker by the repository a pipeline builds.
+
+Each pipeline shows one chip per branch with the latest finished run on that branch: its branch, `✓`, `✗`, `!` (partially succeeded) or `⊘` (canceled), and `●` when a newer run on the branch is still going. A pipeline that has never run on a branch shows `<branch> · no runs`, greyed out. Pressing a chip opens that run in the run tab. The open-external icon opens the pipeline in Azure DevOps.
+
+Which branches show:
+
+- **Branches for every pipeline** (the branch icon in the toolbar): up to 5 branch names, separated by commas, for the whole project.
+- The branch icon on a pipeline: up to 5 for that pipeline alone. They replace the project's list for it, and the icon is filled while it has its own. **Use project branches** drops them.
+- With no list, each pipeline shows its repository's default branch. A pipeline that doesn't build an Azure Repos repository then shows no chip.
+
+The lists are kept by the plugin, for each linked project, on this machine.
 
 ### A run card
 

@@ -4,6 +4,7 @@ import type { LinkInput, LinkState } from './shared/links'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
 import type { ReleasesSnapshot } from './shared/releases'
+import type { PipelinesOverview, ReleasesOverview } from './shared/overview'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
@@ -89,7 +90,7 @@ declare module 'orca' {
     'work.cancelWorkspace': { input: ArmIdentity | { org?: undefined }; output: { ok: true } }
     'ui.visibility': {
       input: {
-        surface: 'work' | 'board' | 'prs' | 'pipelines' | 'run' | 'releases'
+        surface: 'work' | 'board' | 'prs' | 'pipelines' | 'run' | 'releases' | 'pipelinesAll' | 'releasesAll'
         org: string
         visible: boolean
         board?: { teamId: string; boardId: string }
@@ -134,6 +135,9 @@ declare module 'orca' {
     'runs.screenshot': { input: { org: string; projectId: string; buildId: number; key: string; offset?: number }; output: ImageChunk }
     'runs.artifacts': { input: { org: string; projectId: string; buildId: number }; output: ArtifactSummary[] }
     'runs.download': { input: { org: string; projectId: string; buildId: number; artifact?: string; label?: string }; output: SavedFile }
+    'runs.overview': { input: { org: string; projectId: string; refresh?: boolean }; output: PipelinesOverview }
+    'runs.branches': { input: { org: string; projectId: string; pipelineId?: number; branches: string[] | null }; output: PipelinesOverview }
+    'releases.overview': { input: ReleaseProject & { refresh?: boolean }; output: ReleasesOverview }
     'releases.snapshot': { input: ReleaseProject; output: ReleasesSnapshot }
     'releases.refresh': { input: ReleaseProject; output: ReleasesSnapshot }
     'releases.watch': { input: ReleaseRef & { watched: boolean }; output: { ok: true } }
@@ -168,6 +172,8 @@ declare module 'orca' {
     'runs.changed': RunsSnapshot
     'runs.viewChanged': { org: string; buildId: number }
     'releases.changed': ReleasesSnapshot
+    'runs.overviewChanged': PipelinesOverview
+    'releases.overviewChanged': ReleasesOverview
     'workspace.armChanged': ArmIdentity | null
     'work.workspaceReady': { org: string; itemId: number; workspaceId: string; branch: string }
     // A worktree in another repository joined an item's work.

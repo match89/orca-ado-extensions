@@ -42,6 +42,7 @@ import { createTestCollector } from './pipelines/run-tests'
 import { createReleaseFiles } from './releases/files'
 import { registerReleaseHandlers } from './releases/handlers'
 import { createReleasesService } from './releases/service'
+import { createOverviewService } from './overview/service'
 import { createReleaseViews } from './releases/views'
 import { createRunViews } from './pipelines/run-views'
 import { createPipelinesService } from './pipelines/service'
@@ -262,6 +263,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     now: Date.now,
     log
   })
+  const overview = createOverviewService({
+    http,
+    store,
+    scheduler,
+    postPipelines: value => orca.panels.post('runs.overviewChanged', value),
+    postReleases: value => orca.panels.post('releases.overviewChanged', value),
+    now: Date.now
+  })
   const runViews = createRunViews({
     http,
     orgs: () => connections.list(),
@@ -316,6 +325,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     prs.dispose()
     pipelines.dispose()
     releases.dispose()
+    overview.dispose()
     runViews.dispose()
   }
   stopSignIns = () => connections.abandon()
@@ -441,8 +451,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     files: createReleaseFiles({ http, views: releaseViews, collector, downloads, now: Date.now }),
     openRelease: input => openRelease({ call, fs, now: Date.now }, input)
   })
+  host.panels.handle('runs.overview', input => overview.pipelines(input))
+  host.panels.handle('runs.branches', input => overview.setBranches(input))
+  host.panels.handle('releases.overview', input => overview.releases(input))
   registerShareHandlers(host, share)
-  registerVisibilityHandler(host, { boards, prs, pipelines, runViews, releases })
+  registerVisibilityHandler(host, { boards, prs, pipelines, runViews, releases, overview })
   orca.commands.register('status', async () =>
     statusText(await connections.list(), bar.counts(), network.notes(), org => metricsLines(metrics.report(org), pressure.state(org), Date.now())))
   await linkStore.reconcile(await connections.list())

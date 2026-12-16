@@ -19,7 +19,10 @@ export interface Outcome {
   result: RunActionResult
 }
 
-export const runFilter = atom<RunFilter>('pipelinesFilter', 'mine', { persist: 'workspace' })
+/** The run filters plus All, which lists every pipeline rather than runs. */
+export type RunsView = RunFilter | 'all'
+
+export const runFilter = atom<RunsView>('pipelinesFilter', 'mine', { persist: 'workspace' })
 export const snapshot = atom<RunsSnapshot | null>(null)
 export const load = atom<Load>({ status: 'idle' })
 export const notice = atom<string | null>(null)
@@ -100,7 +103,7 @@ export async function refresh(org: string): Promise<void> {
   if (read(source) === org) set(refreshing, false)
 }
 
-export const selectFilter = (filter: RunFilter): void => set(runFilter, filter)
+export const selectFilter = (filter: RunsView): void => set(runFilter, filter)
 
 function without<K extends string | number, V>(record: Record<K, V>, key: K): Record<K, V> {
   const next = { ...record }

@@ -8,7 +8,10 @@ import { surfaceVisibility } from '../visibility'
 
 type Load = { status: 'idle' | 'loading' | 'ready' } | { status: 'failed'; message: string }
 
-export const releaseFilter = atom<ReleaseFilter>('releasesFilter', 'mine', { persist: 'workspace' })
+/** The release filters plus All, which lists every release definition rather than releases. */
+export type ReleasesView = ReleaseFilter | 'all'
+
+export const releaseFilter = atom<ReleasesView>('releasesFilter', 'mine', { persist: 'workspace' })
 export const snapshot = atom<ReleasesSnapshot | null>(null)
 export const load = atom<Load>({ status: 'idle' })
 export const notice = atom<string | null>(null)
@@ -96,7 +99,7 @@ export async function refresh(org: string): Promise<void> {
   if (current(org)) set(refreshing, false)
 }
 
-export const selectFilter = (filter: ReleaseFilter): void => set(releaseFilter, filter)
+export const selectFilter = (filter: ReleasesView): void => set(releaseFilter, filter)
 
 function setNote(releaseId: number, text: string | null): void {
   update(notes, all => {

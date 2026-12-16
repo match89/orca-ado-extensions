@@ -55,6 +55,7 @@ interface RawDeployStep {
 
 export interface RawEnvironment {
   id: unknown
+  definitionEnvironmentId?: unknown
   name?: unknown
   status?: unknown
   rank?: unknown

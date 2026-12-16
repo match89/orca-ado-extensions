@@ -3,13 +3,15 @@ import { releaseCounts, releasesFor, type ReleaseFilter, type ReleasesSnapshot }
 import type { OrgStatus } from '../../shared/types'
 import { LoadFailure } from '../snapshot-parts'
 import { Segmented, TabToolbar, type ToolAction } from '../toolbar'
+import { ReleasesAll } from '../overview/releases-all'
 import { ReleaseCard } from './release-card'
-import { load, notice, refresh, refreshing, releaseFilter, retryLoad, selectFilter, snapshot } from './state'
+import { load, notice, refresh, refreshing, releaseFilter, retryLoad, selectFilter, snapshot, type ReleasesView } from './state'
 
-const FILTERS: { id: ReleaseFilter; label: string }[] = [
+const FILTERS: { id: ReleasesView; label: string }[] = [
   { id: 'mine', label: 'Mine' },
   { id: 'running', label: 'Running' },
-  { id: 'failed', label: 'Failed' }
+  { id: 'failed', label: 'Failed' },
+  { id: 'all', label: 'All' }
 ]
 
 const EMPTY: Record<ReleaseFilter, { title: string; description: string }> = {
@@ -18,21 +20,26 @@ const EMPTY: Record<ReleaseFilter, { title: string; description: string }> = {
   failed: { title: 'No failed releases', description: 'Releases with a failed stage in the last 7 days show up here.' }
 }
 
-const filterOf = (stored: string): ReleaseFilter => FILTERS.find(item => item.id === stored)?.id ?? 'mine'
+export const filterOf = (stored: string): ReleasesView => FILTERS.find(item => item.id === stored)?.id ?? 'mine'
+
+function Filters({ filter, current, now }: { filter: ReleasesView; current: ReleasesSnapshot | null; now: number }): OrcaNode {
+  const counts = current ? releaseCounts(current.releases, now) : null
+  const countOf = (id: ReleasesView): number => (counts && (id === 'running' || id === 'failed') ? counts[id] : 0)
+  return (
+    <Segmented<ReleasesView>
+      label="Releases filter"
+      value={filter}
+      options={FILTERS.map(({ id, label }) => ({ value: id, label: countOf(id) > 0 ? `${label} · ${countOf(id)}` : label }))}
+      onChange={selectFilter}
+    />
+  )
+}
 
 function Toolbar({ org, filter, current, now }: { org: string; filter: ReleaseFilter; current: ReleasesSnapshot; now: number }): OrcaNode {
-  const counts = releaseCounts(current.releases, now)
   const actions: ToolAction[] = [{ icon: 'refresh', label: 'Refresh', disabled: read(refreshing), onPress: () => refresh(org) }]
   return (
     <TabToolbar
-      left={
-        <Segmented<ReleaseFilter>
-          label="Releases filter"
-          value={filter}
-          options={FILTERS.map(({ id, label }) => ({ value: id, label: id !== 'mine' && counts[id] > 0 ? `${label} · ${counts[id]}` : label }))}
-          onChange={selectFilter}
-        />
-      }
+      left={<Filters filter={filter} current={current} now={now} />}
       actions={actions}
       updatedAt={current.updatedAt}
       message={current.message}
@@ -44,13 +51,15 @@ function Toolbar({ org, filter, current, now }: { org: string; filter: ReleaseFi
 export function ReleasesTab({ org }: { org: OrgStatus }): OrcaNode {
   const stored = read(snapshot)
   const current = stored?.org === org.org ? stored : null
+  const chosen = filterOf(read(releaseFilter))
+  if (chosen === 'all') return <ReleasesAll org={org} filters={<Filters filter="all" current={current} now={Date.now()} />} />
   const status = read(load)
   if (!current) {
     if (status.status !== 'failed') return <Skeleton lines={3} label="Loading releases" />
     return <LoadFailure message={status.message} onRetry={retryLoad} />
   }
   const failure = read(notice)
-  const filter = filterOf(read(releaseFilter))
+  const filter = chosen
   const now = Date.now()
   const releases = releasesFor(filter, current.releases, now)
   return (
