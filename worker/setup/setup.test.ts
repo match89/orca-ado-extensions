@@ -110,7 +110,8 @@ async function deskOf(dir: string) {
     home,
     platform: 'darwin',
     now: () => T0,
-    log: () => {}
+    log: () => {},
+    chat: null
   }
   const w = await mountWorker({ default: orca => registerSetupHandlers(orca, deps) })
   const overview = (): Promise<SetupOverview> => w.request('setup.overview', { org: 'contoso', projectId: 'p1' })

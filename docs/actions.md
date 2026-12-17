@@ -120,7 +120,8 @@ inputs:
 | `test` | `sourceBranch` | As `runBranch` for a run's tests, and as `artifactBranch` for a release's. |
 | `test` | `current` | A workspace on that branch only. |
 
-- Pull request, run, release and test actions never add a project or a workspace to Orca. When no Orca workspace is on the branch, the press makes a plain git worktree on it next to the repository's checkout (`<checkout>.<branch>`, numbered when taken), or reuses the one already on that branch. The agent then opens in a new tab of the linked project folder that holds the checkout, or else of the repository's workspace in Orca, or else of any open linked project folder. The prompt ends with a **Where to work** section naming the worktree, and Copilot and Claude get `--add-dir` for it. The context folder stays in the workspace the tab opens in. The preview says `New tab in …`.
+- Pull request, run, release and test actions never add a project or a workspace to Orca. When no Orca workspace is on the branch, the press makes a plain git worktree on it, or reuses the one already on that branch. The agent then opens in a new tab of the linked project folder that holds the checkout, or else of the repository's workspace in Orca, or else of any open linked project folder. The new worktree goes straight into that project folder as `<repository>.<branch>` (numbered when taken), so its changes show in the folder's file tree; without a project folder it goes next to the checkout. The prompt ends with a **Where to work** section naming the worktree. The context folder stays in the workspace the tab opens in. The preview says `New tab in …`.
+- Every action, and the setup agent, opens as an Orca chat. The plugin opens it with the `orca` command (`orca-ide` on Linux, or the path in `ORCA_CLI_COMMAND`), with the action's model. A chat can't take a custom agent or extra folders, so with a Copilot custom agent the prompt asks Copilot to hand the task to that agent. When Orca can't open a chat, or the `orca` command isn't found, the agent opens in a terminal as before, with `--agent`, `--model` and `--add-dir` for each folder. **Start** still opens a terminal.
 - The checkout the worktree comes from is the repository's workspace in Orca, or else a clone of it in the linked project folder. With neither, the button stays off.
 - Only a pull request that is still active and doesn't come from a fork gets a worktree. A run of a fork's pull request has none either.
 - A run on the repository's default branch works on a new branch made from it, named by the **Branch name for fixing a run** setting (`runBranchTemplate`, default `fix/{pipeline}-{runNumber}`). A second press finds that branch's worktree.
@@ -134,7 +135,7 @@ A work item action can work in several repositories, each in a worktree on the s
 
 - While the item has no workspace, the action uses the repositories ticked under **Also work in**, and each repository in Orca whose name matches a `repos` pattern. The preview shows them, ending `, with api on the same branch`. A ticked repository with no worktree in Orca yet is refused: untick it, or start the work with **Start**, which can add it.
 - Once the item has a workspace, the action uses the item's worktrees in other repositories.
-- The new worktrees are made before the agent starts. The prompt then gets a **Repositories** section, and Copilot and Claude get each folder with `--add-dir`.
+- The new worktrees are made before the agent starts. The prompt then gets a **Repositories** section naming each folder; an agent in a terminal also gets each folder with `--add-dir`.
 
 ## Filters
 

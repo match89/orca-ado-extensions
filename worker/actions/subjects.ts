@@ -46,6 +46,7 @@ import { contextDirOf, contextFiles, filesOf, type ContextFiles } from './contex
 import { globMatches, type ActionDef, type FailedTestSource, type PrWhen, type ReleaseSource, type ReleaseWhen, type RunResult, type RunWhen, type TestWhen, type Variables, type WorkItemWhen } from './definition'
 import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, MAX_RELATED_ITEMS, prContextFiles, type FileDiffText, type RelatedPr } from './pr-context'
 import { FAILED_LOG_TAIL_LINES, failuresMarkdown, fitLogs, logsMarkdown, MAX_FAILED_LOGS, runContextFiles, runMarkdown, type FailedLog } from './run-context'
+import { worktreeFolderName } from './folder-worktree'
 import { actionsHome, cloneFolder, linkedClone, tabHome, type LinkedClone, type LinkedDeps } from './linked-clone'
 import { collectScreenshots, releaseMarkdown, releaseTitle, testsMarkdown } from './test-context'
 
@@ -81,10 +82,10 @@ export interface SubjectDeps extends LaunchDeps, ObjectSources, LinkedDeps {
 export interface CreatePlan { projectId: string | null; name: string; baseBranch?: string; fresh?: boolean }
 
 /**
- * Work on `name` in a plain git worktree next to `clone`, made from `baseBranch` when the branch
- * is new, with the agent in a new tab of `host`. Nothing is added to Orca.
+ * Work on `name` in a plain git worktree of `clone` made in `parent` (from `baseBranch` when the
+ * branch is new), with the agent in a new tab of `host`. Nothing is added to Orca.
  */
-export interface FolderPlan { host: WorkspaceEntry; clone: string; repo: string; name: string; baseBranch: string; fresh?: boolean }
+export interface FolderPlan { host: WorkspaceEntry; clone: string; parent: string; repo: string; name: string; baseBranch: string; fresh?: boolean }
 
 export type Where = { workspace: WorkspaceEntry } | { create: CreatePlan } | { folder: FolderPlan } | StartRefused
 
@@ -611,7 +612,9 @@ async function folderSpot(
   if (typeof checkout.path !== 'string') return checkout.path
   const host = await tabHome(deps, { org: target.org, project: target.project, checkout: checkout.path }, home?.workspace ?? null)
   if (!host) return refuse(noTabHome(target.repo), 'warning')
-  return { host, clone: checkout.path, repo: target.repo, remote: checkout.remote }
+  // Inside a project folder, so Orca's explorer shows it; never inside another checkout.
+  const parent = host.kind === 'folder' ? host.path : path.dirname(checkout.path)
+  return { host, clone: checkout.path, parent, repo: target.repo, remote: checkout.remote }
 }
 
 async function repoWorkspaces(
@@ -760,8 +763,8 @@ async function failedLogsOf(
 export function placeText(where: Exclude<Where, StartRefused>): string {
   if ('workspace' in where) return `In ${where.workspace.name}, on ${workspaceBranch(where.workspace)}`
   if ('folder' in where) {
-    const { host, clone, repo, name, baseBranch } = where.folder
-    return `New tab in ${host.name}, on ${name} of ${repo} in a worktree next to ${path.basename(clone)} (from ${baseBranch} when new)`
+    const { host, parent, repo, name, baseBranch } = where.folder
+    return `New tab in ${host.name}, on ${name} of ${repo} in the worktree ${path.basename(parent)}/${worktreeFolderName(repo, name)} (from ${baseBranch} when new)`
   }
   const { name, baseBranch } = where.create
   return baseBranch ? `New workspace on ${name}, from ${baseBranch}` : `New workspace on ${name}`

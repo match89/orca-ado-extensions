@@ -72,6 +72,7 @@ import { registerShareHandlers } from './share/handlers'
 import { createShareService } from './share/service'
 import { createStatusBar, statusText } from './status-bar'
 import { createClipboard, spawnWithInput } from './sys/clipboard'
+import { createChatLaunch } from './actions/chat-launch'
 import { findExecutable } from './sys/find-executable'
 import { createDownloads } from './sys/downloads'
 import { runCommand, stopAllCommands } from './sys/run'
@@ -88,6 +89,7 @@ import { createStartFiles } from './workspace/start-files'
 
 const SHUTDOWN = { killAfterMs: 1_500, withinMs: 1_900 }
 const GIT_WORKTREE_MS = 120_000
+const CHAT_LAUNCH_MS = 60_000
 const FLUSH_WITHIN_MS = 1_500
 
 let stopPolling = () => {}
@@ -350,6 +352,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   const call: HostCall = (method, params) => orca.host.call(method as never, params as never)
   const gitPath = findExecutable('git', { pathEnv: process.env.PATH })
+  // On Linux `orca` is usually the screen reader; Orca's CLI is `orca-ide` there.
+  const orcaPath = findExecutable(process.platform === 'linux' ? 'orca-ide' : 'orca', { override: process.env.ORCA_CLI_COMMAND, pathEnv: process.env.PATH })
   const remoteSets = gitRemoteSets(runCommand, gitPath, Date.now)
   const remotes = adoRemotes(remoteSets)
   const linkStore = createLinks({
@@ -389,6 +393,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     home,
     hasGit: gitPath !== null,
     git: gitPath ? (folder, args) => runCommand(gitPath, ['-C', folder, ...args], { timeoutMs: GIT_WORKTREE_MS }) : null,
+    chat: orcaPath ? createChatLaunch(args => runCommand(orcaPath, args, { timeoutMs: CHAT_LAUNCH_MS })) : null,
     root: { fs, uid },
     codeRepos: org => {
       const table = entities.of(org).codeRepos

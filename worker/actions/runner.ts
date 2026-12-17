@@ -6,12 +6,13 @@ import { ACTION_BRANCH_FIXED, ACTION_CHANGED, ACTION_GONE, ACTION_MODEL_IGNORED,
 import type { DraftFs } from '../wiki/draft-files'
 import { MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, validAgent } from '../workspace/command'
 import { shownPath } from '../workspace/clone'
-import { listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
+import { isLocalWorkspace, listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
 import { refuse } from '../workspace/launch'
 import { reposSection, withRepos } from '../workspace/siblings'
 import { exclusively, refOf, type Starting } from '../workspace/start'
 import { siblingDirs } from '../workspace/start-siblings'
-import { claudeAgentLine, MODEL_CLIS, type AgentNames } from './agent-name'
+import { claudeAgentLine, copilotChatAgentLine, MODEL_CLIS, type AgentNames } from './agent-name'
+import type { ChatLaunch } from './chat-launch'
 import { readCatalog, trustScope, type ActionFs, type ActionTrust, type LoadedAction } from './catalog'
 import { contextDirOf, contextFileNames, writeContext } from './context'
 import { agentsFound, choicesToKeep, effectiveOf, fileValues, inputVariables, missingInputs, rememberedOf, type ActionChoiceStore, type Effective } from './customize'
@@ -35,6 +36,8 @@ export interface ActionDeps extends SubjectDeps {
   choices: ActionChoiceStore
   /** Models offered in Customize besides the recently used ones. */
   modelSuggestions: () => string[]
+  /** Opens the agent as an Orca chat; null when the orca CLI wasn't found, so agents open in terminals. */
+  chat: ChatLaunch | null
 }
 
 const KNOWN_CLIS = ['copilot', 'claude']
@@ -92,7 +95,7 @@ async function previewAction(deps: ActionDeps, target: ActionTarget, key: string
     place: placeText(named(where, branch)),
     context: contextFileNames(action.context).map(name => `${dir}/${name}`),
     ...(others.length > 0 ? { also: others } : {}),
-    prompt: effective.prompt ?? promptOf(action, effective, subject.variables(action, branch)),
+    prompt: effective.prompt ?? promptOf(deps, action, effective, subject.variables(action, branch)),
     warning: await agentWarning(deps, subject, effective),
     customize: await customizeOf(deps, subject, action, effective, where)
   }
@@ -165,7 +168,7 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
   if (effective.branch !== null && !renamable(where)) return refuse(ACTION_BRANCH_FIXED, 'warning')
   const others = await subject.others(action)
   if (!Array.isArray(others)) return others
-  const promptFor = (branch: string) => effective.prompt ?? promptOf(action, effective, subject.variables(action, branch))
+  const promptFor = (branch: string) => effective.prompt ?? promptOf(deps, action, effective, subject.variables(action, branch))
 
   let workspace: WorkspaceEntry
   let created = false
@@ -173,11 +176,11 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
   if ('folder' in where) {
     const name = branchOf(where, effective)
     if (tooLong(deps, promptFor(name))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
-    const { host, clone, repo, baseBranch } = where.folder
+    const { host, clone, parent, repo, baseBranch } = where.folder
     const release = deps.creating.hold(name)
     let made: Awaited<ReturnType<typeof ensureWorktree>>
     try {
-      made = await ensureWorktree({ git: deps.git, fs: deps.fs }, { clone, name, baseBranch })
+      made = await ensureWorktree({ git: deps.git, fs: deps.fs }, { clone, parent, repo, name, baseBranch })
     } finally {
       release()
     }
@@ -215,18 +218,23 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
   }
   const name = cli === 'copilot' ? effective.agentName : null
   const model = MODEL_CLIS.has(cli) ? effective.model : null
-  const dirs = [...(worktree ? [worktree.path] : []), ...siblingDirs(repos.siblings)]
-  if (name || model || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs, model })
-  let launched: Awaited<ReturnType<Subject['launch']>>
-  try {
-    launched = await subject.launch({ workspaceId: workspace.id, agent: cli, prompt })
-  } catch (error) {
-    deps.agentNames.forget(workspace.id)
-    throw error
-  }
-  if ('status' in launched) {
-    deps.agentNames.forget(workspace.id)
-    return stopped(launched)
+  const chat = deps.chat && isLocalWorkspace(workspace) ? await deps.chat({ path: workspace.path, agent: cli, prompt, model }) : null
+  if (chat && 'failed' in chat) deps.log(`Couldn't open ${cli} as a chat, so it opens in a terminal: ${chat.failed}`)
+  const inChat = chat !== null && 'opened' in chat && chat.opened === 'chat'
+  if (chat === null || 'failed' in chat) {
+    const dirs = [...(worktree ? [worktree.path] : []), ...siblingDirs(repos.siblings)]
+    if (name || model || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs, model })
+    let launched: Awaited<ReturnType<Subject['launch']>>
+    try {
+      launched = await subject.launch({ workspaceId: workspace.id, agent: cli, prompt })
+    } catch (error) {
+      deps.agentNames.forget(workspace.id)
+      throw error
+    }
+    if ('status' in launched) {
+      deps.agentNames.forget(workspace.id)
+      return stopped(launched)
+    }
   }
   if (custom) await deps.choices.remember(trustScope(loaded.source, subject.projectId), loaded.file, choicesToKeep(action, deps.defaultAgent(), effective), effective.model)
   if (action.output) {
@@ -241,9 +249,10 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
       startedAt: deps.now()
     })
   }
-  if (created) return { status: 'created', branch, agent: cli, workspace: refOf(workspace) }
+  const asChat = inChat ? { chat: true as const } : {}
+  if (created) return { status: 'created', branch, agent: cli, workspace: refOf(workspace), ...asChat }
   const inWorktree = worktree ? { worktree: { branch: worktree.branch, folder: shownPath(worktree.path, deps.home) } } : {}
-  return { status: 'sent', agent: cli, workspace: refOf(workspace), ...inWorktree }
+  return { status: 'sent', agent: cli, workspace: refOf(workspace), ...inWorktree, ...asChat }
 }
 
 function worktreeSection({ repo, branch, path: folder }: { repo: string; branch: string; path: string }): string {
@@ -288,11 +297,16 @@ function trusted(deps: ActionDeps, subject: Subject, loaded: LoadedAction): bool
   return deps.trust.trusted(trustScope(loaded.source, subject.projectId), loaded.file, loaded.hash)
 }
 
-function promptOf(action: ActionDef, effective: Effective, values: Variables): string {
+function promptOf(deps: ActionDeps, action: ActionDef, effective: Effective, values: Variables): string {
   const all = { ...values, ...inputVariables(effective.inputs) }
   const asked = [render(action.body, all), effective.extra].filter(Boolean).join('\n\n')
   const body = action.output ? `${asked}\n\n${render(outputContract(action.output), all)}` : asked
-  return effective.cli === 'claude' && effective.agentName ? `${claudeAgentLine(effective.agentName)}\n\n${body}` : body
+  const { cli, agentName } = effective
+  if (!agentName) return body
+  if (cli === 'claude') return `${claudeAgentLine(agentName)}\n\n${body}`
+  // A chat can't be started with a custom agent, so the prompt asks for it.
+  if (cli === 'copilot' && deps.chat) return `${copilotChatAgentLine(agentName)}\n\n${body}`
+  return body
 }
 
 function tooLong(deps: ActionDeps, prompt: string): boolean {

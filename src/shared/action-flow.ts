@@ -149,11 +149,13 @@ export function actionNotice(title: string, result: ActionResult): StartNotice {
     case 'refused':
       return 'workspace' in result ? { tone: result.tone, text: result.message, show: result.workspace } : { tone: result.tone, text: result.message }
     case 'created':
-      return { tone: 'success', text: `${result.branch} is open, and ${result.agent} is starting "${title}".`, show: result.workspace }
-    case 'sent':
+      return { tone: 'success', text: `${result.branch} is open, and ${result.agent} is starting "${title}"${result.chat ? ' in a chat' : ''}.`, show: result.workspace }
+    case 'sent': {
+      const tab = result.chat ? 'a new chat' : 'a new tab'
       return result.worktree
-        ? { tone: 'success', text: `${result.agent} is starting "${title}" in a new tab of ${result.workspace.name}, on ${result.worktree.branch} in ${result.worktree.folder}.`, show: result.workspace }
-        : { tone: 'success', text: `${result.agent} is starting "${title}" in ${result.workspace.name}.`, show: result.workspace }
+        ? { tone: 'success', text: `${result.agent} is starting "${title}" in ${tab} of ${result.workspace.name}, on ${result.worktree.branch} in ${result.worktree.folder}.`, show: result.workspace }
+        : { tone: 'success', text: `${result.agent} is starting "${title}" in ${result.chat ? 'a new chat of ' : ''}${result.workspace.name}.`, show: result.workspace }
+    }
   }
 }
 

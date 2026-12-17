@@ -59,3 +59,7 @@ function quoted(text: string): string {
 export function claudeAgentLine(name: string): string {
   return `Use the ${name} subagent for this task.`
 }
+
+export function copilotChatAgentLine(name: string): string {
+  return `Hand this task to the ${name} custom agent with your task tool, and let it do the work.`
+}

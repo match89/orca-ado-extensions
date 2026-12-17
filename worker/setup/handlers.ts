@@ -1,3 +1,4 @@
+import type { ChatLaunch } from '../actions/chat-launch'
 import * as path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { ActionSource } from '../../src/shared/actions'
@@ -7,7 +8,7 @@ import { messageOf } from '../../src/shared/messages'
 import type { ActionFileRow, ActionFileText, ActionFilesDraft, ProjectTarget, SetupOverview, SetupRunInput, WriteActionFileInput } from '../../src/shared/setup'
 import type { StartRefused } from '../../src/shared/work'
 import type { AdoHttp } from '../ado/http'
-import { claudeAgentLine, type AgentNames } from '../actions/agent-name'
+import { claudeAgentLine, copilotChatAgentLine, type AgentNames } from '../actions/agent-name'
 import {
   hashOf,
   MAX_ACTION_BYTES,
@@ -71,6 +72,8 @@ export interface SetupDeps {
   platform: string
   now: () => number
   log: (message: string) => void
+  /** Opens the agent as an Orca chat; null when the orca CLI wasn't found. */
+  chat: ChatLaunch | null
 }
 
 interface HostProject { id: string; name: string; hostId: string | null; path: string; hidden?: boolean }
@@ -168,7 +171,8 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
   const asked = setupPrompt({ project: project.name, changesOnly, instructions: instructions !== null })
   const contract = render(outputContract('actionFiles'), { contextDir, outputFile: `${contextDir}/${OUTPUT_FILE}` })
   const body = `${asked}\n\n${contract}`
-  const prompt = agent.cli === 'claude' && agent.name ? `${claudeAgentLine(agent.name)}\n\n${body}` : body
+  const agentLine = !agent.name ? null : agent.cli === 'claude' ? claudeAgentLine(agent.name) : agent.cli === 'copilot' && deps.chat ? copilotChatAgentLine(agent.name) : null
+  const prompt = agentLine ? `${agentLine}\n\n${body}` : body
   if (Buffer.byteLength(prompt) > (deps.platform === 'win32' ? MAX_WINDOWS_PROMPT_BYTES : MAX_PROMPT_BYTES)) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
 
   try {
@@ -193,15 +197,19 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
     return refuse(contextNotWritten(messageOf(error)), 'danger')
   }
 
-  if (agent.cli === 'copilot' && agent.name) deps.agentNames.expect(checkout.id, 'copilot', { name: agent.name })
-  let terminalId: string
-  try {
-    ;({ terminalId } = await deps.call('agent.launch', { workspaceId: checkout.id, agent: agent.cli, prompt }))
-  } catch (error) {
-    deps.agentNames.forget(checkout.id)
-    return refusedBy(error)
+  const chat = deps.chat ? await deps.chat({ path: checkout.path, agent: agent.cli, prompt, model: null }) : null
+  if (chat && 'failed' in chat) deps.log(`Couldn't open ${agent.cli} as a chat, so it opens in a terminal: ${chat.failed}`)
+  if (chat === null || 'failed' in chat) {
+    if (agent.cli === 'copilot' && agent.name) deps.agentNames.expect(checkout.id, 'copilot', { name: agent.name })
+    let terminalId: string
+    try {
+      ;({ terminalId } = await deps.call('agent.launch', { workspaceId: checkout.id, agent: agent.cli, prompt }))
+    } catch (error) {
+      deps.agentNames.forget(checkout.id)
+      return refusedBy(error)
+    }
+    deps.call('terminal.focus', { terminalId }).catch(() => undefined)
   }
-  deps.call('terminal.focus', { terminalId }).catch(() => undefined)
   const target: ProjectTarget = { kind: 'project', org, projectId: project.id }
   await deps.handbacks.record({
     target,
@@ -214,7 +222,7 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
     startedAt: deps.now()
   })
   await deps.baselines.set(project.id, inventory.found)
-  return { status: 'sent', agent: agent.cli, workspace: refOf(checkout) }
+  return { status: 'sent', agent: agent.cli, workspace: refOf(checkout), ...(chat && 'opened' in chat && chat.opened === 'chat' ? { chat: true as const } : {}) }
 }
 
 async function fileText(deps: SetupDeps, org: string, projectId: string, source: ActionSource, file: string): Promise<ActionFileText> {

@@ -16,7 +16,8 @@ import type { WorkspaceEntry } from '../workspace/focused'
 import { createLinkStore } from '../workspace/links'
 import { createPendingLinks } from '../workspace/pending'
 import type { AdoRemote } from '../workspace/remotes'
-import { createAgentNames } from './agent-name'
+import { copilotChatAgentLine, createAgentNames } from './agent-name'
+import { createChatLaunch, type ChatRequest } from './chat-launch'
 import { createActionChoices } from './customize'
 import { createActionTrust } from './catalog'
 import { worktreeFolderName, type GitRun } from './folder-worktree'
@@ -170,7 +171,7 @@ function detailsOf(over: Partial<WorkItemSummary> = {}): WorkItemDetails {
 
 /** The worktree an action makes next to the web-main checkout for a branch. */
 function worktreeOf(main: WorkspaceEntry, branch: string): string {
-  return path.join(path.dirname(main.path), worktreeFolderName(main.path, branch))
+  return path.join(path.dirname(main.path), worktreeFolderName('web-app', branch))
 }
 
 const IN_MAIN = { id: 'web-main', name: 'web-main' }
@@ -304,6 +305,7 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     projects: { linkOf: async () => null, foldersOf: async () => [] },
     folders: { fs, uid: process.getuid?.() ?? 0, topLevel: async folder => folder, hasHead: async () => true, remotes: async () => [] },
     git,
+    chat: null,
     ...over
   }
   const w = await mountWorker({ default: orca => registerActionHandlers(orca, deps, new Map()) })
@@ -448,11 +450,11 @@ test('a pull request action opens a new tab with a git worktree on the source br
 
     const preview = await w.request('actions.preview', { target: PR_TARGET, key: action.key })
     assert.ok(!('status' in preview))
-    assert.equal(preview.place, `New tab in web-main, on ${SOURCE} of web-app in a worktree next to web-main (from origin/${SOURCE} when new)`)
+    assert.equal(preview.place, `New tab in web-main, on ${SOURCE} of web-app in the worktree ${path.basename(path.dirname(main.path))}/web-app.feature-77-faster-search (from origin/${SOURCE} when new)`)
     assert.equal(preview.prompt, `Review !77 (${SOURCE} into main). Context: .orca-ado/context/review-pr-pr-77.`)
 
     const result = await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash, trust: true })
-    const worktree = path.join(path.dirname(main.path), 'web-main.feature-77-faster-search')
+    const worktree = worktreeOf(main, SOURCE)
     assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: { id: 'web-main', name: 'web-main' }, worktree: { branch: SOURCE, folder: worktree } })
     assert.deepEqual(
       gitCalls.map(call => call.args.join(' ')),
@@ -585,6 +587,61 @@ test('a run on the default branch gets a fix branch from it, with the failed log
     assert.match(logs, /line 500/)
     assert.ok(!/line 300\b|\u001b/.test(logs), 'only the plain tail is kept')
   }))
+
+test('with the orca CLI, an action opens as a chat in place of a terminal, and a custom agent is asked for in the prompt', async () => {
+  const asked: ChatRequest[] = []
+  const copilotFix = RUN_FIX.replace('context: [run, failedLogs]', 'context: [run]\nagent:\n  cli: copilot\n  name: fixer')
+  await setup(
+    async ({ w, main, methods, agentNames }) => {
+      await writeAction(main, 'fix-run', copilotFix)
+      const [action] = ((await w.request('actions.list', { target: RUN_TARGET })) as ActionList).actions
+      const preview = (await w.request('actions.preview', { target: RUN_TARGET, key: action.key })) as ActionPreview
+      assert.equal(preview.prompt, `${copilotChatAgentLine('fixer')}\n\nFix Web App CI 20261211.3 on ${FIX_BRANCH}.`)
+      const result = await w.request('actions.run', { target: RUN_TARGET, key: action.key, hash: action.hash, trust: true })
+      assert.deepEqual(result, { status: 'sent', agent: 'copilot', workspace: IN_MAIN, worktree: { branch: FIX_BRANCH, folder: worktreeOf(main, FIX_BRANCH) }, chat: true })
+      assert.deepEqual(methods(), [], 'no terminal is started')
+      assert.equal(asked.length, 1)
+      assert.equal(asked[0].path, main.path)
+      assert.ok(asked[0].prompt.startsWith(preview.prompt), asked[0].prompt)
+      assert.equal(agentNames.commandFor({ agent: 'copilot', workspaceId: 'web-main', command: 'copilot' }), null, 'no terminal flags are waiting')
+    },
+    undefined,
+    {
+      chat: async request => {
+        asked.push(request)
+        return { opened: 'chat' }
+      }
+    }
+  )
+  const logged: string[] = []
+  await setup(
+    async ({ w, main, methods, agentNames }) => {
+      await writeAction(main, 'fix-run', copilotFix)
+      const [action] = ((await w.request('actions.list', { target: RUN_TARGET })) as ActionList).actions
+      const result = await w.request('actions.run', { target: RUN_TARGET, key: action.key, hash: action.hash, trust: true })
+      assert.equal((result as { chat?: true }).chat, undefined)
+      assert.deepEqual(methods(), ['agent.launch', 'terminal.focus'], 'a refused chat falls back to a terminal')
+      assert.equal(agentNames.commandFor({ agent: 'copilot', workspaceId: 'web-main', command: 'copilot' }), `copilot --agent fixer --add-dir '${worktreeOf(main, FIX_BRANCH)}'`)
+      assert.ok(logged.some(line => line.includes('no chat here')))
+    },
+    undefined,
+    { chat: async () => ({ failed: 'no chat here' }), log: line => void logged.push(line) }
+  )
+})
+
+test('the chat launch passes values as --flag=value and reads what Orca opened', async () => {
+  const seen: string[][] = []
+  const reply = (stdout: string, code = 0) => async (args: string[]) => {
+    seen.push(args)
+    return { code, stdout, stderr: code ? 'boom\n' : '' }
+  }
+  const request = { path: '/work', agent: 'copilot', prompt: '-starts with a dash', model: 'gpt-5' }
+  assert.deepEqual(await createChatLaunch(reply('{"ok":true,"result":{"outcome":{"kind":"structured"}}}'))(request), { opened: 'chat' })
+  assert.deepEqual(seen[0], ['agent', 'launch', '--agent=copilot', '--worktree=path:/work', '--surface=chat', '--prompt=-starts with a dash', '--model=gpt-5', '--focus', '--json'])
+  assert.deepEqual(await createChatLaunch(reply('{"ok":true,"result":{"outcome":{"kind":"terminal"}}}'))(request), { opened: 'terminal' })
+  assert.deepEqual(await createChatLaunch(reply('{"ok":false,"error":{"message":"selector_not_found"}}'))(request), { failed: 'selector_not_found' })
+  assert.deepEqual(await createChatLaunch(reply('', 1))(request), { failed: 'boom' })
+})
 
 test('run actions follow the result filter and use the run branch off the default one', async () => {
   await setup(
@@ -810,7 +867,7 @@ test('a run fix branch can be renamed, a pull request source branch cannot', () 
     assert.deepEqual(await w.request('actions.run', { target: PR_TARGET, key: review.key, hash: review.hash, trust: true, custom: { branch: 'other' } }), { status: 'refused', message: ACTION_BRANCH_FIXED, tone: 'warning' })
   }))
 
-test("a run whose repository is only a clone in the linked folder offers that folder's actions, and works in a worktree next to the clone from a new tab of that folder", async () => {
+test("a run whose repository is only a clone in the linked folder offers that folder's actions, and works in a worktree inside that folder from a new tab of it", async () => {
   let linked = ''
   let clone = ''
   const calls: { method: string; params: unknown }[] = []
@@ -827,9 +884,9 @@ test("a run whose repository is only a clone in the linked folder offers that fo
       const listedRun: ActionList = await w.request('actions.list', { target: RUN_TARGET })
       assert.deepEqual(listedRun.actions.map(each => [each.key, each.blocked]), [['project:fix-run', null]])
       const preview = (await w.request('actions.preview', { target: RUN_TARGET, key: 'project:fix-run' })) as ActionPreview
-      assert.equal(preview.place, `New tab in work, on ${FIX_BRANCH} of web-app in a worktree next to web-clone (from origin/main when new)`)
+      assert.equal(preview.place, `New tab in work, on ${FIX_BRANCH} of web-app in the worktree work/web-app.fix-web-app-ci-20261211.3 (from origin/main when new)`)
       const result = await w.request('actions.run', { target: RUN_TARGET, key: 'project:fix-run', hash: preview.hash, trust: true })
-      const worktree = path.join(linked, worktreeFolderName(clone, FIX_BRANCH))
+      const worktree = path.join(linked, worktreeFolderName('web-app', FIX_BRANCH))
       assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: { id: 'work-ws', name: 'work' }, worktree: { branch: FIX_BRANCH, folder: worktree } })
       assert.ok(gitCalls.every(call => call.folder === clone), 'the worktree comes from the clone')
       assert.deepEqual(gitCalls.at(-1)?.args, ['worktree', 'add', '--no-track', '-b', FIX_BRANCH, worktree, 'origin/main'])

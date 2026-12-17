@@ -13,8 +13,12 @@ export interface WorktreeDeps {
 }
 
 export interface WorktreePlan {
-  /** A checkout of the repository; a new worktree is made next to it. */
+  /** A checkout of the repository, the worktree is made from. */
   clone: string
+  /** The folder a new worktree goes in, as `<repo>.<branch>`. */
+  parent: string
+  /** The repository's name, for the folder name. */
+  repo: string
   /** The branch to work on. */
   name: string
   /** Where the branch starts when it's new, such as `origin/main`. */
@@ -42,19 +46,22 @@ export function worktreesOf(porcelain: string): { path: string; branch: string |
   return found
 }
 
-export function worktreeFolderName(clone: string, branch: string): string {
-  const slug = branch.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'work'
-  return `${path.basename(clone)}.${slug}`
+export function worktreeFolderName(repo: string, branch: string): string {
+  return `${slugOf(repo, 'repo')}.${slugOf(branch, 'work')}`
+}
+
+function slugOf(text: string, fallback: string): string {
+  return text.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || fallback
 }
 
 /**
- * A plain git worktree on `name` next to the clone, not added to Orca: the one already on that
- * branch, or a new one made from the local branch or, failing that, from `baseBranch`.
+ * A plain git worktree on `name` in `parent`, not added to Orca: the one already on that branch,
+ * or a new one made from the local branch or, failing that, from `baseBranch`.
  */
 export async function ensureWorktree(deps: WorktreeDeps, plan: WorktreePlan): Promise<Worktree | StartRefused> {
   const { git } = deps
   if (!git) return refuse(NO_GIT_WORKTREE, 'danger')
-  const { clone, name, baseBranch } = plan
+  const { clone, parent, repo, name, baseBranch } = plan
   if (name === '' || name.startsWith('-')) return refuse(worktreeNotMade(name, 'that is not a branch name'), 'danger')
   const exists = async (folder: string) => (await deps.fs.lstat(folder).catch(() => null)) !== null
   const listed = await git(clone, ['worktree', 'list', '--porcelain'])
@@ -64,7 +71,7 @@ export async function ensureWorktree(deps: WorktreeDeps, plan: WorktreePlan): Pr
   if (on && (await exists(on.path))) return { path: on.path, made: false }
   if (on) await git(clone, ['worktree', 'prune'])
 
-  const first = path.join(path.dirname(clone), worktreeFolderName(clone, name))
+  const first = path.join(parent, worktreeFolderName(repo, name))
   let target: string | null = null
   for (let suffix = 1; suffix <= MAX_SUFFIX && target === null; suffix += 1) {
     const candidate = suffix === 1 ? first : `${first}-${suffix}`
