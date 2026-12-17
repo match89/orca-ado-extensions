@@ -306,6 +306,7 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     folders: { fs, uid: process.getuid?.() ?? 0, topLevel: async folder => folder, hasHead: async () => true, remotes: async () => [] },
     git,
     chat: null,
+    models: null,
     ...over
   }
   const w = await mountWorker({ default: orca => registerActionHandlers(orca, deps, new Map()) })
@@ -637,9 +638,11 @@ test('the chat launch passes values as --flag=value and reads what Orca opened',
     seen.push(args)
     return { code, stdout, stderr: code ? 'boom\n' : '' }
   }
-  const request = { path: '/work', agent: 'copilot', prompt: '-starts with a dash', model: 'gpt-5' }
+  const request = { path: '/work', agent: 'copilot', prompt: '-starts with a dash', model: 'gpt-5', effort: 'high' }
   assert.deepEqual(await createChatLaunch(reply('{"ok":true,"result":{"outcome":{"kind":"structured"}}}'))(request), { opened: 'chat' })
-  assert.deepEqual(seen[0], ['agent', 'launch', '--agent=copilot', '--worktree=path:/work', '--surface=chat', '--prompt=-starts with a dash', '--model=gpt-5', '--focus', '--json'])
+  assert.deepEqual(seen[0], ['agent', 'launch', '--agent=copilot', '--worktree=path:/work', '--surface=chat', '--prompt=-starts with a dash', '--model=gpt-5', '--effort=high', '--focus', '--json'])
+  await createChatLaunch(reply('{"ok":true,"result":{"outcome":{"kind":"structured"}}}'))({ ...request, model: null })
+  assert.ok(!seen[1]?.some(arg => arg.startsWith('--effort')), 'Orca takes an effort only with a model')
   assert.deepEqual(await createChatLaunch(reply('{"ok":true,"result":{"outcome":{"kind":"terminal"}}}'))(request), { opened: 'terminal' })
   assert.deepEqual(await createChatLaunch(reply('{"ok":false,"error":{"message":"selector_not_found"}}'))(request), { failed: 'selector_not_found' })
   assert.deepEqual(await createChatLaunch(reply('', 1))(request), { failed: 'boom' })
@@ -797,7 +800,7 @@ test('Customize sets inputs, model, extra text and the new branch; the choices a
     const plain = (await w.request('actions.preview', { target: TARGET, key: custom.key })) as ActionPreview
     assert.deepEqual(
       [plain.customize.cli, plain.customize.model, plain.customize.inputs, plain.customize.missing, plain.customize.branch, plain.customize.workspaces, plain.customize.models],
-      ['copilot', null, { scope: '', depth: 'quick' }, ['scope'], BRANCH, ['newBranch', 'current'], ['gpt-5']]
+      ['copilot', null, { scope: '', depth: 'quick' }, ['scope'], BRANCH, ['newBranch', 'current'], [{ id: 'gpt-5', label: 'gpt-5', description: '', efforts: [], defaultEffort: null }]]
     )
 
     const choices = { model: 'gpt-5', inputs: { scope: 'the search box', depth: 'deep' }, extra: 'Keep it small.', branch: 'feature/1204-custom' }
@@ -851,6 +854,44 @@ test('Customize sets inputs, model, extra text and the new branch; the choices a
     assert.equal((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt, 'Do exactly this.', 'an edited prompt is sent as it is')
     assert.equal(agentNames.commandFor({ agent: 'copilot', workspaceId: launched.workspaceId, command: 'copilot' }), 'copilot --model gpt-5', 'the remembered model applies')
   }))
+
+test("Customize lists the CLI's models with their reasoning levels, and a level reaches the agent only with its model", () => {
+  const opus = { id: 'claude-opus-5.5', label: 'Claude Opus 5.5', description: 'Deep work', efforts: [{ value: 'low', label: 'Low', description: '' }, { value: 'high', label: 'High', description: '' }], defaultEffort: 'high' }
+  const asked: string[] = []
+  const models = {
+    of: async (cli: string) => {
+      asked.push(cli)
+      return [opus]
+    },
+    forget: () => void asked.push('forget')
+  }
+  return setup(
+    async ({ w, calls, main, agentNames }) => {
+      await fs.writeFile(path.join(main.path, '.github/ado-actions/custom.md'), CUSTOM)
+      const custom = ((await w.request('actions.list', { target: TARGET, fresh: true })) as ActionList).actions.find(button => button.key === 'project:custom')
+      assert.ok(custom)
+      assert.equal(asked[0], 'forget', 'Reload reads the model lists again')
+      const plain = (await w.request('actions.preview', { target: TARGET, key: custom.key })) as ActionPreview
+      assert.deepEqual(plain.customize.models, [opus, { id: 'gpt-5', label: 'gpt-5', description: '', efforts: [], defaultEffort: null }], 'the catalog first, then suggested ids')
+      assert.equal(plain.customize.effort, null)
+      const bare = (await w.request('actions.preview', { target: TARGET, key: custom.key, custom: { effort: 'high' } })) as ActionPreview
+      assert.equal(bare.customize.effort, null, "without a model the CLI's own level applies")
+
+      const leftover = (await w.request('actions.preview', { target: TARGET, key: custom.key, custom: { model: 'claude-opus-5.5', effort: 'max' } })) as ActionPreview
+      assert.equal(leftover.customize.effort, null, "a level the model doesn't list is dropped")
+
+      const choices = { model: 'claude-opus-5.5', effort: 'low', inputs: { scope: 'the search box' } }
+      const result = await w.request('actions.run', { target: TARGET, key: custom.key, hash: custom.hash, trust: true, custom: choices })
+      assert.equal((result as { status: string }).status, 'created')
+      const launched = calls.find(call => call.method === 'agent.launch')?.params as { workspaceId: string }
+      assert.equal(agentNames.commandFor({ agent: 'copilot', workspaceId: launched.workspaceId, command: 'copilot' }), 'copilot --model claude-opus-5.5 --reasoning-effort low')
+      const again = ((await w.request('actions.list', { target: TARGET })) as ActionList).actions.find(button => button.key === 'project:custom')
+      assert.equal(again?.choices?.effort, 'low', 'the level is remembered with the model')
+    },
+    undefined,
+    { models }
+  )
+})
 
 test('a run fix branch can be renamed, a pull request source branch cannot', () =>
   setup(async ({ w, main, worktrees }) => {

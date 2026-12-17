@@ -37,7 +37,7 @@ export interface InputDef { name: string; title: string; default: string | null;
 interface CommonDef {
   id: string
   title: string
-  agent: { cli: AgentCli | null; name: string | null; model: string | null }
+  agent: { cli: AgentCli | null; name: string | null; model: string | null; effort: string | null }
   inputs: InputDef[]
   confirm: boolean | null
   output: ActionOutput | null
@@ -89,6 +89,8 @@ const INPUT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
 const INPUT_KEYS = new Set(['title', 'default', 'options', 'required'])
 /** A model name as the CLIs take it, such as gpt-5 or claude-sonnet-4.5. */
 export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}$/
+/** A reasoning effort as the CLIs take it, such as low, high or xhigh. */
+export const EFFORT_NAME = /^[a-z][a-z0-9-]{0,19}$/
 // Each output is shown and published from one view: a pull request draft from the work item, a review from the pull request.
 const OUTPUT_ON: Record<ActionOutput, ActionOn> = { pullRequestDraft: 'workItem', reviewComments: 'pullRequest' }
 const CLIS: ReadonlySet<string> = new Set<AgentCli>(['copilot', 'claude'])
@@ -245,17 +247,20 @@ function resultsOf(map: YamlMap): RunResult[] | null {
 }
 
 function agentOf(value: Yaml | undefined): CommonDef['agent'] {
-  if (value === undefined || value === null) return { cli: null, name: null, model: null }
+  if (value === undefined || value === null) return { cli: null, name: null, model: null, effort: null }
   const map = mapOf(value, 'agent')
-  const unknown = Object.keys(map).find(key => key !== 'cli' && key !== 'name' && key !== 'model')
-  if (unknown !== undefined) throw new Invalid(`agent.${unknown} isn't known. Use agent.cli, agent.name and agent.model.`)
+  const unknown = Object.keys(map).find(key => key !== 'cli' && key !== 'name' && key !== 'model' && key !== 'effort')
+  if (unknown !== undefined) throw new Invalid(`agent.${unknown} isn't known. Use agent.cli, agent.name, agent.model and agent.effort.`)
   const cli = map.cli === undefined || map.cli === null ? null : text(map.cli, 'agent.cli')
   if (cli !== null && !CLIS.has(cli)) throw new Invalid(`agent.cli must be copilot or claude, not ${quoted(cli)}.`)
   const name = map.name === undefined || map.name === null ? null : text(map.name, 'agent.name')
   if (name !== null && !validAgent(name)) throw new Invalid('agent.name may hold letters, digits, dots, dashes and underscores only.')
   const model = map.model === undefined || map.model === null ? null : text(map.model, 'agent.model')
   if (model !== null && !MODEL_NAME.test(model)) throw new Invalid(`agent.model ${quoted(model)} isn't a model name.`)
-  return { cli: cli as AgentCli | null, name, model }
+  const effort = map.effort === undefined || map.effort === null ? null : text(map.effort, 'agent.effort')
+  if (effort !== null && !EFFORT_NAME.test(effort)) throw new Invalid(`agent.effort ${quoted(effort)} isn't a reasoning effort such as low, medium or high.`)
+  if (effort !== null && model === null) throw new Invalid('agent.effort needs agent.model: the effort is for that model.')
+  return { cli: cli as AgentCli | null, name, model, effort }
 }
 
 function inputsOf(value: Yaml | undefined): InputDef[] {
@@ -356,7 +361,7 @@ export function formatReference(): string {
 
 An action is a Markdown file named \`<id>.md\` (letters, digits, dots, dashes, underscores). It starts with front matter between --- lines, in a small part of YAML: keys, indented keys, lists as [a, b] or "- a" lines, quoted text, true and false, and # comments. Unknown keys are errors. Everything after the front matter is the prompt.
 
-Keys: title (required, at most ${MAX_TITLE_CHARS} characters, the button's label), on (required: ${ON_NAMES}), workspace (required), when (filters; all must match), agent (cli: copilot or claude; name: a custom agent of that CLI; model: a model name such as gpt-5, passed with --model), inputs (values the user can give before a run, each an indented key with optional title, default, options and required: true; used in the prompt as {{input.<name>}}), context (files written for the agent), output (a draft handed back for the user to publish), confirm (true shows the prompt every time), repos (work item actions only: repository name patterns the work also needs; each matching repository in Orca gets a worktree on the same branch, and the agent is told where).
+Keys: title (required, at most ${MAX_TITLE_CHARS} characters, the button's label), on (required: ${ON_NAMES}), workspace (required), when (filters; all must match), agent (cli: copilot or claude; name: a custom agent of that CLI; model: a model name such as gpt-5, passed with --model; effort: the model's reasoning effort, such as low, medium or high, which needs model), inputs (values the user can give before a run, each an indented key with optional title, default, options and required: true; used in the prompt as {{input.<name>}}), context (files written for the agent), output (a draft handed back for the user to publish), confirm (true shows the prompt every time), repos (work item actions only: repository name patterns the work also needs; each matching repository in Orca gets a worktree on the same branch, and the agent is told where).
 
 Patterns compare without case; * stands for any text and ? for one character. Workspaces: newBranch makes or reuses the work item's branch; prSource works on the pull request's source branch; runBranch works on the run's branch, or a new fix branch when the run built the default branch; artifactBranch does the same for the branch of a release's primary build artifact; sourceBranch, for failed tests, works where runBranch or artifactBranch would for the run or release they failed in; current needs an existing workspace.
 

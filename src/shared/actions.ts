@@ -26,6 +26,8 @@ export interface ActionInputDef { name: string; title: string; default: string |
 export interface ActionChoices {
   cli?: string
   model?: string | null
+  /** The reasoning effort, such as high; needs a model. */
+  effort?: string | null
   agentName?: string | null
   inputs?: Record<string, string>
   workspace?: ActionWorkspace
@@ -38,22 +40,33 @@ export interface ActionCustom extends ActionChoices {
   prompt?: string
 }
 
+/** A model the CLI can use, from Orca's catalog; `efforts` is empty when its levels aren't known. */
+export interface ModelOption {
+  id: string
+  label: string
+  description: string
+  efforts: { value: string; label: string; description: string }[]
+  defaultEffort: string | null
+}
+
 /** The values a run would use, and what Customize offers. */
 export interface ActionCustomize {
   cli: string
   model: string | null
+  effort: string | null
   agentName: string | null
   inputs: Record<string, string>
   workspace: ActionWorkspace
   /** The new branch the run would make; null when it reuses a workspace or a branch it can't rename. */
   branch: string | null
   /** The action file's own values, for "Use the file's values". */
-  file: { cli: string; model: string | null; agentName: string | null; inputs: Record<string, string>; workspace: ActionWorkspace }
+  file: { cli: string; model: string | null; effort: string | null; agentName: string | null; inputs: Record<string, string>; workspace: ActionWorkspace }
   inputDefs: ActionInputDef[]
   /** Inputs marked required that have no value yet. */
   missing: string[]
   clis: string[]
-  models: string[]
+  /** Orca's models for the CLI, then the ones used before or suggested in the settings. */
+  models: ModelOption[]
   workspaces: ActionWorkspace[]
   /** Custom agents found per CLI, in the project and the user's home. */
   agents: Record<string, string[]>
@@ -115,6 +128,7 @@ export function choicesText(choices: ActionChoices | undefined): string {
   const parts = [
     choices.cli !== undefined ? `CLI ${choices.cli}` : '',
     choices.model !== undefined ? (choices.model === null ? 'no model' : `model ${choices.model}`) : '',
+    choices.effort ? `reasoning ${choices.effort}` : '',
     choices.agentName !== undefined ? (choices.agentName === null ? 'no custom agent' : `agent ${choices.agentName}`) : '',
     choices.workspace !== undefined ? `workspace ${choices.workspace}` : '',
     ...Object.entries(choices.inputs ?? {}).map(([name, value]) => `${name}: ${value.length > 40 ? `${value.slice(0, 39)}…` : value}`)

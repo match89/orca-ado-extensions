@@ -5,7 +5,7 @@ import { actionCustomBad } from '../messages'
 import { validAgent } from '../workspace/command'
 import { validRef } from '../workspace/arm'
 import type { ActionFs } from './catalog'
-import { MAX_INPUT_CHARS, MODEL_NAME, workspacesOf, type ActionDef } from './definition'
+import { EFFORT_NAME, MAX_INPUT_CHARS, MODEL_NAME, workspacesOf, type ActionDef } from './definition'
 
 export const ACTION_CHOICES_KEY = 'actionChoices'
 export const MAX_EXTRA_CHARS = 20_000
@@ -17,6 +17,7 @@ const MAX_AGENTS = 100
 export interface Effective {
   cli: string
   model: string | null
+  effort: string | null
   agentName: string | null
   inputs: Record<string, string>
   workspace: ActionWorkspace
@@ -25,7 +26,7 @@ export interface Effective {
   prompt: string | null
 }
 
-export interface FileValues { cli: string; model: string | null; agentName: string | null; inputs: Record<string, string>; workspace: ActionWorkspace }
+export interface FileValues { cli: string; model: string | null; effort: string | null; agentName: string | null; inputs: Record<string, string>; workspace: ActionWorkspace }
 
 export interface ActionChoiceStore {
   get(scope: string, file: string): ActionChoices | null
@@ -65,6 +66,7 @@ export function fileValues(action: ActionDef, defaultAgent: string): FileValues 
   return {
     cli: action.agent.cli ?? defaultAgent,
     model: action.agent.model,
+    effort: action.agent.effort,
     agentName: action.agent.name,
     inputs: Object.fromEntries(action.inputs.map(input => [input.name, input.default ?? ''])),
     workspace: action.workspace
@@ -90,9 +92,12 @@ export function effectiveOf(action: ActionDef, defaultAgent: string, stored: Act
   const prompt = custom?.prompt ?? null
   if (prompt !== null && (typeof prompt !== 'string' || prompt.trim() === '')) return bad('the prompt is empty.')
   const pick = <K extends keyof ActionChoices>(key: K): ActionChoices[K] | undefined => (key in given ? given[key] : key in remembered ? remembered[key] : undefined)
+  const model = pick('model') === undefined ? file.model : (pick('model') as string | null)
   return {
     cli: pick('cli') ?? file.cli,
-    model: pick('model') === undefined ? file.model : (pick('model') as string | null),
+    model,
+    // A new model drops the effort of the old one unless an effort is given with it.
+    effort: model === null ? null : pick('effort') !== undefined ? (pick('effort') as string | null) : pick('model') === undefined ? file.effort : null,
     agentName: pick('agentName') === undefined ? file.agentName : (pick('agentName') as string | null),
     inputs: { ...file.inputs, ...remembered.inputs, ...given.inputs },
     workspace: pick('workspace') ?? file.workspace,
@@ -125,6 +130,10 @@ function choicesOf(action: ActionDef, raw: ActionChoices): ActionChoices | { pro
     if (raw.model !== null && (typeof raw.model !== 'string' || !MODEL_NAME.test(raw.model))) return bad(`${JSON.stringify(raw.model)} isn't a model name.`)
     choices.model = raw.model
   }
+  if (raw.effort !== undefined) {
+    if (raw.effort !== null && (typeof raw.effort !== 'string' || !EFFORT_NAME.test(raw.effort))) return bad(`${JSON.stringify(raw.effort)} isn't a reasoning effort.`)
+    choices.effort = raw.effort
+  }
   if (raw.agentName !== undefined) {
     if (raw.agentName !== null && (typeof raw.agentName !== 'string' || !validAgent(raw.agentName))) return bad('a custom agent name may hold letters, digits, dots, dashes and underscores only.')
     choices.agentName = raw.agentName
@@ -152,6 +161,9 @@ function differing(file: FileValues, chosen: ActionChoices): ActionChoices {
   const kept: ActionChoices = {}
   if (chosen.cli !== undefined && chosen.cli !== file.cli) kept.cli = chosen.cli
   if (chosen.model !== undefined && chosen.model !== file.model) kept.model = chosen.model
+  // A remembered model without an effort already means the model's own level.
+  const effortKept = chosen.effort === null ? file.effort !== null && kept.model === undefined : chosen.effort !== file.effort || kept.model !== undefined
+  if (chosen.effort !== undefined && effortKept) kept.effort = chosen.effort
   if (chosen.agentName !== undefined && chosen.agentName !== file.agentName) kept.agentName = chosen.agentName
   if (chosen.workspace !== undefined && chosen.workspace !== file.workspace) kept.workspace = chosen.workspace
   const inputs = Object.entries(chosen.inputs ?? {}).filter(([name, value]) => value !== (file.inputs[name] ?? ''))

@@ -1,4 +1,4 @@
-import { choicesText, type ActionButton, type ActionCustom, type ActionCustomize, type ActionPreview, type ActionProblem, type ActionResult, type ActionWorkspace } from './actions'
+import { choicesText, type ActionButton, type ActionCustom, type ActionCustomize, type ActionPreview, type ActionProblem, type ActionResult, type ActionWorkspace, type ModelOption } from './actions'
 import type { StartNotice } from './start-flow'
 
 export const ACTION_LABELS = {
@@ -19,7 +19,12 @@ export const ACTION_LABELS = {
   hideCustomize: 'Hide Customize',
   cli: 'CLI',
   model: 'Model',
-  modelHint: "Empty uses the CLI's own model.",
+  modelDefault: "The CLI's default",
+  modelOther: 'Other…',
+  modelTyped: 'Model id',
+  modelTypedHint: "A model id the CLI takes. Empty uses the CLI's own model.",
+  effort: 'Reasoning',
+  effortDefault: (level: string | null) => (level ? `The model's default (${level})` : "The model's default"),
   agentName: 'Custom agent',
   agentHint: 'Empty runs the CLI without a custom agent.',
   workspace: 'Workspace',
@@ -48,6 +53,9 @@ export const WORKSPACE_LABELS: Record<ActionWorkspace, string> = {
 export interface ActionDraft {
   cli: string
   model: string
+  /** True after Other…: the model is typed in, not picked. */
+  modelTyped: boolean
+  effort: string
   agentName: string
   inputs: Record<string, string>
   workspace: ActionWorkspace
@@ -63,6 +71,8 @@ export function draftOf(preview: ActionPreview, kept: ActionDraft | null = null)
   return {
     cli: customize.cli,
     model: customize.model ?? '',
+    modelTyped: kept?.modelTyped ?? false,
+    effort: customize.effort ?? '',
     agentName: customize.agentName ?? '',
     inputs: { ...customize.inputs },
     workspace: customize.workspace,
@@ -74,12 +84,53 @@ export function draftOf(preview: ActionPreview, kept: ActionDraft | null = null)
 }
 
 export type DraftChange =
-  | { field: 'cli' | 'model' | 'agentName' | 'workspace' | 'branch' | 'extra' | 'prompt'; value: string }
+  | { field: 'cli' | 'model' | 'effort' | 'agentName' | 'workspace' | 'branch' | 'extra' | 'prompt'; value: string }
   | { field: 'input'; name: string; value: string }
+  /** A pick in the model select: a model id, MODEL_DEFAULT or MODEL_OTHER. The form shows other fields after it. */
+  | { field: 'pickModel'; value: string; models: readonly ModelOption[] }
+
+// Select options can't be empty, so the two choices that aren't a model id get values no id takes.
+export const MODEL_DEFAULT = '\u0000default'
+export const MODEL_OTHER = '\u0000other'
+export const EFFORT_DEFAULT = '\u0000default'
+
+export interface FormOption { value: string; label: string }
+
+/** The model select's options: the CLI's default, the known models, then Other…. */
+export function modelOptions(customize: Pick<ActionCustomize, 'models'>, draft: Pick<ActionDraft, 'model' | 'modelTyped'>): FormOption[] {
+  const known = customize.models.map(model => ({ value: model.id, label: model.description ? `${model.label} · ${model.description}` : model.label }))
+  const typed = !draft.modelTyped && draft.model !== '' && !known.some(option => option.value === draft.model) ? [{ value: draft.model, label: draft.model }] : []
+  return [{ value: MODEL_DEFAULT, label: ACTION_LABELS.modelDefault }, ...known, ...typed, { value: MODEL_OTHER, label: ACTION_LABELS.modelOther }]
+}
+
+export function modelPicked(draft: Pick<ActionDraft, 'model' | 'modelTyped'>): string {
+  return draft.modelTyped ? MODEL_OTHER : draft.model === '' ? MODEL_DEFAULT : draft.model
+}
+
+/** The reasoning select's options for the drafted model, or null when its levels aren't known. */
+export function effortOptions(customize: Pick<ActionCustomize, 'models'>, draft: Pick<ActionDraft, 'model'>): FormOption[] | null {
+  const model = customize.models.find(each => each.id === draft.model.trim())
+  if (!model || model.efforts.length === 0) return null
+  return [{ value: EFFORT_DEFAULT, label: ACTION_LABELS.effortDefault(model.defaultEffort) }, ...model.efforts.map(level => ({ value: level.value, label: level.label }))]
+}
+
+/** What the picked reasoning level does, as the catalog says. */
+export function effortHint(customize: Pick<ActionCustomize, 'models'>, draft: Pick<ActionDraft, 'model' | 'effort'>): string | null {
+  const model = customize.models.find(each => each.id === draft.model.trim())
+  const level = model?.efforts.find(each => each.value === (draft.effort || model.defaultEffort))
+  return level?.description || null
+}
 
 /** Types the change into the form in place; editing the prompt marks it as the user's own. */
 export function editDraft(draft: ActionDraft, change: DraftChange): void {
   if (change.field === 'input') draft.inputs[change.name] = change.value
+  else if (change.field === 'pickModel') {
+    draft.modelTyped = change.value === MODEL_OTHER
+    if (change.value !== MODEL_OTHER) draft.model = change.value === MODEL_DEFAULT ? '' : change.value
+    // An effort is for one model; keep it only if the new one has that level.
+    const levels = change.models.find(model => model.id === draft.model)?.efforts ?? []
+    if (!levels.some(level => level.value === draft.effort)) draft.effort = ''
+  } else if (change.field === 'effort') draft.effort = change.value === EFFORT_DEFAULT ? '' : change.value
   else if (change.field === 'prompt') {
     draft.prompt = change.value
     draft.promptEdited = true
@@ -90,7 +141,7 @@ export function editDraft(draft: ActionDraft, change: DraftChange): void {
 /** The form with the action file's own values. */
 export function fileDraftOf(preview: ActionPreview): ActionDraft {
   const { file } = preview.customize
-  return { ...draftOf(preview), cli: file.cli, model: file.model ?? '', agentName: file.agentName ?? '', inputs: { ...file.inputs }, workspace: file.workspace }
+  return { ...draftOf(preview), cli: file.cli, model: file.model ?? '', modelTyped: false, effort: file.effort ?? '', agentName: file.agentName ?? '', inputs: { ...file.inputs }, workspace: file.workspace }
 }
 
 export function customOf(draft: ActionDraft, customize: Pick<ActionCustomize, 'branch'>): ActionCustom {
@@ -99,6 +150,7 @@ export function customOf(draft: ActionDraft, customize: Pick<ActionCustomize, 'b
   return {
     cli: draft.cli.trim(),
     model: draft.model.trim() || null,
+    effort: draft.model.trim() !== '' && draft.effort !== '' ? draft.effort : null,
     agentName: draft.agentName.trim() || null,
     inputs: { ...draft.inputs },
     workspace: draft.workspace,

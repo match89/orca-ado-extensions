@@ -1,5 +1,27 @@
 import { atom, Button, Callout, CodeView, Collapsible, IconButton, Input, plugin, read, Row, Select, set, Stack, Text, Textarea, type OrcaNode } from 'orca'
-import { ACTION_LABELS, actionNotice, agentLine, blockedLines, buttonHint, contextLine, customOf, draftOf, editDraft, fileDraftOf, placeLine, problemLines, problemsTitle, WORKSPACE_LABELS, type ActionDraft, type DraftChange } from '../../shared/action-flow'
+import {
+  ACTION_LABELS,
+  actionNotice,
+  agentLine,
+  blockedLines,
+  buttonHint,
+  contextLine,
+  customOf,
+  draftOf,
+  editDraft,
+  EFFORT_DEFAULT,
+  effortHint,
+  effortOptions,
+  fileDraftOf,
+  modelOptions,
+  modelPicked,
+  placeLine,
+  problemLines,
+  problemsTitle,
+  WORKSPACE_LABELS,
+  type ActionDraft,
+  type DraftChange
+} from '../../shared/action-flow'
 import { targetKey, type ActionButton, type ActionList, type ActionPreview, type ActionTarget, type ActionWorkspace } from '../../shared/actions'
 import { START_LABELS, type StartNotice as Notice } from '../../shared/start-flow'
 import type { WorkspaceRef } from '../../shared/work'
@@ -66,13 +88,13 @@ function loadWhenNew(target: ActionTarget): void {
   })
 }
 
-async function reload(target: ActionTarget): Promise<void> {
+async function reload(target: ActionTarget, fresh = false): Promise<void> {
   const key = slotKeyOf(target)
   const ticket = ++tickets
   asked.set(key, { target: targetKey(target), ticket })
   let listing: Listing
   try {
-    listing = { status: 'ready', listed: await plugin.request('actions.list', { target }) }
+    listing = { status: 'ready', listed: await plugin.request('actions.list', { target, ...(fresh ? { fresh } : {}) }) }
   } catch (error) {
     listing = { status: 'failed', message: messageOf(error) }
   }
@@ -146,6 +168,8 @@ function Customize({ target, shown, draft, disabled }: { target: ActionTarget; s
   const hint = (text: string, known: readonly string[]) => (known.length > 0 ? `${text} ${ACTION_LABELS.known(known)}` : text)
   const options = (values: readonly string[], label: (value: string) => string) => [...new Set(values)].map(value => ({ value, label: label(value) }))
   const agents = customize.agents[draft.cli] ?? []
+  const efforts = draft.modelTyped ? null : effortOptions(customize, draft)
+  const levelHint = effortHint(customize, draft)
   return (
     <Stack gap="xs">
       <Select
@@ -158,10 +182,41 @@ function Customize({ target, shown, draft, disabled }: { target: ActionTarget; s
           void again(target, draft)
         }}
       />
-      <Input label={ACTION_LABELS.model} value={draft.model} disabled={disabled} onChange={value => edit({ field: 'model', value })} />
-      <Text size="sm" muted>
-        {hint(ACTION_LABELS.modelHint, customize.models)}
-      </Text>
+      <Select
+        label={ACTION_LABELS.model}
+        value={modelPicked(draft)}
+        options={modelOptions(customize, draft)}
+        disabled={disabled}
+        onChange={value => {
+          edit({ field: 'pickModel', value, models: customize.models })
+          patch(slotKeyOf(target), { draft: { ...draft } })
+        }}
+      />
+      {draft.modelTyped ? (
+        <>
+          <Input label={ACTION_LABELS.modelTyped} value={draft.model} disabled={disabled} onChange={value => edit({ field: 'model', value })} />
+          <Text size="sm" muted>
+            {ACTION_LABELS.modelTypedHint}
+          </Text>
+        </>
+      ) : null}
+      {efforts ? (
+        <Select
+          label={ACTION_LABELS.effort}
+          value={draft.effort || EFFORT_DEFAULT}
+          options={efforts}
+          disabled={disabled}
+          onChange={value => {
+            edit({ field: 'effort', value })
+            patch(slotKeyOf(target), { draft: { ...draft } })
+          }}
+        />
+      ) : null}
+      {efforts && levelHint ? (
+        <Text size="sm" muted>
+          {levelHint}
+        </Text>
+      ) : null}
       <Input label={ACTION_LABELS.agentName} value={draft.agentName} disabled={disabled} onChange={value => edit({ field: 'agentName', value })} />
       <Text size="sm" muted>
         {hint(ACTION_LABELS.agentHint, agents)}
@@ -307,7 +362,7 @@ export function ActionsSection({ target, disabled = false, asked = false, onCrea
         <Text size="sm" muted>
           {ACTION_LABELS.none}
         </Text>
-        <IconButton icon="refresh" label={ACTION_LABELS.reload} size="xs" variant="ghost" onPress={() => reload(target)} />
+        <IconButton icon="refresh" label={ACTION_LABELS.reload} size="xs" variant="ghost" onPress={() => reload(target, true)} />
       </Row>
     )
   }
@@ -319,7 +374,7 @@ export function ActionsSection({ target, disabled = false, asked = false, onCrea
         <Text size="sm" muted>
           {ACTION_LABELS.heading}
         </Text>
-        <IconButton icon="refresh" label={ACTION_LABELS.reload} size="xs" variant="ghost" disabled={off} onPress={() => reload(target)} />
+        <IconButton icon="refresh" label={ACTION_LABELS.reload} size="xs" variant="ghost" disabled={off} onPress={() => reload(target, true)} />
       </Row>
       {listed.actions.length > 0 ? (
         <Row gap="sm" wrap>

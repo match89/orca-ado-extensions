@@ -74,7 +74,7 @@ declare module 'orca' {
     'work.startWork': { input: { org: string; id: number; board?: { teamId: string; boardId: string }; repo?: RepoPick; also?: string[] }; output: StartWorkResult }
     'work.startAgent': { input: { org: string; id: number }; output: StartAgentResult }
     'work.openWorkspace': { input: { workspaceId: string }; output: { opened: true } }
-    'actions.list': { input: { target: ActionTarget }; output: ActionList }
+    'actions.list': { input: { target: ActionTarget; fresh?: boolean }; output: ActionList }
     'actions.preview': { input: ActionPreviewInput; output: ActionPreview | StartRefused }
     'actions.run': { input: ActionRunInput; output: ActionResult }
     'actions.handbacks': { input: { target: HandbackTarget }; output: Handback[] }

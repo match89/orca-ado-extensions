@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { ACTION_LABELS, draftOf, problemsTitle } from '../shared/action-flow'
+import { ACTION_LABELS, draftOf, MODEL_OTHER, problemsTitle } from '../shared/action-flow'
 import type { ActionButton, ActionCustom, ActionCustomize, ActionList, ActionPreview, ActionResult, ActionRunInput, ActionTarget } from '../shared/actions'
 import type { StartRepos, StartRefused, WorkspaceRef } from '../shared/work'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from './fake-dom'
@@ -16,15 +16,19 @@ const LISTED: ActionList = { actions: [PLAN, REVIEW], problems: [] }
 const CUSTOMIZE: ActionCustomize = {
   cli: 'claude',
   model: null,
+  effort: null,
   agentName: null,
   inputs: { focus: '' },
   workspace: 'newBranch',
   branch: 'feature/4211-add-vehicle-search-filters',
-  file: { cli: 'claude', model: null, agentName: null, inputs: { focus: '' }, workspace: 'newBranch' },
+  file: { cli: 'claude', model: null, effort: null, agentName: null, inputs: { focus: '' }, workspace: 'newBranch' },
   inputDefs: [{ name: 'focus', title: 'Focus', default: null, options: null, required: false }],
   missing: [],
   clis: ['claude', 'copilot'],
-  models: ['gpt-5'],
+  models: [
+    { id: 'gpt-5', label: 'GPT-5', description: 'Powerful', efforts: [{ value: 'low', label: 'low', description: 'Quick.' }, { value: 'high', label: 'high', description: 'Thorough.' }], defaultEffort: 'low' },
+    { id: 'gpt-5-mini', label: 'GPT-5 mini', description: '', efforts: [], defaultEffort: null }
+  ],
   workspaces: ['newBranch', 'current'],
   agents: { copilot: ['reviewer'], claude: [] }
 }
@@ -258,18 +262,19 @@ test('Customize opens the form; edits stay in the form until Update previews the
   await t.actions.customize(PLAN)
   assert.equal(t.actions.state().customizing, true)
   assert.deepEqual(t.calls.custom, [undefined], 'the first preview shows what a plain click would do')
+  t.actions.edit({ field: 'pickModel', value: 'gpt-5', models: CUSTOMIZE.models })
+  t.actions.edit({ field: 'effort', value: 'high' })
   const changed = t.calls.changed
-  t.actions.edit({ field: 'model', value: ' gpt-5 ' })
   t.actions.edit({ field: 'input', name: 'focus', value: 'filters' })
   t.actions.edit({ field: 'extra', value: 'Be brief.' })
   assert.equal(t.calls.changed, changed, 'typing repaints nothing')
   await t.actions.update()
-  const sent = { cli: 'claude', model: 'gpt-5', agentName: null, inputs: { focus: 'filters' }, workspace: 'newBranch', branch: 'feature/4211-add-vehicle-search-filters', extra: 'Be brief.' }
+  const sent = { cli: 'claude', model: 'gpt-5', effort: 'high', agentName: null, inputs: { focus: 'filters' }, workspace: 'newBranch', branch: 'feature/4211-add-vehicle-search-filters', extra: 'Be brief.' }
   assert.deepEqual(t.calls.custom[1], sent)
   assert.equal(t.actions.state().draft?.extra, 'Be brief.', 'a new preview keeps the typed extra text')
   t.actions.edit({ field: 'prompt', value: 'Just this.' })
   await t.actions.run(PREVIEW, true)
-  assert.deepEqual(t.calls.run[0], { target, key: 'review', hash: 'h-review', trust: true, custom: { ...sent, model: null, inputs: { focus: '' }, extra: 'Be brief.', prompt: 'Just this.' } })
+  assert.deepEqual(t.calls.run[0], { target, key: 'review', hash: 'h-review', trust: true, custom: { ...sent, model: null, effort: null, inputs: { focus: '' }, extra: 'Be brief.', prompt: 'Just this.' } })
   assert.equal(t.actions.state().preview, null)
 })
 
@@ -305,12 +310,32 @@ test('the Customize form edits the draft and previews again when the CLI or work
     const { node, calls } = view({ preview: PREVIEW, customizing: true, draft: draftOf(PREVIEW) })
     const control = (act: string) => find(node, each => each.dataset.act === act)!
     for (const act of ['cli', 'model', 'agent', 'workspace', 'branch', 'input-focus', 'extra', 'prompt']) assert.ok(control(act), act)
+    assert.ok(!find(node, each => each.dataset.act === 'effort'), "the CLI's default model has no reasoning levels to pick")
     control('model').value = 'gpt-5'
-    fire(control('model'), 'input')
+    fire(control('model'), 'change')
     control('workspace').value = 'current'
     fire(control('workspace'), 'change')
     fire(named(node, ACTION_LABELS.resetFile), 'click')
-    assert.deepEqual(calls, ['edit model=gpt-5', 'edit workspace=current', 'update', 'reset'])
+    assert.deepEqual(calls, ['edit pickModel=gpt-5', 'edit workspace=current', 'update', 'reset'])
     assert.ok(!find(node, each => each.tagName === 'pre'), 'the prompt is the editable text area')
+  })
+})
+
+test('the model select offers the reasoning levels the model lists, and Other… a typed model id', () => {
+  withFakeDom(() => {
+    const control = (node: ReturnType<typeof view>['node'], act: string) => find(node, each => each.dataset.act === act)
+    const picked = view({ preview: PREVIEW, customizing: true, draft: { ...draftOf(PREVIEW), model: 'gpt-5' } })
+    const effort = control(picked.node, 'effort')!
+    assert.deepEqual(effort.children.map(option => option.text), ["The model's default (low)", 'low', 'high'])
+    effort.value = 'high'
+    fire(effort, 'change')
+    assert.deepEqual(picked.calls, ['edit effort=high'])
+    assert.ok(!control(picked.node, 'model-id'))
+
+    const plain = view({ preview: PREVIEW, customizing: true, draft: { ...draftOf(PREVIEW), model: 'gpt-5-mini' } })
+    assert.ok(!control(plain.node, 'effort'), 'no levels are known for this model')
+    const typed = view({ preview: PREVIEW, customizing: true, draft: { ...draftOf(PREVIEW), model: 'my-model', modelTyped: true } })
+    assert.equal(control(typed.node, 'model')!.value, MODEL_OTHER)
+    assert.equal(control(typed.node, 'model-id')!.value, 'my-model')
   })
 })

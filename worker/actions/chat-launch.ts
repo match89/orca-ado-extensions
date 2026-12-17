@@ -9,6 +9,8 @@ export interface ChatRequest {
   agent: string
   prompt: string
   model: string | null
+  /** The model's reasoning effort; Orca takes it only with a model. */
+  effort?: string | null
 }
 
 /** `chat`: Orca opened a chat tab; `terminal`: Orca chose a terminal itself; `failed`: nothing opened. */
@@ -21,8 +23,9 @@ export type ChatLaunch = (request: ChatRequest) => Promise<ChatOpened>
  * only starts agents in terminals. Values go as `--flag=value`, so text starting with `-` stays text.
  */
 export function createChatLaunch(run: OrcaRun): ChatLaunch {
-  return async ({ path, agent, prompt, model }) => {
-    const args = ['agent', 'launch', `--agent=${agent}`, `--worktree=path:${path}`, '--surface=chat', `--prompt=${prompt}`, ...(model ? [`--model=${model}`] : []), '--focus', '--json']
+  return async ({ path, agent, prompt, model, effort = null }) => {
+    const chosen = model ? [`--model=${model}`, ...(effort ? [`--effort=${effort}`] : [])] : []
+    const args = ['agent', 'launch', `--agent=${agent}`, `--worktree=path:${path}`, '--surface=chat', `--prompt=${prompt}`, ...chosen, '--focus', '--json']
     let result: RunResult
     try {
       result = await run(args)

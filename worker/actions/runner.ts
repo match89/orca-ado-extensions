@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { targetKey, type ActionButton, type ActionCustom, type ActionCustomize, type ActionList, type ActionPreview, type ActionResult, type ActionRunInput, type ActionTarget, type ActionWorkspace } from '../../src/shared/actions'
+import { targetKey, type ActionButton, type ActionCustom, type ActionCustomize, type ActionList, type ActionPreview, type ActionResult, type ActionRunInput, type ActionTarget, type ActionWorkspace, type ModelOption } from '../../src/shared/actions'
 import type { StartRefused } from '../../src/shared/work'
 import { ACTION_BRANCH_FIXED, ACTION_CHANGED, ACTION_GONE, ACTION_MODEL_IGNORED, ACTION_NOT_LISTED, ACTION_PROMPT_TOO_LONG, ACTION_RUNNING, ACTION_UNTRUSTED, actionInputMissing, agentNotFound, BAD_AGENT, contextNotWritten } from '../messages'
 import type { DraftFs } from '../wiki/draft-files'
@@ -18,6 +18,7 @@ import { contextDirOf, contextFileNames, writeContext } from './context'
 import { agentsFound, choicesToKeep, effectiveOf, fileValues, inputVariables, missingInputs, rememberedOf, type ActionChoiceStore, type Effective } from './customize'
 import { render, workspacesOf, type ActionDef, type AgentCli, type Variables } from './definition'
 import { ensureWorktree } from './folder-worktree'
+import type { ModelCatalog } from './model-catalog'
 import { clearOutput, type HandbackFs, type Handbacks } from './handback'
 import { multiRepoContract, outputContract } from './output'
 import { placeText, subjectOf, workspaceBranch, type Subject, type SubjectDeps, type Where } from './subjects'
@@ -36,6 +37,8 @@ export interface ActionDeps extends SubjectDeps {
   choices: ActionChoiceStore
   /** Models offered in Customize besides the recently used ones. */
   modelSuggestions: () => string[]
+  /** Orca's models per CLI; null when the orca CLI wasn't found. */
+  models: ModelCatalog | null
   /** Opens the agent as an Orca chat; null when the orca CLI wasn't found, so agents open in terminals. */
   chat: ChatLaunch | null
 }
@@ -44,7 +47,10 @@ const KNOWN_CLIS = ['copilot', 'claude']
 
 export function registerActionHandlers(orca: OrcaWorkerApi, deps: ActionDeps, starting: Starting): void {
   const running = new Set<string>()
-  orca.panels.handle('actions.list', ({ target }) => listActions(deps, target))
+  orca.panels.handle('actions.list', ({ target, fresh }) => {
+    if (fresh) deps.models?.forget()
+    return listActions(deps, target)
+  })
   orca.panels.handle('actions.preview', ({ target, key, custom }) => previewAction(deps, target, key, custom))
   orca.panels.handle('actions.run', input => {
     const { target } = input
@@ -76,8 +82,10 @@ async function previewAction(deps: ActionDeps, target: ActionTarget, key: string
   const loaded = await findAction(deps, subject, key)
   if (!loaded) return refuse(ACTION_GONE, 'warning')
   const { action } = loaded
-  const effective = effectiveOf(action, deps.defaultAgent(), storedOf(deps, subject, loaded), custom)
-  if ('problem' in effective) return refuse(effective.problem, 'warning')
+  const chosen = effectiveOf(action, deps.defaultAgent(), storedOf(deps, subject, loaded), custom)
+  if ('problem' in chosen) return refuse(chosen.problem, 'warning')
+  const catalog = await catalogOf(deps, chosen.cli)
+  const effective = withKnownEffort(chosen, catalog)
   const where = await subject.where(withWorkspace(action, effective.workspace))
   if ('status' in where) return where
   if (effective.branch !== null && !renamable(where)) return refuse(ACTION_BRANCH_FIXED, 'warning')
@@ -97,17 +105,37 @@ async function previewAction(deps: ActionDeps, target: ActionTarget, key: string
     ...(others.length > 0 ? { also: others } : {}),
     prompt: effective.prompt ?? promptOf(deps, action, effective, subject.variables(action, branch)),
     warning: await agentWarning(deps, subject, effective),
-    customize: await customizeOf(deps, subject, action, effective, where)
+    customize: await customizeOf(deps, subject, action, effective, where, catalog)
   }
 }
 
-async function customizeOf(deps: ActionDeps, subject: Subject, action: ActionDef, effective: Effective, where: Exclude<Where, StartRefused>): Promise<ActionCustomize> {
+async function catalogOf(deps: ActionDeps, cli: string): Promise<ModelOption[]> {
+  return MODEL_CLIS.has(cli) ? ((await deps.models?.of(cli)) ?? []) : []
+}
+
+/** Drops an effort the catalog says the model doesn't take, such as one remembered for another model. */
+function withKnownEffort(effective: Effective, catalog: ModelOption[]): Effective {
+  const levels = catalog.find(model => model.id === effective.model)?.efforts ?? []
+  return effective.effort !== null && levels.length > 0 && !levels.some(level => level.value === effective.effort) ? { ...effective, effort: null } : effective
+}
+
+async function customizeOf(
+  deps: ActionDeps,
+  subject: Subject,
+  action: ActionDef,
+  effective: Effective,
+  where: Exclude<Where, StartRefused>,
+  catalog: ModelOption[]
+): Promise<ActionCustomize> {
   const defaultAgent = deps.defaultAgent()
   const file = fileValues(action, defaultAgent)
-  const models = [effective.model, file.model, ...deps.choices.models(), ...deps.modelSuggestions()].filter((model): model is string => model !== null && model !== '')
+  const others = [effective.model, file.model, ...deps.choices.models(), ...deps.modelSuggestions()].filter((model): model is string => model !== null && model !== '')
+  const plain = (id: string): ModelOption => ({ id, label: id, description: '', efforts: [], defaultEffort: null })
+  const models = [...catalog, ...[...new Set(others)].filter(id => !catalog.some(model => model.id === id)).map(plain)]
   return {
     cli: effective.cli,
     model: effective.model,
+    effort: effective.effort,
     agentName: effective.agentName,
     inputs: effective.inputs,
     workspace: effective.workspace,
@@ -116,7 +144,7 @@ async function customizeOf(deps: ActionDeps, subject: Subject, action: ActionDef
     inputDefs: action.inputs.map(input => ({ ...input })),
     missing: missingInputs(action, effective.inputs),
     clis: [...new Set([effective.cli, file.cli, defaultAgent, ...KNOWN_CLIS])],
-    models: [...new Set(models)],
+    models: MODEL_CLIS.has(effective.cli) ? models : [],
     workspaces: [...workspacesOf(action.on)] as ActionWorkspace[],
     agents: await agentsFound(deps.fs, { project: subject.workspace?.path ?? subject.projectPath, home: deps.home })
   }
@@ -157,8 +185,9 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
     if (trust !== true) return refuse(ACTION_UNTRUSTED, 'warning')
     await deps.trust.trust(trustScope(loaded.source, subject.projectId), loaded.file, loaded.hash)
   }
-  const effective = effectiveOf(action, deps.defaultAgent(), storedOf(deps, subject, loaded), custom)
-  if ('problem' in effective) return refuse(effective.problem, 'warning')
+  const chosen = effectiveOf(action, deps.defaultAgent(), storedOf(deps, subject, loaded), custom)
+  if ('problem' in chosen) return refuse(chosen.problem, 'warning')
+  const effective = withKnownEffort(chosen, await catalogOf(deps, chosen.cli))
   const { cli } = effective
   if (!validAgent(cli)) return refuse(BAD_AGENT, 'danger')
   const missing = missingInputs(action, effective.inputs)
@@ -219,12 +248,13 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
   }
   const name = cli === 'copilot' ? effective.agentName : null
   const model = MODEL_CLIS.has(cli) ? effective.model : null
-  const chat = deps.chat && isLocalWorkspace(workspace) ? await deps.chat({ path: workspace.path, agent: cli, prompt, model }) : null
+  const effort = model !== null ? effective.effort : null
+  const chat = deps.chat && isLocalWorkspace(workspace) ? await deps.chat({ path: workspace.path, agent: cli, prompt, model, effort }) : null
   if (chat && 'failed' in chat) deps.log(`Couldn't open ${cli} as a chat, so it opens in a terminal: ${chat.failed}`)
   const inChat = chat !== null && 'opened' in chat && chat.opened === 'chat'
   if (chat === null || 'failed' in chat) {
     const dirs = [...(worktree ? [worktree.path] : []), ...siblingDirs(repos.siblings)]
-    if (name || model || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs, model })
+    if (name || model || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs, model, effort })
     let launched: Awaited<ReturnType<Subject['launch']>>
     try {
       launched = await subject.launch({ workspaceId: workspace.id, agent: cli, prompt })

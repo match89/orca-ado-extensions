@@ -2,6 +2,7 @@ import { afterEach, assert, hostError, test, type MockRequests, type TestElement
 import type { ActionCustomize, ActionPreview } from '../../../shared/actions'
 import type { Handback } from '../../../shared/handback'
 import { BAD_LINE } from '../../../shared/messages'
+import { MODEL_OTHER } from '../../../shared/action-flow'
 import {
   VOTE_BUTTON,
   VOTE_VALUE,
@@ -1445,15 +1446,19 @@ test('Customize beside an action previews it with a form, and Run sends what was
   const customize = {
     cli: 'copilot',
     model: 'gpt-5',
+    effort: null,
     agentName: null,
     inputs: { focus: '' },
     workspace: 'prSource',
     branch: null,
-    file: { cli: 'copilot', model: null, agentName: null, inputs: { focus: '' }, workspace: 'prSource' },
+    file: { cli: 'copilot', model: null, effort: null, agentName: null, inputs: { focus: '' }, workspace: 'prSource' },
     inputDefs: [{ name: 'focus', title: 'Focus', default: null, options: null, required: false }],
     missing: [],
     clis: ['copilot', 'claude'],
-    models: ['gpt-5'],
+    models: [
+      { id: 'gpt-5', label: 'GPT-5', description: '', efforts: [{ value: 'high', label: 'high', description: 'Thorough.' }], defaultEffort: null },
+      { id: 'gpt-5-mini', label: 'GPT-5 mini', description: '', efforts: [], defaultEffort: null }
+    ],
     workspaces: ['prSource'],
     agents: { copilot: ['reviewer'] }
   } satisfies ActionCustomize
@@ -1468,10 +1473,14 @@ test('Customize beside an action previews it with a form, and Run sends what was
   await panel.press({ type: 'IconButton', label: `Customize "${button.title}"` })
   assert.deepEqual(inputsTo(host, 'actions.preview'), [{ target, key: button.key }])
   assert.ok(panel.find({ type: 'Textarea', label: 'Prompt' }), 'the prompt is editable')
-  await panel.type({ type: 'Input', label: 'Model' }, 'gpt-5-mini', { replace: true })
+  await panel.select({ type: 'Select', label: 'Reasoning' }, 'high')
+  await panel.select({ type: 'Select', label: 'Model' }, 'gpt-5-mini')
+  assert.equal(panel.find({ type: 'Select', label: 'Reasoning' }), null, "the reasoning goes with the model that lists it")
+  await panel.select({ type: 'Select', label: 'Model' }, MODEL_OTHER)
+  await panel.type({ type: 'Input', label: 'Model id' }, 'gpt-5-codex', { replace: true })
   await panel.type({ type: 'Textarea', label: 'Focus' }, 'tests')
   await panel.press({ type: 'Button', text: 'Run' })
   assert.deepEqual(inputsTo(host, 'actions.run'), [
-    { target, key: button.key, hash: 'h1', custom: { cli: 'copilot', model: 'gpt-5-mini', agentName: null, inputs: { focus: 'tests' }, workspace: 'prSource' } }
+    { target, key: button.key, hash: 'h1', custom: { cli: 'copilot', model: 'gpt-5-codex', effort: null, agentName: null, inputs: { focus: 'tests' }, workspace: 'prSource' } }
   ])
 })

@@ -18,7 +18,8 @@ Each list has a reload button that reads the files again. Every button works the
 
 ⚙ beside a button, or **Customize** in a preview, shows the prompt with a form to change this run:
 
-- **CLI**, **Model** and **Custom agent.** Model names come from the **Models offered for actions** setting (`modelSuggestions`) and the ones you used lately; any name works. Empty runs the CLI with its own model, or without a custom agent. The model is passed as `--model <name>` to Copilot and Claude.
+- **CLI**, **Model** and **Custom agent.** The Model list shows the models Orca lists for the CLI (`orca agent models`), then the **Models offered for actions** setting (`modelSuggestions`) and the ones you used lately. **Other…** takes any model id. **The CLI's default** runs the CLI with its own model. The model is passed as `--model <name>` to Copilot and Claude. Orca's list is kept for 30 minutes. The refresh button beside the actions reads it again. The first Customize can take a few seconds while Orca lists the models.
+- **Reasoning.** Shown only for a model whose reasoning levels Orca lists, such as some Copilot models. **The model's default** leaves the level to the CLI. A chat gets the level from Orca. A terminal gets it as `--reasoning-effort` for Copilot only. Picking another model drops a level it doesn't list. The context window can't be picked: an Orca chat has no setting for it.
 - **Workspace**, when the action's kind has more than one (see Workspaces), and **New branch**, the name of the branch a run would create. A workspace that already exists, or the pull request's branch, can't be renamed.
 - The action's **inputs**, see Inputs.
 - **Extra instructions**, added after the prompt for this run only.
@@ -26,7 +27,7 @@ Each list has a reload button that reads the files again. Every button works the
 
 Changing the CLI or the workspace previews again; **Update preview** does so after other changes, and **Use the file's values** puts back the action file's own. **Run** uses what the form shows.
 
-The plugin remembers the CLI, model, custom agent, inputs and workspace you ran each action with, when they differ from the file, and uses them on later presses too. A button using them ends with `•`, and its tooltip lists them. Running from Customize with the file's values forgets them. Extra instructions, an edited prompt and a branch name are never remembered.
+The plugin remembers the CLI, model, reasoning level, custom agent, inputs and workspace you ran each action with, when they differ from the file, and uses them on later presses too. A button using them ends with `•`, and its tooltip lists them. Running from Customize with the file's values forgets them. Extra instructions, an edited prompt and a branch name are never remembered.
 
 ## Where action files live
 
@@ -79,6 +80,7 @@ The file starts with front matter between `---` lines, in a small part of YAML: 
 | `agent.cli` | no | `copilot` or `claude`. Without it, your **Default agent** setting. |
 | `agent.name` | no | A custom agent to run, see Custom agents. |
 | `agent.model` | no | The model to run, passed as `--model` to Copilot and Claude. Without it, the CLI's own. |
+| `agent.effort` | no | The model's reasoning level, such as `low` or `high`. Needs `agent.model`. Dropped when Orca lists the model's levels and this isn't one of them. |
 | `inputs` | no | Values asked for in Customize, see Inputs. |
 | `context` | no | What to write into the context folder, see Context files. Default: `[item]`, `[pr]`, `[run]`, `[release]` or `[tests]`. |
 | `confirm` | no | `true` shows the prompt every time before it runs. |

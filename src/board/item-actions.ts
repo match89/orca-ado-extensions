@@ -1,4 +1,27 @@
-import { ACTION_LABELS, actionNotice, agentLine, blockedLines, buttonHint, contextLine, customOf, draftOf, fileDraftOf, placeLine, problemLines, problemsTitle, WORKSPACE_LABELS, editDraft, type ActionDraft, type DraftChange } from '../shared/action-flow'
+import {
+  ACTION_LABELS,
+  actionNotice,
+  agentLine,
+  blockedLines,
+  buttonHint,
+  contextLine,
+  customOf,
+  draftOf,
+  EFFORT_DEFAULT,
+  effortHint,
+  effortOptions,
+  fileDraftOf,
+  modelOptions,
+  modelPicked,
+  placeLine,
+  problemLines,
+  problemsTitle,
+  WORKSPACE_LABELS,
+  editDraft,
+  type ActionDraft,
+  type DraftChange,
+  type FormOption
+} from '../shared/action-flow'
 import { targetKey, type ActionButton, type ActionList, type ActionPreview, type ActionPreviewInput, type ActionResult, type ActionRunInput, type ActionTarget, type ActionWorkspace } from '../shared/actions'
 import { messageOf } from '../shared/messages'
 import { alsoOf, pickOf, START_LABELS, type StartNotice } from '../shared/start-flow'
@@ -37,7 +60,8 @@ export interface ItemActions {
   state(): ActionsState
   /** Follows the item's target, which gains or loses a repository as its workspace and picked repo change. */
   follow(target: ActionTarget | null): void
-  reload(): Promise<void>
+  /** `fresh` reads Orca's model lists again too. */
+  reload(fresh?: boolean): Promise<void>
   /** Runs the action, after a preview when it needs one; `on` narrows the target. */
   press(action: ActionButton, on?: ActionTarget): Promise<void>
   /** Opens the preview with Customize. */
@@ -86,7 +110,7 @@ export interface StripOptions {
 
 export function actionHandlersOf(actions: () => ItemActions | null): ActionHandlers {
   return {
-    reload: () => void actions()?.reload(),
+    reload: () => void actions()?.reload(true),
     press: action => void actions()?.press(action),
     customize: action => void actions()?.customize(action),
     toggleCustomize: () => actions()?.toggleCustomize(),
@@ -126,13 +150,13 @@ export function createItemActions(deps: ActionsDeps): ItemActions {
     deps.changed()
   }
 
-  async function reload(): Promise<void> {
+  async function reload(fresh = false): Promise<void> {
     const asked = target
     if (!asked) return
     const mine = ++ticket
     let listing: ActionListing
     try {
-      listing = { status: 'ready', listed: await requests.actions({ target: asked }) }
+      listing = { status: 'ready', listed: await requests.actions({ target: asked, ...(fresh ? { fresh } : {}) }) }
     } catch (error) {
       listing = { status: 'failed', message: messageOf(error) }
     }
@@ -203,7 +227,10 @@ export function createItemActions(deps: ActionsDeps): ItemActions {
     customize: (action, on) => open(action, on, true),
     toggleCustomize: () => update({ customizing: !current.customizing }),
     edit(change) {
-      if (current.draft) editDraft(current.draft, change)
+      if (!current.draft) return
+      editDraft(current.draft, change)
+      // These picks show or hide other fields.
+      if (change.field === 'pickModel' || change.field === 'effort') update({ draft: { ...current.draft } })
     },
     update: () => (current.draft ? again(current.draft) : Promise.resolve()),
     reset: () => (current.preview ? again(fileDraftOf(current.preview)) : Promise.resolve()),
@@ -351,7 +378,22 @@ function customizeForm(shown: ActionPreview, draft: ActionDraft, off: boolean, h
     handlers.edit({ field: 'cli', value })
     handlers.update()
   }))
-  field('model', ACTION_LABELS.model, text('model', draft.model, value => handlers.edit({ field: 'model', value }), customize.models), ACTION_LABELS.modelHint)
+  const choose = (name: string, options: FormOption[], value: string, change: (value: string) => void) => {
+    const select = marked(name, el('select', 'input'), off)
+    for (const each of options) {
+      const option = el('option', '', each.label)
+      option.value = each.value
+      if (each.value === value) option.selected = true
+      select.append(option)
+    }
+    select.value = value
+    select.addEventListener('change', () => change(select.value))
+    return select
+  }
+  field('model', ACTION_LABELS.model, choose('model', modelOptions(customize, draft), modelPicked(draft), value => handlers.edit({ field: 'pickModel', value, models: customize.models })))
+  if (draft.modelTyped) field('model-id', ACTION_LABELS.modelTyped, text('model-id', draft.model, value => handlers.edit({ field: 'model', value })), ACTION_LABELS.modelTypedHint)
+  const efforts = draft.modelTyped ? null : effortOptions(customize, draft)
+  if (efforts) field('effort', ACTION_LABELS.effort, choose('effort', efforts, draft.effort || EFFORT_DEFAULT, value => handlers.edit({ field: 'effort', value })), effortHint(customize, draft) ?? undefined)
   field('agent', ACTION_LABELS.agentName, text('agent', draft.agentName, value => handlers.edit({ field: 'agentName', value }), customize.agents[draft.cli] ?? []), ACTION_LABELS.agentHint)
   if (customize.workspaces.length > 1)
     field('workspace', ACTION_LABELS.workspace, pick('workspace', customize.workspaces, draft.workspace, each => WORKSPACE_LABELS[each as ActionWorkspace] ?? each, value => {

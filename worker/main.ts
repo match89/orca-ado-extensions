@@ -73,6 +73,7 @@ import { createShareService } from './share/service'
 import { createStatusBar, statusText } from './status-bar'
 import { createClipboard, spawnWithInput } from './sys/clipboard'
 import { createChatLaunch } from './actions/chat-launch'
+import { createModelCatalog } from './actions/model-catalog'
 import { findExecutable } from './sys/find-executable'
 import { createDownloads } from './sys/downloads'
 import { runCommand, stopAllCommands } from './sys/run'
@@ -90,6 +91,8 @@ import { createStartFiles } from './workspace/start-files'
 const SHUTDOWN = { killAfterMs: 1_500, withinMs: 1_900 }
 const GIT_WORKTREE_MS = 120_000
 const CHAT_LAUNCH_MS = 60_000
+// Orca may open a session with the provider to list its models the first time.
+const MODEL_LIST_MS = 30_000
 const FLUSH_WITHIN_MS = 1_500
 
 let stopPolling = () => {}
@@ -394,6 +397,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     hasGit: gitPath !== null,
     git: gitPath ? (folder, args) => runCommand(gitPath, ['-C', folder, ...args], { timeoutMs: GIT_WORKTREE_MS }) : null,
     chat: orcaPath ? createChatLaunch(args => runCommand(orcaPath, args, { timeoutMs: CHAT_LAUNCH_MS })) : null,
+    models: orcaPath ? createModelCatalog(args => runCommand(orcaPath, args, { timeoutMs: MODEL_LIST_MS }), Date.now) : null,
     root: { fs, uid },
     codeRepos: org => {
       const table = entities.of(org).codeRepos

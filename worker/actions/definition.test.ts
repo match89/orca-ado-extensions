@@ -17,7 +17,7 @@ test('an action file becomes a definition with defaults', () => {
       on: 'workItem',
       when: { type: ['Bug'], state: null, assignedToMe: null },
       workspace: 'newBranch',
-      agent: { cli: 'copilot', name: 'implementer', model: null },
+      agent: { cli: 'copilot', name: 'implementer', model: null, effort: null },
       inputs: [],
       context: ['item', 'comments'],
       confirm: null,
@@ -44,6 +44,10 @@ test('an action declares a model and inputs its prompt uses as {{input.name}}', 
   assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch', 'Fix {{input.scope}}.')) ?? '', /^Unknown variable \{\{input.scope\}\}/)
   assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\ninputs:\n  depth:\n    options: [quick]\n    default: deep')) ?? '', /default must be one of its options/)
   assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\nagent:\n  model: "gpt 5; rm"')) ?? '', /isn't a model name/)
+  const levelled = readAction('fix.md', file('title: F\non: workItem\nworkspace: newBranch\nagent:\n  model: gpt-5\n  effort: high'))
+  assert.ok('action' in levelled && levelled.action.agent.effort === 'high')
+  assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\nagent:\n  effort: high')) ?? '', /agent.effort needs agent.model/)
+  assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\nagent:\n  model: gpt-5\n  effort: "very high"')) ?? '', /effort/)
   assert.match(problemOf(file('title: F\non: workItem\nworkspace: newBranch\ninputs:\n  _bad:\n    title: Bad')) ?? '', /name an input/)
 })
 

@@ -1,4 +1,5 @@
 import type { ChatLaunch } from '../actions/chat-launch'
+import type { ModelCatalog } from '../actions/model-catalog'
 import type { GitRun } from '../actions/folder-worktree'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { CodeRepos } from '../ado/code-projects'
@@ -45,6 +46,8 @@ export interface WorkspaceHandlerDeps {
   git: GitRun | null
   /** Opens agents as Orca chats; null when the orca CLI wasn't found. */
   chat: ChatLaunch | null
+  /** Orca's models per agent CLI; null when the orca CLI wasn't found. */
+  models: ModelCatalog | null
   root: RootDeps
   codeRepos: (org: string) => CodeRepos
   folders: FolderDeps
@@ -62,7 +65,7 @@ export interface WorkspaceHandlerDeps {
 
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
-  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, git, chat, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http, projects }: WorkspaceHandlerDeps
+  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, git, chat, models, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http, projects }: WorkspaceHandlerDeps
 ): Promise<{ links: LinkStore }> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
@@ -148,6 +151,7 @@ export async function registerWorkspaceHandlers(
     folders,
     git,
     chat,
+    models,
     ...objects
   }, starting)
   registerSetupHandlers(orca, {
