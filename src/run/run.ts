@@ -8,6 +8,7 @@ import { createArtifactsView, createModeSwitch, createTestsView, testsLabel, typ
 import { plainText } from './ansi'
 import { appendChunk, earlierStart, errorLines, lastLine, nextHit, nextRead, searchHits, visibleIndexes, type LogBuffer } from './log-model'
 import { parseRunRef, type RunRef } from './ref'
+import { createTabMemory, type TabMemo, type TestsMemo } from './tab-memory'
 import {
   approvalBlock,
   button,
@@ -64,6 +65,10 @@ interface State {
   opening: Set<string>
   mode: Mode
   runState: string | null
+  /** What the tab showed last time, until the first view arrives. */
+  recalled: Promise<TabMemo | null> | null
+  /** Ticked tests, open stack traces and scroll, kept while another mode shows. */
+  tests: TestsMemo | null
 }
 
 const ROW_HEIGHT = 18
@@ -103,6 +108,17 @@ const modes = createModeSwitch(changeMode)
 const testsView = createTestsView()
 const artifactsView = createArtifactsView()
 testsView.onChange(() => paint())
+testsView.onMemo(() => remember())
+const tabMemory = createTabMemory(orca.storage, { now: Date.now })
+
+const memoId = (ref: RunRef) => `${ref.org}:${ref.kind}:${ref.projectId}:${ref.buildId}`
+
+function remember(): void {
+  const current = state
+  if (!current || current.recalled) return
+  if (current.mode === 'tests') current.tests = testsView.memo()
+  tabMemory.remember(memoId(current.ref), { mode: current.mode, selection: current.selection, pinned: current.pinned, tests: current.tests })
+}
 body.append(modes.node, stages.node, approvalsSlot, split)
 
 let state: State | null = null
@@ -171,10 +187,15 @@ function paintMode(current: State): void {
 function changeMode(mode: Mode): void {
   const current = state
   if (!current || current.mode === mode) return
+  if (current.mode === 'tests') current.tests = testsView.memo()
   current.mode = mode
-  if (mode === 'tests') testsView.show(filesSource(current))
+  if (mode === 'tests') {
+    testsView.show(filesSource(current))
+    if (current.tests) testsView.restore(current.tests)
+  }
   if (mode === 'artifacts') artifactsView.show(filesSource(current))
   paint()
+  remember()
 }
 
 function filesSource(current: State): FilesSource {
@@ -334,8 +355,14 @@ async function loadView(): Promise<void> {
   paint()
   try {
     const view = isRelease(current) ? await orca.plugin.request('releases.view', releaseRef(current.ref)) : await orca.plugin.request('runs.view', runRef(current.ref))
+    const memo = current.recalled ? await current.recalled : null
     if (mine !== viewSeq || state !== current) return
+    if (current.recalled) {
+      current.recalled = null
+      if (memo) recall(current, memo)
+    }
     accept(current, view)
+    if (memo && memo.mode !== 'logs') changeMode(memo.mode)
   } catch (error) {
     if (mine !== viewSeq || state !== current) return
     if (current.view) tell(current, messageOf(error), 'danger')
@@ -345,6 +372,12 @@ async function loadView(): Promise<void> {
   paint()
   syncLog()
   syncReleasePoll()
+}
+
+function recall(current: State, memo: TabMemo): void {
+  current.selection = memo.selection
+  current.pinned = memo.pinned
+  current.tests = memo.tests
 }
 
 function accept(current: State, view: RunView): void {
@@ -380,6 +413,7 @@ function select(selection: Selection): void {
   if (current.buffer?.logId !== logIdOf(current)) resetLog(current)
   paint()
   syncLog()
+  remember()
 }
 
 function syncLog(): void {
@@ -663,7 +697,9 @@ function openRef(ref: RunRef): void {
     opened: new Map(),
     opening: new Set(),
     mode: 'logs',
-    runState: null
+    runState: null,
+    recalled: tabMemory.recall(memoId(ref)).catch(() => null),
+    tests: null
   }
   actions.sync(null, '')
   root.replaceChildren(toolbar.node, actions.node, banner, note, body, testsView.lightbox)
@@ -696,7 +732,12 @@ async function start(): Promise<void> {
   orca.plugin.on('runs.viewChanged', change => {
     if (state && state.ref.kind === 'run' && change.org === state.ref.org && change.buildId === state.ref.buildId) void loadView()
   })
+  orca.plugin.on('releases.viewChanged', change => {
+    if (state && state.ref.kind === 'release' && change.org === state.ref.org && change.releaseId === state.ref.buildId) void loadView()
+  })
+  window.addEventListener('pagehide', () => void tabMemory.flush())
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') void tabMemory.flush()
     reportVisibility()
     if (document.visibilityState === 'visible') void loadView()
   })

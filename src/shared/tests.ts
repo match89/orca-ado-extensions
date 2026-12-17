@@ -38,6 +38,8 @@ export interface TestsView {
   otherScreenshots: ScreenshotRef[]
   /** Short lines about where screenshots couldn't be read, such as an artifact too large to scan. */
   notes: string[]
+  /** When the copy shown was read from Azure DevOps, if it came from the disk cache. */
+  savedAt?: number
 }
 
 export interface ImageChunk {

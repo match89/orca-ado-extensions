@@ -373,7 +373,7 @@ function toolbar(): HTMLElement {
   }
   const refresh = el('button', 'icon', 'Refresh')
   refresh.type = 'button'
-  refresh.addEventListener('click', () => void loadSprints(true))
+  refresh.addEventListener('click', () => void loadSprints(true, true))
   bar.append(segmented, refresh)
   return bar
 }
@@ -524,7 +524,7 @@ async function loadTypeStates(here: SprintRef, all: readonly SprintItem[]): Prom
   typeStates = Object.fromEntries(Object.entries(statesCache.get(key) ?? {}).filter(([, list]) => list.length > 0))
 }
 
-async function loadItems(): Promise<void> {
+async function loadItems(refresh = false): Promise<void> {
   const here = ref
   const sprint = current()
   if (!here || !sprint) {
@@ -538,7 +538,7 @@ async function loadItems(): Promise<void> {
   paint()
   void loadNudges(here)
   try {
-    const next = await orca.plugin.request('sprint.items', { org: here.org, projectId: here.projectId, teamId: here.teamId, sprintId: sprint.id })
+    const next = await orca.plugin.request('sprint.items', { org: here.org, projectId: here.projectId, teamId: here.teamId, sprintId: sprint.id, ...(refresh ? { refresh } : {}) })
     if (mine !== seq) return
     await loadTypeStates(here, next.items)
     if (mine !== seq) return
@@ -551,7 +551,7 @@ async function loadItems(): Promise<void> {
   paint()
 }
 
-async function loadSprints(keepSprint: boolean): Promise<void> {
+async function loadSprints(keepSprint: boolean, refresh = false): Promise<void> {
   const here = ref
   if (!here) return
   const mine = ++seq
@@ -584,7 +584,7 @@ async function loadSprints(keepSprint: boolean): Promise<void> {
     paint()
     return
   }
-  await loadItems()
+  await loadItems(refresh)
 }
 
 async function loadTeams(projectId: string): Promise<Named[]> {
@@ -736,6 +736,9 @@ async function start(): Promise<void> {
   orca.on('theme', theme => applyTheme(theme.colorScheme))
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && ref) void loadItems()
+  })
+  orca.plugin.on('sprint.itemsChanged', change => {
+    if (ref && change.org === ref.org && change.teamId === ref.teamId && change.sprintId === current()?.id) void loadItems()
   })
   const editing = orca.document
   if (!editing) {

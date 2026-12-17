@@ -2,6 +2,7 @@ import type { FailedTest, ImageChunk, ScreenshotRef, TestRunSummary, TestsView }
 import { IMAGE_CHUNK_BYTES } from '../../src/shared/tests'
 import type { RawFailedResult, TestAttachment } from '../ado/tests'
 import { DOWNLOAD, TEST_NOTES } from '../messages'
+import type { DiskCache } from '../sys/disk-cache'
 import { isDirectory, zipEntries, zipRead, type ZipEntry } from '../sys/zip'
 import { imageMime, isImageName, looksLikeTestOutput, matchScreenshots } from './screenshot-match'
 
@@ -14,9 +15,17 @@ const MAX_ZIP_DEPTH = 3
 const LOOKUP_CONCURRENCY = 4
 const MAX_COLLECTIONS = 4
 
+/** Where an image can be read again after the worker restarts. */
+export type FileLocator = { kind: 'attachment'; runId: number; resultId: number | null; id: number } | { kind: 'container'; containerId: number; path: string }
+
 /** Where a run's or a release stage's tests and files come from. */
 export interface TestSource {
   key: string
+  org: string
+  /** The run or release is over, so its tests won't change and can be kept on disk. */
+  finished(): Promise<boolean>
+  /** Opens a file a locator names again. */
+  reopen(locator: FileLocator): Promise<Response>
   results(): Promise<{ runs: TestRunSummary[]; failed: RawFailedResult[]; more: boolean }>
   attachments(runId: number, resultId: number | null): Promise<TestAttachment[]>
   attachment(runId: number, resultId: number | null, id: number): Promise<Response>
@@ -28,6 +37,7 @@ export interface SourceFile {
   name: string
   size: number | null
   open(): Promise<Response>
+  locator?: FileLocator
 }
 
 interface Image {
@@ -35,11 +45,19 @@ interface Image {
   mime: string
   data: Buffer | null
   load: (() => Promise<Response>) | null
+  locator?: FileLocator
 }
 
 interface Collection {
   view: TestsView
   images: Map<string, Image>
+  /** Kept on disk: images read later are written there too. */
+  saved: { org: string; group: string } | null
+}
+
+interface SavedCollection {
+  view: TestsView
+  images: Record<string, { name: string; mime: string; stored: boolean; locator: FileLocator | null }>
 }
 
 export interface TestCollector {
@@ -49,8 +67,9 @@ export interface TestCollector {
   bytes(sourceKey: string, key: string): Promise<{ name: string; mime: string; data: Buffer }>
 }
 
-export function createTestCollector(log: (message: string) => void): TestCollector {
+export function createTestCollector(log: (message: string) => void, cache?: DiskCache, now: () => number = Date.now): TestCollector {
   const collections = new Map<string, Promise<Collection>>()
+  const groupOf = (key: string) => `tests:${key.replace(/^[^:]*:/, '')}`
 
   function remember(key: string, collection: Promise<Collection>): void {
     collections.delete(key)
@@ -66,7 +85,7 @@ export function createTestCollector(log: (message: string) => void): TestCollect
       let collection = refresh ? undefined : collections.get(source.key)
       if (!collection) {
         // Shared by every caller, so one caller going away doesn't cancel it.
-        collection = collect(source, log)
+        collection = refresh ? fresh(source) : restore(source).then(found => found ?? fresh(source))
         remember(source.key, collection)
       }
       return (await collection).view
@@ -82,15 +101,47 @@ export function createTestCollector(log: (message: string) => void): TestCollect
   }
 
   async function bytes(sourceKey: string, key: string): Promise<{ name: string; mime: string; data: Buffer }> {
-    const image = (await collections.get(sourceKey)?.catch(() => null))?.images.get(key)
+    const collection = await collections.get(sourceKey)?.catch(() => null)
+    const image = collection?.images.get(key)
     if (!image) throw new Error(DOWNLOAD.noScreenshot)
+    if (!image.data && collection?.saved && cache) image.data = await cache.readBytes(collection.saved.org, `${collection.saved.group}/${key}`)
     if (!image.data && image.load) {
       const read = await readCapped(await image.load(), MAX_IMAGE_BYTES)
       if (!read) throw new Error(DOWNLOAD.tooLarge)
       image.data = read
+      if (collection?.saved && cache) void cache.writeBytes(collection.saved.org, `${collection.saved.group}/${key}`, read)
     }
     if (!image.data) throw new Error(DOWNLOAD.noScreenshot)
     return { name: image.name, mime: image.mime, data: image.data }
+  }
+
+  async function fresh(source: TestSource): Promise<Collection> {
+    const group = groupOf(source.key)
+    const collection = await collect(source, log)
+    if (!cache) return collection
+    await cache.remove(source.org, group)
+    if (!(await source.finished().catch(() => false))) return collection
+    const saved: SavedCollection = { view: { ...collection.view, savedAt: now() }, images: {} }
+    for (const [key, image] of collection.images) {
+      saved.images[key] = { name: image.name, mime: image.mime, stored: image.data !== null, locator: image.locator ?? null }
+      if (image.data) await cache.writeBytes(source.org, `${group}/${key}`, image.data)
+    }
+    await cache.writeJson(source.org, group, saved)
+    // The view sent stays without savedAt: it was just read.
+    return { ...collection, saved: { org: source.org, group } }
+  }
+
+  async function restore(source: TestSource): Promise<Collection | null> {
+    if (!cache) return null
+    const group = groupOf(source.key)
+    const saved = await cache.readJson<SavedCollection>(source.org, group)
+    if (!saved?.view || !saved.images) return null
+    const images = new Map<string, Image>()
+    for (const [key, image] of Object.entries(saved.images)) {
+      const locator = image.locator
+      images.set(key, { name: image.name, mime: image.mime, data: null, load: locator ? () => source.reopen(locator) : null, ...(locator ? { locator } : {}) })
+    }
+    return { view: saved.view, images, saved: { org: source.org, group } }
   }
 }
 
@@ -140,7 +191,7 @@ async function collect(source: TestSource, log: (message: string) => void): Prom
   const scanFile = async (file: SourceFile): Promise<void> => {
     if (isImageName(file.name)) {
       const name = file.name.split('/').at(-1)!
-      pool.push({ path: file.name, ref: () => add({ name, mime: imageMime(name), data: null, load: () => file.open() }, file.size) })
+      pool.push({ path: file.name, ref: () => add({ name, mime: imageMime(name), data: null, load: () => file.open(), ...(file.locator ? { locator: file.locator } : {}) }, file.size) })
       return
     }
     if (!/\.zip$/i.test(file.name)) return
@@ -161,7 +212,8 @@ async function collect(source: TestSource, log: (message: string) => void): Prom
   const attachmentFile = (runId: number, resultId: number | null, item: TestAttachment): SourceFile => ({
     name: item.fileName,
     size: item.size,
-    open: () => source.attachment(runId, resultId, item.id)
+    open: () => source.attachment(runId, resultId, item.id),
+    locator: { kind: 'attachment', runId, resultId, id: item.id }
   })
 
   // 1. Images attached to each failed result belong to that result.
@@ -170,7 +222,7 @@ async function collect(source: TestSource, log: (message: string) => void): Prom
     for (const item of items) {
       if (isImageName(item.fileName)) {
         const file = attachmentFile(test.runId, test.resultId, item)
-        test.screenshots.push(add({ name: item.fileName, mime: imageMime(item.fileName), data: null, load: () => file.open() }, item.size))
+        test.screenshots.push(add({ name: item.fileName, mime: imageMime(item.fileName), data: null, load: () => file.open(), locator: file.locator! }, item.size))
       } else if (/\.zip$/i.test(item.fileName)) await scanFile(attachmentFile(test.runId, test.resultId, item))
     }
   })
@@ -206,7 +258,7 @@ async function collect(source: TestSource, log: (message: string) => void): Prom
     } else if (owners[index]!.length === 0 && otherScreenshots.length < MAX_OTHER && looksLikeTestOutput(item.path)) otherScreenshots.push(item.ref())
   })
   if (more) notes.push(TEST_NOTES.moreResults(tests.length))
-  return { view: { runs, failed: tests, more, otherScreenshots, notes }, images }
+  return { view: { runs, failed: tests, more, otherScreenshots, notes }, images, saved: null }
 }
 
 function readEntry(zip: Buffer, entry: ZipEntry): Buffer | null {

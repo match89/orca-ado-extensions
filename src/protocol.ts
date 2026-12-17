@@ -30,7 +30,7 @@ declare module 'orca' {
     'links.set': { input: LinkInput; output: LinkState }
     'links.remove': { input: { orcaProjectId: string }; output: LinkState }
     'sprint.list': { input: { org: string; projectId: string; teamId: string }; output: Sprint[] }
-    'sprint.items': { input: { org: string; projectId: string; teamId: string; sprintId: string }; output: SprintItems }
+    'sprint.items': { input: { org: string; projectId: string; teamId: string; sprintId: string; refresh?: boolean }; output: SprintItems }
     'sprint.states': { input: { org: string; projectId: string; types: string[] }; output: TypeStates }
     'sprint.item': { input: { org: string; projectId: string; id: number }; output: SprintItemDetail }
     'sprint.save': { input: { org: string; projectId: string; id: number; rev: number; changes: SprintItemChanges }; output: SprintItemDetail }
@@ -172,6 +172,10 @@ declare module 'orca' {
     'runs.changed': RunsSnapshot
     'runs.viewChanged': { org: string; buildId: number }
     'releases.changed': ReleasesSnapshot
+    'releases.viewChanged': { org: string; releaseId: number }
+    'work.detailsChanged': { org: string; id: number }
+    'sprint.itemsChanged': { org: string; teamId: string; sprintId: string }
+    'sprint.itemChanged': { org: string; id: number }
     'runs.overviewChanged': PipelinesOverview
     'releases.overviewChanged': ReleasesOverview
     'workspace.armChanged': ArmIdentity | null

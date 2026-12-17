@@ -1,3 +1,6 @@
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { OrgStatus, PinnedAccount } from '../../src/shared/types'
 import { NO_FAMILIES, type Assignee, type BoardConfig, type TaskList, type WorkItemSummary, type WorkSnapshot } from '../../src/shared/work'
@@ -12,6 +15,7 @@ import { createEntities } from '../data/entities'
 import { cacheKey, createPersisted, type CachePort } from '../data/persist'
 import { createSavedTables } from '../data/saved-tables'
 import { createScheduler } from '../poll/scheduler'
+import { createDiskCache, type DiskCache } from '../sys/disk-cache'
 import { drain, fakeClock, memoryCache } from '../test-support'
 import {
   addChildren,
@@ -74,7 +78,7 @@ function status(overrides: Partial<OrgStatus> = {}): OrgStatus {
   }
 }
 
-function harness(first: OrgStatus = status(), restart: { cache?: Record<string, unknown>; at?: number } = {}) {
+function harness(first: OrgStatus = status(), restart: { cache?: Record<string, unknown>; at?: number; disk?: DiskCache } = {}) {
   const clock = fakeClock(restart.at ?? T0)
   const ado = fakeAdo({ now: clock.now })
   const storage: Record<string, unknown> = {}
@@ -92,6 +96,7 @@ function harness(first: OrgStatus = status(), restart: { cache?: Record<string, 
   }
   const posts: WorkSnapshot[] = []
   const boardPosts: BoardChange[] = []
+  const detailsPosts: { org: string; id: number }[] = []
   let orgs = [first]
   const authHeader = async (org: string) => {
     if (orgs.find(entry => entry.org === org)?.state !== 'connected') throw new AdoError('unauthorized', 401, NOT_CONNECTED)
@@ -124,10 +129,12 @@ function harness(first: OrgStatus = status(), restart: { cache?: Record<string, 
     entities,
     persisted,
     savedTables: createSavedTables(entities, persisted),
-    log: message => logs.push(message)
+    log: message => logs.push(message),
+    ...(restart.disk ? { cache: restart.disk, detailsChanged: (change: { org: string; id: number }) => detailsPosts.push(change) } : {})
   })
   return {
     ado,
+    detailsPosts,
     clock,
     store,
     storage,
@@ -3106,4 +3113,26 @@ test("a restored board view's config without task types isn't used for details",
   assert.equal(h.ado.count(isBacklogConfig), 0, 'the saved config already names the task types')
   revalidation.release()
   await drain()
+})
+
+test('item details saved on disk show at once after a restart and are read again in the background', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ado-details-'))
+  const disk = createDiskCache({ fs, root, accountOf: async () => 'me', later: () => {}, log: () => {} })
+  const first = harness(status(), { disk })
+  const read = await first.service.details(ORG, 1205)
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  const same = harness(status(), { disk })
+  assert.deepEqual(await same.service.details(ORG, 1205), read)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(same.ado.calls.length > 0, true, 'the saved copy is checked in the background')
+  assert.deepEqual(same.detailsPosts, [])
+
+  const changed = harness(status(), { disk })
+  changed.ado.items.get(1205)!.fields['System.Title'] = 'Renamed in Azure DevOps'
+  assert.equal((await changed.service.details(ORG, 1205)).item.title, read.item.title)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(changed.detailsPosts, [{ org: ORG, id: 1205 }])
+  assert.equal((await changed.service.details(ORG, 1205)).item.title, 'Renamed in Azure DevOps')
+  await fs.rm(root, { recursive: true, force: true })
 })

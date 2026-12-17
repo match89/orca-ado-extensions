@@ -21,6 +21,7 @@ import type { SavedTables } from '../data/saved-tables'
 import { isRecord, sameApartFromTime } from '../data/values'
 import { badRequest, CHIPS_NEED_CODE_READ, CONFLICT, failureMessage, FILTER_NOT_SAVED, GONE, joinMessages, LOAD_FAILED, MALFORMED, NOT_CONNECTED, REOPEN_BOARD, SHOWING_SAVED, UNKNOWN_COLUMN } from '../messages'
 import type { Scheduler } from '../poll/scheduler'
+import type { DiskCache } from '../sys/disk-cache'
 import { createBoardFilters } from './board-filters'
 import { boardKey, createBoardViews, type BoardChange, type BoardLoad, type BoardRef, type BoardRequest, type BoardResult, type Synced } from './board-views'
 import { cleanRules, createNudgeStore, findNudges, type NudgeRule } from './nudges'
@@ -63,6 +64,10 @@ export interface BoardsServiceDeps {
   persisted: Persisted
   savedTables: SavedTables
   log: (message: string) => void
+  /** Keeps item details on disk, so an item opened after a restart shows at once. */
+  cache?: DiskCache
+  /** A saved copy that was shown turned out to differ from what Azure DevOps has now. */
+  detailsChanged?: (change: { org: string; id: number }) => void
 }
 
 export interface BoardsService {
@@ -518,6 +523,44 @@ export function createBoardsService(deps: BoardsServiceDeps): BoardsService {
     return item
   }
 
+  async function readItemDetails(org: string, id: number, options: DetailsOptions): Promise<WorkItemDetails> {
+    const status = await statusOf(org)
+    const { cfg, cached } = await target(status, id, options.board)
+    const tables = entities.of(org)
+    const project = textOr(tables.workItems.get(String(id))?.value.fields['System.TeamProject'], '') || cfg.projectId
+    const itemUrl = cached?.url ?? workItemUrl(status.url, project, id)
+    const [body, comments] = await Promise.all([detailsBody(status, cfg, id, options.fresh === true), detailsComments(status, cfg, id, options, itemUrl)])
+    const record = tables.itemDetails.get(String(id))?.value ?? body.value
+    const item = (cached?.rev === record.rev ? cached : null) ?? body.item ?? (await summaryFromStore(sourceOf(status), cfg, id))
+    if (!item) throw new AdoError('not_found', 404, GONE)
+    const taskTypes = cfg.taskTypes ?? []
+    const taskType = isOnBoard(item, cfg) && taskTypes.length > 0 ? taskTypes[0] : null
+    return composeDetails({ record, item, comments: withOwnComments(org, id, comments), prs: prRowsOf(org, record.prRefs, tables), taskTypes, taskType, readAt: body.at })
+  }
+
+  const detailsKey = (id: number) => `item:${id}`
+  const comparable = (details: WorkItemDetails) => JSON.stringify({ ...details, readAt: 0 })
+
+  /** A copy saved on disk, answered at once when memory has nothing; read again in the background. */
+  async function savedDetails(org: string, id: number): Promise<WorkItemDetails | null> {
+    const cache = deps.cache
+    if (!cache || entities.of(org).itemDetails.get(String(id))) return null
+    const saved = await cache.readJson<WorkItemDetails>(org, detailsKey(id)).catch(() => null)
+    if (!saved || typeof saved.readAt !== 'number' || !saved.item) return null
+    const listed = service.cachedItem(org, id)
+    if (listed && listed.rev !== saved.item.rev) return null
+    void readItemDetails(org, id, { fresh: true }).then(
+      next => {
+        void cache.writeJson(org, detailsKey(id), next).catch(() => {})
+        if (comparable(next) !== comparable(saved)) deps.detailsChanged?.({ org, id })
+      },
+      error => {
+        if (error instanceof AdoError && error.code === 'not_found') void cache.remove(org, detailsKey(id))
+      }
+    )
+    return saved
+  }
+
   const service: BoardsService = {
     onOrgs(orgs) {
       const states = new Map(orgs.map(status => [status.org, status.state]))
@@ -573,20 +616,12 @@ export function createBoardsService(deps: BoardsServiceDeps): BoardsService {
     },
 
     async details(org, id, options = {}) {
-      const status = await statusOf(org)
-      const { cfg, cached } = await target(status, id, options.board)
-      const tables = entities.of(org)
-      const project = textOr(tables.workItems.get(String(id))?.value.fields['System.TeamProject'], '') || cfg.projectId
-      const itemUrl = cached?.url ?? workItemUrl(status.url, project, id)
-      const [body, comments] = await Promise.all([detailsBody(status, cfg, id, options.fresh === true), detailsComments(status, cfg, id, options, itemUrl)])
-      const record = tables.itemDetails.get(String(id))?.value ?? body.value
-      const item = (cached?.rev === record.rev ? cached : null) ?? body.item ?? (await summaryFromStore(sourceOf(status), cfg, id))
-      if (!item) throw new AdoError('not_found', 404, GONE)
-      const taskTypes = cfg.taskTypes ?? []
-      const taskType = isOnBoard(item, cfg) && taskTypes.length > 0 ? taskTypes[0] : null
-      return composeDetails({ record, item, comments: withOwnComments(org, id, comments), prs: prRowsOf(org, record.prRefs, tables), taskTypes, taskType, readAt: body.at })
+      const saved = options.fresh ? null : await savedDetails(org, id)
+      if (saved) return saved
+      const details = await readItemDetails(org, id, options)
+      if (deps.cache) void deps.cache.writeJson(org, detailsKey(id), details).catch(() => {})
+      return details
     },
-
     cachedItem(org, id) {
       const servable = (held: { restored: boolean }) => !held.restored || connected.has(org)
       const entry = work.get(org)

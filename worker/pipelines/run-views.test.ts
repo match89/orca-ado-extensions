@@ -23,6 +23,10 @@ import {
   type FakePipelines
 } from './fake-pipelines'
 import { createRunViews } from './run-views'
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { createDiskCache, type DiskCache } from '../sys/disk-cache'
 
 const T0 = Date.parse('2026-11-05T10:00:00Z')
 const MINUTE = 60_000
@@ -52,7 +56,7 @@ function status(overrides: Partial<OrgStatus> = {}): OrgStatus {
   }
 }
 
-function harness() {
+function harness(cache?: DiskCache) {
   const ado = fakePipelines()
   const clock = fakeClock(T0)
   const changes: { org: string; buildId: number }[] = []
@@ -68,7 +72,8 @@ function harness() {
     watched: (org, buildId) => org === ORG && watched.has(buildId),
     changed: change => changes.push(change),
     now: clock.now,
-    entities
+    entities,
+    ...(cache ? { cache } : {})
   })
   views.onOrgs(structuredClone(orgs))
   return {
@@ -754,4 +759,26 @@ test('runs.log cuts long lines and caps a chunk by lines and bytes', async () =>
   const earlier = await h.views.log({ org: ORG, projectId: PROJECT, buildId: 4531, logId: 5, first: 1 })
   assert.ok(byteLength(earlier) <= ANSWER_BYTES)
   assert.deepEqual([earlier.first, earlier.lines[0], earlier.lines.length], [1, wide(1), tail.lines.length], 'an earlier read drops lines from its end')
+})
+
+test("a finished run's view and logs come from disk after a restart, and the view is checked again in the background", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ado-cache-'))
+  const cache = createDiskCache({ fs, root, accountOf: async () => ME, later: () => {}, log: () => {} })
+  const first = harness(cache)
+  serveLog(first.ado, 4512, 9, 3, n => `line ${n}`)
+  const read = await first.view(4512)
+  const log = await first.views.log({ org: ORG, projectId: PROJECT, buildId: 4512, logId: 9 })
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  const again = harness(cache)
+  serveLog(again.ado, 4512, 9, 3, n => `line ${n}`)
+  const shown = await again.view(4512)
+  assert.equal(again.ado.calls.length, 0, 'shown before anything is read')
+  assert.deepEqual(shown.stages, read.stages)
+  assert.deepEqual(await again.views.log({ org: ORG, projectId: PROJECT, buildId: 4512, logId: 9 }), log)
+  assert.equal(again.since(0).lines, 0)
+  await again.clock.tick(0)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(again.since(0).builds, 1, 'read again in the background')
+  assert.deepEqual(again.changes, [], 'nothing changed, so the tab is left alone')
 })

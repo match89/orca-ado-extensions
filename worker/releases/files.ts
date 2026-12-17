@@ -34,6 +34,12 @@ export function createReleaseFiles(deps: { http: AdoHttp; views: ReleaseViews; c
   function sourceOf(ref: ReleaseRef): TestSource {
     return {
       key: `${ref.org}:release:${ref.releaseId}`,
+      org: ref.org,
+      finished: async () => !(await views.detail(ref)).summary.active,
+      reopen: locator =>
+        locator.kind === 'attachment'
+          ? attachmentContent(http, ref.org, ref.projectId, locator.runId, locator.resultId, locator.id)
+          : Promise.reject(new Error(DOWNLOAD.noScreenshot)),
       async results() {
         const { raw, summary } = await views.detail(ref)
         const stageName = new Map((raw.environments ?? []).map(env => [env.id, typeof env.name === 'string' ? env.name : '']))

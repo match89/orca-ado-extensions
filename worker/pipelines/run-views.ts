@@ -9,7 +9,7 @@ import {
   type StageChip,
   type StageView
 } from '../../src/shared/pipelines'
-import { cancellableStatus, finishedStatus, isBuildId } from '../../src/shared/runs'
+import { cancellableStatus, finishedStatus, isActive, isBuildId } from '../../src/shared/runs'
 import type { OrgStatus } from '../../src/shared/types'
 import { linkedAbort, untilAborted } from '../abort'
 import { getApprovals, toApprovalSummary, type RawApproval } from '../ado/approvals'
@@ -38,6 +38,7 @@ import {
 } from '../messages'
 import { isSignedIn, loadFailure, notConnected, signedInStatus, type SignedInStatus } from '../org-status'
 import type { Scheduler } from '../poll/scheduler'
+import type { DiskCache } from '../sys/disk-cache'
 import { placeApproval, placeIsUnsettled, placeKey, settled, waitingIf, type ApprovalPlace } from './load'
 
 export interface RunViewsDeps {
@@ -48,6 +49,13 @@ export interface RunViewsDeps {
   changed: (change: { org: string; buildId: number }) => void
   now: () => number
   entities: Entities
+  /** Keeps finished runs' views and logs, shown at once next time while they're read again. */
+  cache?: DiskCache
+}
+
+interface SavedRunView {
+  projectId: string
+  view: RunView
 }
 
 export interface RunViews {
@@ -231,12 +239,22 @@ export function createRunViews(deps: RunViewsDeps): RunViews {
       }
       if (held.generation !== generation || views.get(held.key) !== held) return { view: loaded.view, changed: false, failure: null }
       held.reads = loaded.reads
-      return { view: loaded.view, changed: keep(held, loaded.view), failure: null }
+      const changed = keep(held, loaded.view)
+      if (changed && deps.cache && finishedStatus(loaded.reads.build.status)) {
+        void deps.cache.writeJson(held.org, savedKey(held.buildId), { projectId: held.projectId, view: loaded.view } satisfies SavedRunView)
+      }
+      return { view: loaded.view, changed, failure: null }
     } catch (error) {
       if (!held.view || views.get(held.key) !== held) throw error
       const stale: RunView = { ...held.view, stale: true, message: failureMessage(error, RUNS_LOAD_FAILED) }
       return { view: stale, changed: keep(held, stale), failure: error }
     }
+  }
+
+  async function savedView(held: Held): Promise<RunView | null> {
+    const saved = await deps.cache?.readJson<SavedRunView>(held.org, savedKey(held.buildId)).catch(() => null)
+    if (!saved?.view?.run || saved.projectId !== held.projectId) return null
+    return { ...saved.view, run: { ...saved.view.run, watched: deps.watched(held.org, held.buildId) } }
   }
 
   function keep(held: Held, view: RunView): boolean {
@@ -383,6 +401,12 @@ export function createRunViews(deps: RunViewsDeps): RunViews {
       await statusOf(input.org)
       const held = hold({ org: input.org, projectId: input.projectId, buildId: input.buildId })
       if (fresh(held)) return held.view
+      const saved = held.view === null && held.reads === null ? await savedView(held) : null
+      if (saved && held.view === null) {
+        held.view = saved
+        void reload(held)
+        return saved
+      }
       const loaded = await load(held)
       if (!loaded.view) throw loaded.failure
       return loaded.view
@@ -404,6 +428,10 @@ export function createRunViews(deps: RunViewsDeps): RunViews {
         await statusOf(org)
         const http = withSignal(deps.http, link.signal)
         const held = views.get(viewKey(org, buildId))
+        const done = held?.projectId === projectId && held.view !== null && !isActive(held.view.run)
+        const logKey = `runlog:${buildId}/${logId}:${first ?? 'tail'}`
+        const saved = done && deps.cache ? await deps.cache.readJson<LogChunk>(org, logKey) : null
+        if (saved) return saved
         const counted = held?.projectId === projectId ? held.reads?.logLines.get(logId) : undefined
         const total = counted ?? (await listLogs(http, org, projectId, buildId)).get(logId) ?? 0
         const tail = first === undefined
@@ -411,7 +439,9 @@ export function createRunViews(deps: RunViewsDeps): RunViews {
         const to = Math.min(from + MAX_LOG_LINES - 1, total)
         const lines = to < from ? [] : await getLogLines(http, org, projectId, buildId, logId, from, to)
         link.signal.throwIfAborted()
-        return capChunk({ logId, first: from, lines, total }, tail)
+        const chunk = capChunk({ logId, first: from, lines, total }, tail)
+        if (done && deps.cache && total > 0) void deps.cache.writeJson(org, logKey, chunk)
+        return chunk
       } catch (error) {
         if (link.signal.aborted) throw notConnected()
         throw loadFailure(error, RUNS_LOAD_FAILED)
@@ -556,4 +586,8 @@ export function capChunk(chunk: LogChunk, tail: boolean): LogChunk {
   if (count === chunk.lines.length) return chunk
   if (!tail) return { ...chunk, lines: chunk.lines.slice(0, count) }
   return { ...chunk, first: chunk.first + chunk.lines.length - count, lines: chunk.lines.slice(chunk.lines.length - count) }
+}
+
+function savedKey(buildId: number): string {
+  return `run:${buildId}`
 }

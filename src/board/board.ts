@@ -332,6 +332,9 @@ async function start(): Promise<void> {
   orca.plugin.on('work.agentWorking', event => panel.agentWorking(event))
   orca.plugin.on('work.siblingsChanged', event => panel.siblingsChanged(event))
   orca.plugin.on('actions.handbackChanged', target => panel.handbackChanged(target))
+  orca.plugin.on('work.detailsChanged', change => {
+    if (change.org === state?.ref.org) panel.detailsChanged(change.id)
+  })
   document.addEventListener('visibilitychange', () => {
     reportVisibility()
     if (document.visibilityState === 'visible') void load()

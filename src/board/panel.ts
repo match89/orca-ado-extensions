@@ -67,6 +67,8 @@ export interface Panel {
   agentWorking(event: ItemEvent): void
   siblingsChanged(event: ItemEvent): void
   handbackChanged(target: HandbackTarget): void
+  /** The saved copy shown for this item differs from Azure DevOps; show the new read. */
+  detailsChanged(id: number): void
   dispose(): void
 }
 
@@ -403,6 +405,9 @@ export function createPanel(host: PanelHost, api: PanelApi, deps: PanelDeps): Pa
     agentWorking: event => work?.start.agentWorking(event),
     siblingsChanged: event => work?.start.siblingsChanged(event),
     handbackChanged: target => work?.handback.changed(target),
+    detailsChanged(id) {
+      if (state?.id === id) void read(false)
+    },
     dispose() {
       stopAging()
       skeleton.controls.picker.close()

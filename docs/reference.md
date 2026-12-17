@@ -82,6 +82,16 @@ The plugin saves the last view of each tab, so that when Orca starts they show a
 - How it shows: the PRs and Pipelines tabs say `Showing what was saved last time. Refreshing…`, and a board says `Updated ‹time› · refreshing…`, until the first refresh replaces it. Approving, sharing and watching never act on saved data: they read Azure DevOps first. Saved data never sends a notification or changes the status bar counts.
 - When it is deleted: when you sign out of the organisation or remove it. A plugin update that changes what is saved discards the old copies.
 
+### Saved on disk
+
+Things that rarely change once read are also kept on disk, so opening them again shows at once and doesn't go to Azure DevOps first.
+
+- What is kept: finished runs and releases (their view and logs), the failed tests and screenshots of a finished run or release, work item details opened from a board, and the items and details of a sprint. A run or release that is still going isn't kept.
+- Where: `~/.orca-azure-devops/cache`, at most 1000 MB. Past that, what was opened least recently is deleted first.
+- How it shows: the saved copy shows at once, and the plugin reads Azure DevOps again in the background. When something changed, the view updates by itself. The **Tests** view of a saved copy says `Saved copy from ‹date›; Refresh reads it again.` **Refresh** always reads Azure DevOps.
+- Who sees it: only the account that saved it.
+- When it is deleted: when you sign out of the organisation or remove it. You can also delete the folder; it fills again as you open things.
+
 ## Settings
 
 In Orca, open Settings and find **Azure DevOps** in the list of plugins.

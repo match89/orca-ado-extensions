@@ -123,6 +123,8 @@ It writes `<workspace>/.orca-ado/<org>.<buildId>.adorun` in your focused workspa
 - A toolbar with the state, **Watch**, **Rerun failed stage**, **Cancel run** and **Open in Azure DevOps**.
 - For a stage waiting for approval, the approvers, the waiting time and **Approve…** and **Reject…** work as in the Pipelines tab. To ask someone, use **Share for approval** there.
 
+The tab remembers what it showed: **Logs**, **Tests** or **Artifacts**, the stage and step you clicked, and in **Tests** the tests you ticked, the stack traces you opened and how far you scrolled. Switching back to the tab, or opening the same run again, shows the same. The plugin keeps this for the 30 run and release tabs used most recently.
+
 The tab refreshes every 5 seconds while a step runs, every 30 seconds while the run is queued or waits for an approval, and every minute once it has finished, and slows down while nothing changes (see [Polling](reference.md#polling)). When a refresh fails, it keeps what it has and says why. When the run no longer exists, or you can't see it, it says so and stops refreshing.
 
 ### The log
@@ -163,7 +165,7 @@ Zips are opened, including zips inside zips, three levels deep. Zips over 100 MB
 
 Failed test actions show at the top of **Tests** and on each test, and ticking tests runs an action on just those. See [Actions](actions.md#where-the-buttons-show).
 
-Click a screenshot to see it full size. **Previous** and **Next**, or the arrow keys, step through every screenshot of the run. Images come through the plugin, so they never load from Azure DevOps directly. **Refresh** reads the tests again. The tab also reads them again when the run's state changes.
+Click a screenshot to see it full size. **Previous** and **Next**, or the arrow keys, step through every screenshot of the run. Images come through the plugin, so they never load from Azure DevOps directly. **Refresh** reads the tests again. The tab also reads them again when the run's state changes. The failed tests and screenshots of a finished run are kept on disk, so they show at once next time (see [Saved on disk](reference.md#saved-on-disk)).
 
 ### Artifacts and downloads
 

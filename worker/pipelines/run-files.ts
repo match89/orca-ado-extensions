@@ -1,5 +1,7 @@
 import type { ArtifactSummary, ImageChunk, SavedFile, TestsView } from '../../src/shared/tests'
 import { artifactZip, buildLogsZip, containerFile, containerFiles, listArtifacts } from '../ado/artifacts'
+import { getBuild } from '../ado/builds'
+import { finishedStatus } from '../../src/shared/runs'
 import type { AdoHttp } from '../ado/http'
 import { attachmentContent, failedResults, MAX_FAILED_RESULTS, resultAttachments, testRunsOfBuild } from '../ado/tests'
 import { DOWNLOAD } from '../messages'
@@ -27,6 +29,12 @@ export function createRunFiles(deps: { http: AdoHttp; collector: TestCollector; 
   function sourceOf({ org, projectId, buildId }: RunRef): TestSource {
     return {
       key: `${org}:build:${buildId}`,
+      org,
+      finished: async () => finishedStatus((await getBuild(http, org, projectId, buildId)).status),
+      reopen: locator =>
+        locator.kind === 'attachment'
+          ? attachmentContent(http, org, projectId, locator.runId, locator.resultId, locator.id)
+          : containerFile(http, org, projectId, locator.containerId, locator.path),
       async results() {
         const runs = await testRunsOfBuild(http, org, projectId, buildId)
         const failed = []
@@ -51,7 +59,12 @@ export function createRunFiles(deps: { http: AdoHttp; collector: TestCollector; 
           if (artifact.container) {
             const container = artifact.container
             for (const item of await containerFiles(http, org, projectId, container)) {
-              files.push({ name: item.path, size: item.size, open: () => containerFile(http, org, projectId, container.id, item.path) })
+              files.push({
+                name: item.path,
+                size: item.size,
+                open: () => containerFile(http, org, projectId, container.id, item.path),
+                locator: { kind: 'container', containerId: container.id, path: item.path }
+              })
             }
           } else if (artifact.downloadUrl) {
             files.push({ name: `${artifact.name}.zip`, size: artifact.size, open: () => artifactZip(http, org, artifact) })

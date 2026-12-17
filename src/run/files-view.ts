@@ -2,6 +2,7 @@ import { testKey, type ActionButton, type ActionTarget, type TestRef } from '../
 import { messageOf } from '../shared/messages'
 import type { ArtifactSummary, FailedTest, ImageChunk, SavedFile, ScreenshotRef, TestsView } from '../shared/tests'
 import { createActionsBar } from './actions-bar'
+import type { TestsMemo } from './tab-memory'
 import { button, el } from './render'
 
 /** What the Tests and Artifacts views read; a run tab and a release tab each supply their own. */
@@ -104,6 +105,12 @@ export function createTestsView() {
   let loads = 0
   let onChange: () => void = () => {}
   const selected = new Set<string>()
+  const expanded = new Set<string>()
+  let scrollTo: number | null = null
+  let onMemo: () => void = () => {}
+  node.addEventListener('scroll', () => {
+    if (view && !loading) onMemo()
+  })
   const cards = new Map<string, { test: FailedTest; slot: HTMLElement }>()
   const actions = createActionsBar({
     narrow: target => (target.kind === 'test' ? { ...target, tests: selection() } : target),
@@ -142,6 +149,7 @@ export function createTestsView() {
       loads += 1
       const present = new Set(next.failed.map(testKey))
       for (const key of selected) if (!present.has(key)) selected.delete(key)
+      for (const key of expanded) if (!present.has(key)) expanded.delete(key)
     } catch (failure) {
       if (source === from) error = messageOf(failure)
     } finally {
@@ -155,7 +163,7 @@ export function createTestsView() {
 
   function paint(): void {
     const head = el('div', 'files-head')
-    const summary = el('span', 'grow muted', loading ? 'Loading tests…' : view ? summaryText(view) : '')
+    const summary = el('span', 'grow muted', loading ? 'Loading tests…' : view ? summaryText(view) + savedText(view) : '')
     head.append(summary, button('Refresh', () => void load(true), 'button secondary small'))
     const parts: HTMLElement[] = [head]
     cards.clear()
@@ -176,6 +184,10 @@ export function createTestsView() {
     }
     node.replaceChildren(...parts)
     paintCardActions()
+    if (view && !loading && scrollTo !== null) {
+      node.scrollTop = scrollTo
+      scrollTo = null
+    }
   }
 
   function testCard(test: FailedTest, current: TestsView, all: ScreenshotRef[]): HTMLElement {
@@ -196,6 +208,7 @@ export function createTestsView() {
       if (pick.checked) selected.add(key)
       else selected.delete(key)
       actions.repaint()
+      onMemo()
     })
     title.append(pick, ` ✗ ${test.title}`)
     const slot = el('div', 'actions test-actions')
@@ -204,6 +217,12 @@ export function createTestsView() {
     if (test.errorMessage) card.append(el('pre', 'test-error', test.errorMessage))
     if (test.stackTrace) {
       const stack = el('details', 'test-stack')
+      stack.open = expanded.has(key)
+      stack.addEventListener('toggle', () => {
+        if (stack.open) expanded.add(key)
+        else expanded.delete(key)
+        onMemo()
+      })
       stack.append(el('summary', 'muted small', 'Stack trace'), el('pre', 'test-error', test.stackTrace))
       card.append(stack)
     }
@@ -240,12 +259,30 @@ export function createTestsView() {
     onChange(listener: () => void) {
       onChange = listener
     },
+    /** Called when ticked tests, open stack traces or the scroll position change. */
+    onMemo(listener: () => void) {
+      onMemo = listener
+    },
+    memo(): TestsMemo {
+      return { ticked: [...selected], expanded: [...expanded], scroll: Math.round(node.scrollTop) }
+    },
+    /** Ticks, opens and scrolls as remembered; call after `show`. */
+    restore(memo: TestsMemo) {
+      selected.clear()
+      expanded.clear()
+      for (const key of memo.ticked) selected.add(key)
+      for (const key of memo.expanded) expanded.add(key)
+      scrollTo = memo.scroll
+      if (view && !loading) paint()
+    },
     show(next: FilesSource) {
       if (source?.key !== next.key) {
         view = null
         error = null
         stale = false
         selected.clear()
+        expanded.clear()
+        scrollTo = null
       }
       source = next
       images.reset(next)
@@ -264,6 +301,12 @@ function summaryText(view: TestsView): string {
   const runs = `${view.runs.length} test run${view.runs.length === 1 ? '' : 's'}`
   if (view.failed.length === 0) return `No failed tests in ${runs}.`
   return `${view.failed.length}${view.more ? '+' : ''} failed test${view.failed.length === 1 ? '' : 's'} in ${runs}.`
+}
+
+function savedText(view: TestsView): string {
+  if (view.savedAt === undefined) return ''
+  const at = new Date(view.savedAt)
+  return ` Saved copy from ${at.toLocaleDateString()} ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}; Refresh reads it again.`
 }
 
 function seconds(ms: number): string {

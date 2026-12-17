@@ -63,3 +63,4 @@ Releases need **Release: Read** (`vso.release`), and the failed tests **Test Man
 
 - The tab reads the list when it opens, when it's over 20 seconds old, and every 60 seconds while it is visible. **Refresh** reads it at once. Nothing reads releases while the tab is hidden.
 - Watched releases are read every 60 seconds until they stop deploying.
+- A release that has stopped deploying is kept on disk with its logs and failed tests, so its tab shows at once next time and is checked in the background (see [Saved on disk](reference.md#saved-on-disk)). The release tab remembers what it showed, like the [run tab](pipelines.md#what-the-tab-shows).

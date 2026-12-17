@@ -180,7 +180,18 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
   document.body.append(overlay)
 
   let work: WorkSection | null = null
+  // Whether the shown copy has unsaved edits; a newer read replaces it only when it has none.
+  let edited = () => false
   const listening = [
+    orca.plugin.on('sprint.itemChanged', change => {
+      if (change.org !== ref.org || change.id !== id || edited()) return
+      orca.plugin.request('sprint.item', { org: ref.org, projectId: ref.projectId, id }).then(
+        detail => {
+          if (overlay.isConnected && !edited()) render(detail)
+        },
+        () => {}
+      )
+    }),
     orca.plugin.on('work.workspaceReady', event => work?.work.start.workspaceReady(event)),
     orca.plugin.on('work.agentWorking', event => work?.work.start.agentWorking(event)),
     orca.plugin.on('work.siblingsChanged', event => work?.work.start.siblingsChanged(event)),
@@ -271,6 +282,7 @@ export function showDetails(host: DetailsHost, id: number, fallbackUrl: string):
         },
         members
       )
+    edited = () => Object.keys(read()).length > 0
     const alert = el('p', 'banner')
     alert.setAttribute('role', 'alert')
     alert.hidden = true

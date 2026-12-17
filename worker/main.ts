@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as nodeHttp from 'node:http'
 import * as os from 'node:os'
+import * as path from 'node:path'
 import * as tls from 'node:tls'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import manifest from '../orca-plugin.json' with { type: 'json' }
@@ -10,6 +11,8 @@ import { registerHandbackHandlers } from './actions/handback-handlers'
 import { cachedCodeRepos, type CodeRepos } from './ado/code-projects'
 import { repositoryDefaultBranch } from './ado/pullrequests'
 import { createAzCliProvider, createAzProfiles } from './auth/azcli'
+import { createSwr } from './data/swr'
+import { createDiskCache } from './sys/disk-cache'
 import { createEntraProvider } from './auth/entra-provider'
 import { within } from './abort'
 import { closeAllListeners, listenForRedirect } from './auth/loopback'
@@ -159,6 +162,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   flushSaved = () =>
     within(persisted.flush(), FLUSH_WITHIN_MS, realClock).catch(() => log(`Saved data: not every view was written within ${FLUSH_WITHIN_MS} ms of shutting down.`))
   const savedTables = createSavedTables(entities, persisted)
+  const diskCache = createDiskCache({
+    fs,
+    root: path.join(home, '.orca-azure-devops', 'cache'),
+    accountOf: async org => (await connections.list()).find(status => status.org === org)?.account?.adoId ?? null,
+    log
+  })
+  const swr = createSwr({ cache: diskCache, now: Date.now, log })
   let links: Links | null = null
   const connections = createConnections({
     store,
@@ -202,6 +212,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       pressure.forget(org)
       metrics.forget(org)
       void persisted.forget(org)
+      void diskCache.forget(org)
+      swr.forget(org)
     },
     now: Date.now,
     log
@@ -219,7 +231,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     entities,
     persisted,
     savedTables,
-    log
+    log,
+    cache: diskCache,
+    detailsChanged: change => orca.panels.post('work.detailsChanged', change)
   })
   const showNotification = (n: Shown) => orca.host.call('notifications.show', n)
   const prs = createPrsService({
@@ -279,7 +293,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     watched: (org, buildId) => pipelines.isWatched(org, buildId),
     changed: change => orca.panels.post('runs.viewChanged', change),
     now: Date.now,
-    entities
+    entities,
+    cache: diskCache
   })
   const reviews = createReviews({ http, orgs: () => connections.list(), now: Date.now })
   const reviewActions = createReviewActions({
@@ -417,7 +432,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerOrgHandlers(host, connections, http)
   registerLinkHandlers(host, linkStore)
   registerWorkHandlers(host, { boards, http, call })
-  registerSprintHandlers(host, { http, orgs: () => connections.list(), call })
+  registerSprintHandlers(host, { http, orgs: () => connections.list(), call, swr })
   registerPrHandlers(host, { prs, actions: prActions })
   registerReviewHandlers(host, {
     reviews,
@@ -443,7 +458,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     reader: createReader({ wiki, call, fs })
   })
   const downloads = createDownloads({ fs, home, folder: () => pipelineSettings.downloadFolder(), platform: process.platform, run: runCommand })
-  const collector = createTestCollector(log)
+  const collector = createTestCollector(log, diskCache)
   const runFiles = createRunFiles({ http, collector, downloads })
   registerPipelineHandlers(host, {
     pipelines,
@@ -454,7 +469,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     openRun: input => openRun({ call, fs, now: Date.now }, input),
     openFile: input => openRunFile(openFileDeps, input)
   })
-  const releaseViews = createReleaseViews({ http, read: ref => releases.release(ref), now: Date.now })
+  const releaseViews = createReleaseViews({
+    http,
+    read: ref => releases.release(ref),
+    now: Date.now,
+    cache: diskCache,
+    changed: ref => orca.panels.post('releases.viewChanged', { org: ref.org, releaseId: ref.releaseId })
+  })
   const releaseFiles = createReleaseFiles({ http, views: releaseViews, collector, downloads, now: Date.now })
   registerReleaseHandlers(host, {
     releases,
