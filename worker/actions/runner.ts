@@ -172,7 +172,7 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
 
   let workspace: WorkspaceEntry
   let created = false
-  let worktree: { repo: string; branch: string; path: string } | null = null
+  let worktree: { repo: string; branch: string; path: string; movedFrom?: string } | null = null
   if ('folder' in where) {
     const name = branchOf(where, effective)
     if (tooLong(deps, promptFor(name))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
@@ -180,12 +180,13 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
     const release = deps.creating.hold(name)
     let made: Awaited<ReturnType<typeof ensureWorktree>>
     try {
-      made = await ensureWorktree({ git: deps.git, fs: deps.fs }, { clone, parent, repo, name, baseBranch })
+      const keep = (await listWorkspaces(deps.call)).filter(isLocalWorkspace).map(entry => entry.path)
+      made = await ensureWorktree({ git: deps.git, fs: deps.fs, log: deps.log }, { clone, parent, repo, name, baseBranch, keep })
     } finally {
       release()
     }
     if ('status' in made) return made
-    worktree = { repo, branch: name, path: made.path }
+    worktree = { repo, branch: name, path: made.path, ...(made.movedFrom ? { movedFrom: made.movedFrom } : {}) }
     workspace = host
   } else if ('create' in where) {
     const name = branchOf(where, effective)
@@ -251,7 +252,9 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
   }
   const asChat = inChat ? { chat: true as const } : {}
   if (created) return { status: 'created', branch, agent: cli, workspace: refOf(workspace), ...asChat }
-  const inWorktree = worktree ? { worktree: { branch: worktree.branch, folder: shownPath(worktree.path, deps.home) } } : {}
+  const inWorktree = worktree
+    ? { worktree: { branch: worktree.branch, folder: shownPath(worktree.path, deps.home), ...(worktree.movedFrom ? { movedFrom: shownPath(worktree.movedFrom, deps.home) } : {}) } }
+    : {}
   return { status: 'sent', agent: cli, workspace: refOf(workspace), ...inWorktree, ...asChat }
 }
 

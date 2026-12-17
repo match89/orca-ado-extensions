@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { StartRefused } from '../../src/shared/work'
-import { NO_GIT_WORKTREE, worktreeNotMade } from '../messages'
+import { NO_GIT_WORKTREE, worktreeInCheckout, worktreeNotMade, worktreeNotMoved } from '../messages'
 import type { RunResult } from '../sys/run'
 import { refuse } from '../workspace/launch'
 
@@ -9,13 +9,14 @@ export type GitRun = (folder: string, args: string[]) => Promise<RunResult>
 
 export interface WorktreeDeps {
   git: GitRun | null
-  fs: Pick<typeof import('node:fs/promises'), 'lstat'>
+  fs: Pick<typeof import('node:fs/promises'), 'lstat' | 'mkdir'>
+  log?: (message: string) => void
 }
 
 export interface WorktreePlan {
   /** A checkout of the repository, the worktree is made from. */
   clone: string
-  /** The folder a new worktree goes in, as `<repo>.<branch>`. */
+  /** The folder new worktrees go in, as `<repo>-worktrees/<branch>`; one on the branch elsewhere is moved here. */
   parent: string
   /** The repository's name, for the folder name. */
   repo: string
@@ -23,12 +24,16 @@ export interface WorktreePlan {
   name: string
   /** Where the branch starts when it's new, such as `origin/main`. */
   baseBranch: string
+  /** Folders open in Orca, never moved. */
+  keep?: string[]
 }
 
 export interface Worktree {
   path: string
   /** False when a worktree on the branch was there already. */
   made: boolean
+  /** Where the worktree was before it was moved into the project folder. */
+  movedFrom?: string
 }
 
 const MAX_SUFFIX = 20
@@ -46,8 +51,9 @@ export function worktreesOf(porcelain: string): { path: string; branch: string |
   return found
 }
 
-export function worktreeFolderName(repo: string, branch: string): string {
-  return `${slugOf(repo, 'repo')}.${slugOf(branch, 'work')}`
+/** Where a branch's worktree goes in the project folder: `<repo>-worktrees/<branch>`. */
+export function worktreeSubPath(repo: string, branch: string): string {
+  return path.join(`${slugOf(repo, 'repo')}-worktrees`, slugOf(branch, 'work'))
 }
 
 function slugOf(text: string, fallback: string): string {
@@ -55,8 +61,9 @@ function slugOf(text: string, fallback: string): string {
 }
 
 /**
- * A plain git worktree on `name` in `parent`, not added to Orca: the one already on that branch,
- * or a new one made from the local branch or, failing that, from `baseBranch`.
+ * A plain git worktree on `name` in `parent`, not added to Orca: the one already on that branch
+ * (moved into `parent` when it is elsewhere and not open in Orca), or a new one made from the
+ * local branch or, failing that, from `baseBranch`.
  */
 export async function ensureWorktree(deps: WorktreeDeps, plan: WorktreePlan): Promise<Worktree | StartRefused> {
   const { git } = deps
@@ -68,16 +75,34 @@ export async function ensureWorktree(deps: WorktreeDeps, plan: WorktreePlan): Pr
   if (listed.code !== 0) return refuse(worktreeNotMade(name, firstLine(listed.stderr)), 'danger')
   const entries = worktreesOf(listed.stdout)
   const on = entries.find(entry => entry.branch === `refs/heads/${name}`)
-  if (on && (await exists(on.path))) return { path: on.path, made: false }
-  if (on) await git(clone, ['worktree', 'prune'])
+  const onPath = on && (await exists(on.path)) ? on.path : null
+  if (on && !onPath) await git(clone, ['worktree', 'prune'])
+  const keep = [clone, entries[0]?.path ?? clone, ...(plan.keep ?? [])]
+  if (onPath && (isInside(parent, onPath) || keep.some(folder => samePath(folder, onPath)))) return { path: onPath, made: false }
 
-  const first = path.join(parent, worktreeFolderName(repo, name))
+  // A worktree in a checkout shows up there as new files, and the agent works in the wrong repository.
+  const top = await git(parent, ['rev-parse', '--show-toplevel'])
+  if (top.code === 0 && top.stdout.trim() !== '') {
+    const checkout = top.stdout.trim()
+    if (onPath) return { path: onPath, made: false }
+    return refuse(worktreeNotMade(name, worktreeInCheckout(parent, checkout)), 'warning')
+  }
+
+  const first = path.join(parent, worktreeSubPath(repo, name))
   let target: string | null = null
   for (let suffix = 1; suffix <= MAX_SUFFIX && target === null; suffix += 1) {
     const candidate = suffix === 1 ? first : `${first}-${suffix}`
     if (!(await exists(candidate))) target = candidate
   }
   if (target === null) return refuse(worktreeNotMade(name, `${path.basename(first)} and the folders numbered after it are taken`), 'warning')
+  await deps.fs.mkdir(path.dirname(target), { recursive: true }).catch(() => undefined)
+
+  if (onPath) {
+    const moved = await git(clone, ['worktree', 'move', onPath, target])
+    if (moved.code === 0) return { path: target, made: false, movedFrom: onPath }
+    deps.log?.(worktreeNotMoved(name, onPath, firstLine(moved.stderr)))
+    return { path: onPath, made: false }
+  }
 
   const local = (await git(clone, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`])).code === 0
   let added: RunResult
@@ -92,6 +117,17 @@ export async function ensureWorktree(deps: WorktreeDeps, plan: WorktreePlan): Pr
   }
   if (added.code !== 0) return refuse(worktreeNotMade(name, firstLine(added.stderr)), 'danger')
   return { path: target, made: true }
+}
+
+const norm = (folder: string) => path.resolve(folder).normalize('NFC').toLowerCase()
+
+function samePath(a: string, b: string): boolean {
+  return norm(a) === norm(b)
+}
+
+function isInside(folder: string, inner: string): boolean {
+  const relative = path.relative(norm(folder), norm(inner))
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
 }
 
 function firstLine(text: string): string {

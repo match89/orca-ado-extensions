@@ -20,7 +20,7 @@ import { copilotChatAgentLine, createAgentNames } from './agent-name'
 import { createChatLaunch, type ChatRequest } from './chat-launch'
 import { createActionChoices } from './customize'
 import { createActionTrust } from './catalog'
-import { worktreeFolderName, type GitRun } from './folder-worktree'
+import { worktreeSubPath, type GitRun } from './folder-worktree'
 import { createHandbacks } from './handback'
 import { multiRepoContract, outputContract } from './output'
 import { runContextFiles } from './run-context'
@@ -171,7 +171,7 @@ function detailsOf(over: Partial<WorkItemSummary> = {}): WorkItemDetails {
 
 /** The worktree an action makes next to the web-main checkout for a branch. */
 function worktreeOf(main: WorkspaceEntry, branch: string): string {
-  return path.join(path.dirname(main.path), worktreeFolderName('web-app', branch))
+  return path.join(path.dirname(main.path), worktreeSubPath('web-app', branch))
 }
 
 const IN_MAIN = { id: 'web-main', name: 'web-main' }
@@ -450,7 +450,7 @@ test('a pull request action opens a new tab with a git worktree on the source br
 
     const preview = await w.request('actions.preview', { target: PR_TARGET, key: action.key })
     assert.ok(!('status' in preview))
-    assert.equal(preview.place, `New tab in web-main, on ${SOURCE} of web-app in the worktree ${path.basename(path.dirname(main.path))}/web-app.feature-77-faster-search (from origin/${SOURCE} when new)`)
+    assert.equal(preview.place, `New tab in web-main, on ${SOURCE} of web-app in the worktree ${path.basename(path.dirname(main.path))}/web-app-worktrees/feature-77-faster-search (from origin/${SOURCE} when new)`)
     assert.equal(preview.prompt, `Review !77 (${SOURCE} into main). Context: .orca-ado/context/review-pr-pr-77.`)
 
     const result = await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash, trust: true })
@@ -458,9 +458,11 @@ test('a pull request action opens a new tab with a git worktree on the source br
     assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: { id: 'web-main', name: 'web-main' }, worktree: { branch: SOURCE, folder: worktree } })
     assert.deepEqual(
       gitCalls.map(call => call.args.join(' ')),
-      ['worktree list --porcelain', `rev-parse --verify --quiet refs/heads/${SOURCE}`, `fetch origin ${SOURCE}`, `worktree add --track -b ${SOURCE} ${worktree} origin/${SOURCE}`]
+      ['worktree list --porcelain', 'rev-parse --show-toplevel', `rev-parse --verify --quiet refs/heads/${SOURCE}`, `fetch origin ${SOURCE}`, `worktree add --track -b ${SOURCE} ${worktree} origin/${SOURCE}`]
     )
-    assert.ok(gitCalls.every(call => call.folder === main.path), 'the worktree comes from the checkout Orca knows')
+    const fromCheckout = gitCalls.filter(call => call.args[1] !== '--show-toplevel')
+    assert.ok(fromCheckout.every(call => call.folder === main.path), 'the worktree comes from the checkout Orca knows')
+    assert.deepEqual(gitCalls.find(call => call.args[1] === '--show-toplevel')?.folder, path.dirname(main.path), 'the folder it goes in is checked not to be in a checkout')
     assert.deepEqual(guarded, [SOURCE], 'the arm hook is told to keep out while the worktree is made')
     const launch = calls.find(call => call.method === 'agent.launch')?.params as { workspaceId: string; prompt: string }
     assert.equal(launch.workspaceId, 'web-main', 'the agent opens in a new tab of the same workspace')
@@ -884,11 +886,11 @@ test("a run whose repository is only a clone in the linked folder offers that fo
       const listedRun: ActionList = await w.request('actions.list', { target: RUN_TARGET })
       assert.deepEqual(listedRun.actions.map(each => [each.key, each.blocked]), [['project:fix-run', null]])
       const preview = (await w.request('actions.preview', { target: RUN_TARGET, key: 'project:fix-run' })) as ActionPreview
-      assert.equal(preview.place, `New tab in work, on ${FIX_BRANCH} of web-app in the worktree work/web-app.fix-web-app-ci-20261211.3 (from origin/main when new)`)
+      assert.equal(preview.place, `New tab in work, on ${FIX_BRANCH} of web-app in the worktree work/web-app-worktrees/fix-web-app-ci-20261211.3 (from origin/main when new)`)
       const result = await w.request('actions.run', { target: RUN_TARGET, key: 'project:fix-run', hash: preview.hash, trust: true })
-      const worktree = path.join(linked, worktreeFolderName('web-app', FIX_BRANCH))
+      const worktree = path.join(linked, worktreeSubPath('web-app', FIX_BRANCH))
       assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: { id: 'work-ws', name: 'work' }, worktree: { branch: FIX_BRANCH, folder: worktree } })
-      assert.ok(gitCalls.every(call => call.folder === clone), 'the worktree comes from the clone')
+      assert.ok(gitCalls.filter(call => call.args[1] !== '--show-toplevel').every(call => call.folder === clone), 'the worktree comes from the clone')
       assert.deepEqual(gitCalls.at(-1)?.args, ['worktree', 'add', '--no-track', '-b', FIX_BRANCH, worktree, 'origin/main'])
       assert.deepEqual(
         calls.map(call => call.method).filter(method => method !== 'workspace.list' && method !== 'project.list' && method !== 'workspace.readContext'),

@@ -46,7 +46,7 @@ import { contextDirOf, contextFiles, filesOf, type ContextFiles } from './contex
 import { globMatches, type ActionDef, type FailedTestSource, type PrWhen, type ReleaseSource, type ReleaseWhen, type RunResult, type RunWhen, type TestWhen, type Variables, type WorkItemWhen } from './definition'
 import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, MAX_RELATED_ITEMS, prContextFiles, type FileDiffText, type RelatedPr } from './pr-context'
 import { FAILED_LOG_TAIL_LINES, failuresMarkdown, fitLogs, logsMarkdown, MAX_FAILED_LOGS, runContextFiles, runMarkdown, type FailedLog } from './run-context'
-import { worktreeFolderName } from './folder-worktree'
+import { worktreeSubPath } from './folder-worktree'
 import { actionsHome, cloneFolder, linkedClone, tabHome, type LinkedClone, type LinkedDeps } from './linked-clone'
 import { collectScreenshots, releaseMarkdown, releaseTitle, testsMarkdown } from './test-context'
 
@@ -764,7 +764,7 @@ export function placeText(where: Exclude<Where, StartRefused>): string {
   if ('workspace' in where) return `In ${where.workspace.name}, on ${workspaceBranch(where.workspace)}`
   if ('folder' in where) {
     const { host, parent, repo, name, baseBranch } = where.folder
-    return `New tab in ${host.name}, on ${name} of ${repo} in the worktree ${path.basename(parent)}/${worktreeFolderName(repo, name)} (from ${baseBranch} when new)`
+    return `New tab in ${host.name}, on ${name} of ${repo} in the worktree ${path.join(path.basename(parent), worktreeSubPath(repo, name))} (from ${baseBranch} when new)`
   }
   const { name, baseBranch } = where.create
   return baseBranch ? `New workspace on ${name}, from ${baseBranch}` : `New workspace on ${name}`

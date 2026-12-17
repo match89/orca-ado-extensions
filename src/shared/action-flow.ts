@@ -153,7 +153,7 @@ export function actionNotice(title: string, result: ActionResult): StartNotice {
     case 'sent': {
       const tab = result.chat ? 'a new chat' : 'a new tab'
       return result.worktree
-        ? { tone: 'success', text: `${result.agent} is starting "${title}" in ${tab} of ${result.workspace.name}, on ${result.worktree.branch} in ${result.worktree.folder}.`, show: result.workspace }
+        ? { tone: 'success', text: `${result.agent} is starting "${title}" in ${tab} of ${result.workspace.name}, on ${result.worktree.branch} in ${result.worktree.folder}${result.worktree.movedFrom ? `, moved there from ${result.worktree.movedFrom}` : ''}.`, show: result.workspace }
         : { tone: 'success', text: `${result.agent} is starting "${title}" in ${result.chat ? 'a new chat of ' : ''}${result.workspace.name}.`, show: result.workspace }
     }
   }

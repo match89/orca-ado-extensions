@@ -542,6 +542,14 @@ export function worktreeNotMade(branch: string, why: string): string {
   return `Couldn't make a worktree on ${branch}: ${why}.`
 }
 
+export function worktreeInCheckout(folder: string, checkout: string): string {
+  return `${folder} is inside the git checkout ${checkout}, which would see the worktree as new files. Link a project folder that isn't a git checkout`
+}
+
+export function worktreeNotMoved(branch: string, from: string, why: string): string {
+  return `Couldn't move the worktree on ${branch} from ${from} into the project folder, so the agent works there: ${why}`
+}
+
 export function noTabHome(repo: string): string {
   return `Open the project folder linked to this Azure DevOps project in Orca, or a workspace of ${repo}, so the agent has a place to open its tab.`
 }
