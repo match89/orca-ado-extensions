@@ -536,6 +536,12 @@ export function cloneFolderTaken(folder: string, repo: string): string {
   return `${folder} already exists and isn't a clone of ${repo}. Move it, or change "Folder for new clones", then try again.`
 }
 
+export const ADD_NEEDS_HOME = 'Adding the repository to Orca needs a workspace in Orca to run in. Open any folder in Orca, then try again.'
+
+export function repoNotAdded(folder: string): string {
+  return `Orca didn't add ${folder} in time. Check the terminal that ran "orca repo add", then press the button again.`
+}
+
 export const CHECKOUT_GONE = "That repository's folder isn't a git checkout any more. Choose another."
 
 export function checkoutFolderNotYours(folder: string): string {

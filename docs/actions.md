@@ -41,7 +41,9 @@ The repository is:
 - for a release, the same for the repository of its primary build artifact;
 - for failed tests, that of their run or release.
 
-Without one, only your own actions show. The plugin reads at most 50 files of at most 64 KB from each folder. The file name, without `.md`, is the action's id: letters, digits, dots, dashes and underscores.
+When that repository has no `.github/ado-actions` folder, or has no Orca workspace at all, the plugin uses the folder project linked to the same Azure DevOps project, if that folder has one. This suits a shared folder that holds the team's agents, skills and actions next to the clones.
+
+Without either, only your own actions show. The plugin reads at most 50 files of at most 64 KB from each folder. The file name, without `.md`, is the action's id: letters, digits, dots, dashes and underscores.
 
 ## An example
 
@@ -123,6 +125,7 @@ inputs:
 - A release whose primary build artifact was built from the default branch works the same way, on a branch named by **Branch name for fixing a release** (`releaseBranchTemplate`, default `fix/{definition}-{release}`).
 - A run that built a tag, or a repository outside Azure Repos, has no workspace, and its buttons are off. So does a release with no build artifact from Azure Repos.
 - One action runs at a time per pull request, run, release or set of tests; a second press while it starts says so.
+- A new workspace needs the repository in Orca. When it isn't there but a clone of it sits in the linked project folder, the button still works: the preview says so, and the first press types `orca repo add` for that clone in a terminal of the folder project, waits up to 45 seconds for Orca to add it, then makes the workspace. Without a clone either, the button stays off.
 
 ### More than one repository
 

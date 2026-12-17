@@ -44,6 +44,7 @@ import { contextDirOf, contextFiles, filesOf, type ContextFiles } from './contex
 import { globMatches, type ActionDef, type FailedTestSource, type PrWhen, type ReleaseSource, type ReleaseWhen, type RunResult, type RunWhen, type TestWhen, type Variables, type WorkItemWhen } from './definition'
 import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, MAX_RELATED_ITEMS, prContextFiles, type FileDiffText, type RelatedPr } from './pr-context'
 import { FAILED_LOG_TAIL_LINES, failuresMarkdown, fitLogs, logsMarkdown, MAX_FAILED_LOGS, runContextFiles, runMarkdown, type FailedLog } from './run-context'
+import { actionsHome, addToOrca, linkedClone, type LinkedClone, type LinkedDeps } from './linked-clone'
 import { collectScreenshots, releaseMarkdown, releaseTitle, testsMarkdown } from './test-context'
 
 /** Where pull request and run data comes from; main wires these to the review and run services. */
@@ -62,7 +63,7 @@ export interface ObjectSources {
   screenshot: (org: string, projectId: string, source: TestSourceRef, key: string) => Promise<{ name: string; data: Buffer }>
 }
 
-export interface SubjectDeps extends LaunchDeps, ObjectSources {
+export interface SubjectDeps extends LaunchDeps, ObjectSources, LinkedDeps {
   pending: PendingLinks
   remoteSets: RemoteSets
   creating: CreateGuard
@@ -74,8 +75,11 @@ export interface SubjectDeps extends LaunchDeps, ObjectSources {
   releaseBranchTemplate: () => string
 }
 
-/** `fresh`: `name` is a new branch the plugin chose, which Customize may rename. */
-export interface CreatePlan { projectId: string; name: string; baseBranch?: string; fresh?: boolean }
+/**
+ * `fresh`: `name` is a new branch the plugin chose, which Customize may rename. A null `projectId`
+ * comes with `add`: a clone in the linked project folder that is added to Orca first.
+ */
+export interface CreatePlan { projectId: string | null; name: string; baseBranch?: string; fresh?: boolean; add?: LinkedClone }
 
 export type Where = { workspace: WorkspaceEntry } | { create: CreatePlan } | StartRefused
 
@@ -119,10 +123,14 @@ const RESULT_OF: Partial<Record<RunState, RunResult>> = {
   canceled: 'canceled'
 }
 
-export function subjectOf(deps: SubjectDeps, target: ActionTarget): Promise<Subject> {
+export async function subjectOf(deps: SubjectDeps, target: ActionTarget): Promise<Subject> {
+  if (target.kind === 'workItem') return itemSubject(deps, target)
+  const subject = await objectSubject(deps, target)
+  return { ...subject, ...(await actionsHome(deps, subject, target.org, target.projectId)) }
+}
+
+function objectSubject(deps: SubjectDeps, target: Exclude<ActionTarget, { kind: 'workItem' }>): Promise<Subject> {
   switch (target.kind) {
-    case 'workItem':
-      return itemSubject(deps, target)
     case 'pullRequest':
       return prSubject(deps, target)
     case 'run':
@@ -220,10 +228,10 @@ async function itemSubject(deps: SubjectDeps, { org, id, repo, also }: Extract<A
     return { reused, inOrca: keys.filter(key => !reused.some(sibling => sibling.key === key)).map(key => wanted.get(key) as LocalRepo) }
   }
 
+  const home = await actionsHome(deps, { projectId, projectPath: await projectPathOf(deps, projectId) }, org, projectOf(details.item.url))
   return {
     objectId: id,
-    projectId,
-    projectPath: await projectPathOf(deps, projectId),
+    ...home,
     workspace,
     async applies(action) {
       if (action.on !== 'workItem') return false
@@ -251,7 +259,7 @@ async function itemSubject(deps: SubjectDeps, { org, id, repo, also }: Extract<A
       const parent = action.context.includes('parent') && parentId ? await deps.details(org, parentId, false).catch(() => null) : null
       return contextFiles(action.context, { details: full, parent })
     },
-    create: plan => createItemWorkspace(deps, { projectId: plan.projectId, branch: plan.name, ref }),
+    create: plan => (plan.projectId === null ? Promise.resolve(refuse(NO_PROJECT, 'danger')) : createItemWorkspace(deps, { projectId: plan.projectId, branch: plan.name, ref })),
     async others(action) {
       const plan = await planned(action)
       return 'status' in plan ? plan : [...plan.reused.map(sibling => sibling.repo), ...plan.inOrca.map(each => each.name)]
@@ -276,6 +284,7 @@ async function prSubject(deps: SubjectDeps, { org, projectId: adoProject, repoId
   const raw = await deps.pullRequest(key)
   const pr = toPrSummary(raw, org)
   const repo = await repoWorkspaces(deps, { org, project: pr.projectName, repo: pr.repoName })
+  const clone = repo.home ? null : await linkedClone(deps, { org, project: pr.projectName, repo: pr.repoName })
   const onSource = raw.forkSource ? null : repo.on(pr.source)
   const projectId = (onSource ?? repo.home)?.workspace.projectId ?? null
   let myId: Promise<string | null> | null = null
@@ -290,13 +299,14 @@ async function prSubject(deps: SubjectDeps, { org, projectId: adoProject, repoId
       return prApplies(action.when, pr, mine)
     },
     async where(action) {
-      if (!repo.home) return refuse(noRepoWorkspace(pr.repoName), 'warning')
+      if (!repo.home && !clone) return refuse(noRepoWorkspace(pr.repoName), 'warning')
       // A fork's branch isn't in this repository; a local branch of the same name holds other code.
       if (raw.forkSource) return refuse(CHECKOUT_FORK, 'warning')
       if (onSource) return { workspace: onSource.workspace }
       if (action.workspace === 'current') return refuse(prNoWorkspace(pr.source), 'warning')
       if (pr.status !== 'active') return refuse(REVIEW_PR_CLOSED, 'warning')
-      if (!projectId) return refuse(NO_PROJECT, 'danger')
+      if (!repo.home && clone) return { create: { projectId: null, add: clone, name: pr.source, baseBranch: `${clone.remote}/${pr.source}` } }
+      if (!projectId || !repo.home) return refuse(NO_PROJECT, 'danger')
       return { create: { projectId, name: pr.source, baseBranch: `${repo.home.remote.remote}/${pr.source}` } }
     },
     variables: (action, branch) => ({
@@ -344,6 +354,7 @@ interface BranchSpot {
 async function placeOf(deps: SubjectDeps, spot: BranchSpot): Promise<Place> {
   const { repo: source, branch } = spot
   const repo = source ? await repoWorkspaces(deps, { org: spot.org, project: source.projectName, repo: source.name }) : null
+  const clone = source && repo && !repo.home ? await linkedClone(deps, { org: spot.org, project: source.projectName, repo: source.name }) : null
   const onBranch = repo?.on(branch) ?? null
   const projectId = (onBranch ?? repo?.home)?.workspace.projectId ?? null
   let fixBranch: Promise<string> | null = null
@@ -360,13 +371,15 @@ async function placeOf(deps: SubjectDeps, spot: BranchSpot): Promise<Place> {
       if (!source || !repo) return refuse(spot.noRepo, 'warning')
       if (spot.fork) return refuse(CHECKOUT_FORK, 'warning')
       if (branch === '' || branch.startsWith('refs/')) return refuse(spot.notABranch, 'warning')
-      if (!repo.home) return refuse(noRepoWorkspace(source.name), 'warning')
+      if (!repo.home && !clone) return refuse(noRepoWorkspace(source.name), 'warning')
       if (action.workspace === 'current') return onBranch ? { workspace: onBranch.workspace } : refuse(runNoWorkspace(branch), 'warning')
       const wanted = await branchToFix(source.id, source.projectId)
       const found = repo.on(wanted)
       if (found) return { workspace: found.workspace }
-      if (!projectId) return refuse(NO_PROJECT, 'danger')
-      return { create: { projectId, name: wanted, baseBranch: `${repo.home.remote.remote}/${branch}`, ...(wanted !== branch ? { fresh: true } : {}) } }
+      const fresh = wanted !== branch ? { fresh: true } : {}
+      if (!repo.home && clone) return { create: { projectId: null, add: clone, name: wanted, baseBranch: `${clone.remote}/${branch}`, ...fresh } }
+      if (!projectId || !repo.home) return refuse(NO_PROJECT, 'danger')
+      return { create: { projectId, name: wanted, baseBranch: `${repo.home.remote.remote}/${branch}`, ...fresh } }
     }
   }
 }
@@ -603,9 +616,11 @@ async function projectPathOf(deps: SubjectDeps, projectId: string | null): Promi
   return project && isLocalWorkspace({ hostId: project.hostId } as WorkspaceEntry) ? project.path : null
 }
 
-async function createGuarded(deps: SubjectDeps, { projectId, name, baseBranch }: CreatePlan): Promise<Created | StartRefused> {
+async function createGuarded(deps: SubjectDeps, { projectId: known, name, baseBranch, add }: CreatePlan): Promise<Created | StartRefused> {
   const release = deps.creating.hold(name)
   try {
+    const projectId = known ?? (add ? await addToOrca(deps, add) : refuse(NO_PROJECT, 'danger'))
+    if (typeof projectId !== 'string') return projectId
     return await deps.call('workspace.create', { projectId, name, ...(baseBranch ? { baseBranch } : {}), open: true })
   } catch (error) {
     return refusedBy(error)
@@ -725,5 +740,7 @@ async function failedLogsOf(
 
 export function placeText(where: Exclude<Where, StartRefused>): string {
   if ('workspace' in where) return `In ${where.workspace.name}, on ${workspaceBranch(where.workspace)}`
-  return where.create.baseBranch ? `New workspace on ${where.create.name}, from ${where.create.baseBranch}` : `New workspace on ${where.create.name}`
+  const { name, baseBranch, add } = where.create
+  const made = baseBranch ? `New workspace on ${name}, from ${baseBranch}` : `New workspace on ${name}`
+  return add ? `${made}, after adding ${add.repo.name} from your project folder to Orca` : made
 }

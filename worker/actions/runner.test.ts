@@ -270,6 +270,12 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     releaseLog: async ({ logId, first }) => logOf(logId, first),
     tests: async () => testsOf(),
     screenshot: async (_org, _project, _source, key) => ({ name: `${key}.png`, data: Buffer.from(`png ${key}`) }),
+    projects: { linkOf: async () => null, foldersOf: async () => [], expectProject: () => {} },
+    folders: { fs, uid: process.getuid?.() ?? 0, topLevel: async folder => folder, hasHead: async () => true, remotes: async () => [] },
+    files: { id: () => '0123456789abcdef01234567', write: async () => {}, remove: async () => {}, sweep: async () => 0 },
+    shell: { platform: 'darwin', shell: '/bin/zsh' },
+    hasGit: true,
+    later: (_ms, run) => void setImmediate(run),
     ...over
   }
   const w = await mountWorker({ default: orca => registerActionHandlers(orca, deps, new Map()) })
@@ -763,3 +769,66 @@ test('a run fix branch can be renamed, a pull request source branch cannot', () 
     assert.equal(reviewPreview.customize.branch, null)
     assert.deepEqual(await w.request('actions.run', { target: PR_TARGET, key: review.key, hash: review.hash, trust: true, custom: { branch: 'other' } }), { status: 'refused', message: ACTION_BRANCH_FIXED, tone: 'warning' })
   }))
+
+test("a run whose repository is only a clone in the linked folder offers that folder's actions, and adds the clone to Orca before it runs", async () => {
+  let linked = ''
+  let clone = ''
+  let added = false
+  const calls: { method: string; params: unknown }[] = []
+  const listed: WorkspaceEntry[] = []
+  const link = { org: 'contoso', projectId: 'proj-1', projectName: 'Fabrikam Web', teamId: 't', teamName: 'Team' }
+  const expected: string[] = []
+  await setup(
+    async ({ w, main }) => {
+      linked = path.join(path.dirname(main.path), 'work')
+      clone = path.join(linked, 'web-clone')
+      await fs.mkdir(path.join(linked, '.github/ado-actions'), { recursive: true })
+      await fs.writeFile(path.join(linked, '.github/ado-actions/fix-run.md'), RUN_FIX)
+      await fs.mkdir(path.join(clone, '.git'), { recursive: true })
+      listed.push({ id: 'work-ws', kind: 'folder', name: 'work', path: linked, branch: null, hostId: null, projectId: 'work' })
+      const listedRun: ActionList = await w.request('actions.list', { target: RUN_TARGET })
+      assert.deepEqual(listedRun.actions.map(each => [each.key, each.blocked]), [['project:fix-run', null]])
+      const preview = (await w.request('actions.preview', { target: RUN_TARGET, key: 'project:fix-run' })) as ActionPreview
+      assert.equal(preview.place, `New workspace on ${FIX_BRANCH}, from origin/main, after adding web-app from your project folder to Orca`)
+      const result = await w.request('actions.run', { target: RUN_TARGET, key: 'project:fix-run', hash: preview.hash, trust: true })
+      assert.equal(result.status, 'created')
+      const terminal = calls.find(call => call.method === 'terminal.create')?.params as { command: string; workspaceId: string }
+      assert.match(terminal.command, /orca repo add --path /)
+      assert.equal(terminal.workspaceId, 'work-ws')
+      assert.deepEqual(expected, [clone], 'the new project is linked to the Azure DevOps project')
+      const create = calls.find(call => call.method === 'workspace.create')?.params
+      assert.deepEqual(create, { projectId: 'web-clone', name: FIX_BRANCH, baseBranch: 'origin/main', open: true })
+    },
+    undefined,
+    {
+      projects: { linkOf: async () => link, foldersOf: async () => [linked], expectProject: folder => void expected.push(folder) },
+      remoteSets: async folder => ({ ado: folder === clone ? [WEB] : [], other: null }),
+      call: async (method, params) => {
+        calls.push({ method, params })
+        if (method === 'workspace.list') return { workspaces: listed, truncated: false }
+        if (method === 'workspace.readContext') return null
+        if (method === 'project.list')
+          return {
+            projects: [
+              { id: 'work', name: 'work', kind: 'folder', hostId: null, path: linked },
+              ...(added ? [{ id: 'web-clone', name: 'web-clone', kind: 'git', hostId: null, path: clone }] : [])
+            ]
+          }
+        if (method === 'terminal.create') {
+          added = true
+          return { terminalId: 't-add' }
+        }
+        if (method === 'workspace.create') {
+          const { name } = params as { name: string }
+          const made: WorkspaceEntry = { id: `new:${name}`, kind: 'worktree', name, path: path.join(linked, name.replace(/\W+/g, '-')), branch: `refs/heads/${name}`, hostId: null, projectId: 'web-clone' }
+          await fs.mkdir(made.path, { recursive: true })
+          listed.push(made)
+          return { workspaceId: made.id }
+        }
+        if (method === 'agent.launch') return { terminalId: 'term-1' }
+        if (method === 'terminal.focus') return {}
+        throw new Error(`unexpected ${method}`)
+      }
+    }
+  )
+})

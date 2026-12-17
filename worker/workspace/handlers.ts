@@ -138,6 +138,12 @@ export async function registerWorkspaceHandlers(
     releaseBranchTemplate: settings.releaseBranchTemplate,
     defaultAgent: settings.defaultAgent,
     creating,
+    projects,
+    folders,
+    files,
+    shell,
+    hasGit,
+    later,
     ...objects
   }, starting)
   registerSetupHandlers(orca, {
