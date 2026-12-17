@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { testKey, type ActionTarget, type TestRef, type TestSourceRef } from '../../src/shared/actions'
 import type { LogChunk, RunState, RunSummary, RunView } from '../../src/shared/pipelines'
@@ -18,6 +19,7 @@ import {
   NO_ITEM_WORKSPACE,
   NO_PROJECT,
   noRepoWorkspace,
+  noTabHome,
   prNoWorkspace,
   RELEASE_NO_REPO,
   RELEASE_NOT_A_BRANCH,
@@ -44,7 +46,7 @@ import { contextDirOf, contextFiles, filesOf, type ContextFiles } from './contex
 import { globMatches, type ActionDef, type FailedTestSource, type PrWhen, type ReleaseSource, type ReleaseWhen, type RunResult, type RunWhen, type TestWhen, type Variables, type WorkItemWhen } from './definition'
 import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, MAX_RELATED_ITEMS, prContextFiles, type FileDiffText, type RelatedPr } from './pr-context'
 import { FAILED_LOG_TAIL_LINES, failuresMarkdown, fitLogs, logsMarkdown, MAX_FAILED_LOGS, runContextFiles, runMarkdown, type FailedLog } from './run-context'
-import { actionsHome, addToOrca, linkedClone, type LinkedClone, type LinkedDeps } from './linked-clone'
+import { actionsHome, cloneFolder, linkedClone, tabHome, type LinkedClone, type LinkedDeps } from './linked-clone'
 import { collectScreenshots, releaseMarkdown, releaseTitle, testsMarkdown } from './test-context'
 
 /** Where pull request and run data comes from; main wires these to the review and run services. */
@@ -75,13 +77,16 @@ export interface SubjectDeps extends LaunchDeps, ObjectSources, LinkedDeps {
   releaseBranchTemplate: () => string
 }
 
-/**
- * `fresh`: `name` is a new branch the plugin chose, which Customize may rename. A null `projectId`
- * comes with `add`: a clone in the linked project folder that is added to Orca first.
- */
-export interface CreatePlan { projectId: string | null; name: string; baseBranch?: string; fresh?: boolean; add?: LinkedClone }
+/** `fresh`: `name` is a new branch the plugin chose, which Customize may rename. */
+export interface CreatePlan { projectId: string | null; name: string; baseBranch?: string; fresh?: boolean }
 
-export type Where = { workspace: WorkspaceEntry } | { create: CreatePlan } | StartRefused
+/**
+ * Work on `name` in a plain git worktree next to `clone`, made from `baseBranch` when the branch
+ * is new, with the agent in a new tab of `host`. Nothing is added to Orca.
+ */
+export interface FolderPlan { host: WorkspaceEntry; clone: string; repo: string; name: string; baseBranch: string; fresh?: boolean }
+
+export type Where = { workspace: WorkspaceEntry } | { create: CreatePlan } | { folder: FolderPlan } | StartRefused
 
 /** The repositories an agent works in besides its own workspace's: `here` names that one. */
 export interface Repos { here: string; siblings: Sibling[] }
@@ -305,9 +310,9 @@ async function prSubject(deps: SubjectDeps, { org, projectId: adoProject, repoId
       if (onSource) return { workspace: onSource.workspace }
       if (action.workspace === 'current') return refuse(prNoWorkspace(pr.source), 'warning')
       if (pr.status !== 'active') return refuse(REVIEW_PR_CLOSED, 'warning')
-      if (!repo.home && clone) return { create: { projectId: null, add: clone, name: pr.source, baseBranch: `${clone.remote}/${pr.source}` } }
-      if (!projectId || !repo.home) return refuse(NO_PROJECT, 'danger')
-      return { create: { projectId, name: pr.source, baseBranch: `${repo.home.remote.remote}/${pr.source}` } }
+      const spot = await folderSpot(deps, { org, project: pr.projectName, repo: pr.repoName }, repo.home, clone)
+      if ('status' in spot) return spot
+      return { folder: { ...spot, name: pr.source, baseBranch: `${spot.remote}/${pr.source}` } }
     },
     variables: (action, branch) => ({
       ...common(action, `pr-${prId}`, branch, org, pr.projectName),
@@ -377,9 +382,9 @@ async function placeOf(deps: SubjectDeps, spot: BranchSpot): Promise<Place> {
       const found = repo.on(wanted)
       if (found) return { workspace: found.workspace }
       const fresh = wanted !== branch ? { fresh: true } : {}
-      if (!repo.home && clone) return { create: { projectId: null, add: clone, name: wanted, baseBranch: `${clone.remote}/${branch}`, ...fresh } }
-      if (!projectId || !repo.home) return refuse(NO_PROJECT, 'danger')
-      return { create: { projectId, name: wanted, baseBranch: `${repo.home.remote.remote}/${branch}`, ...fresh } }
+      const folder = await folderSpot(deps, { org: spot.org, project: source.projectName, repo: source.name }, repo.home, clone)
+      if ('status' in folder) return folder
+      return { folder: { ...folder, name: wanted, baseBranch: `${folder.remote}/${branch}`, ...fresh } }
     }
   }
 }
@@ -594,6 +599,21 @@ async function builtBranch(deps: SubjectDeps, org: string, projectId: string, ru
 }
 
 /** The repository's local workspaces, worktrees and the focused one first. */
+/** The checkout a worktree is made from, and the Orca workspace the agent's tab opens in. */
+async function folderSpot(
+  deps: SubjectDeps,
+  target: { org: string; project: string; repo: string },
+  home: RepoWorkspace | null,
+  clone: LinkedClone | null
+): Promise<Omit<FolderPlan, 'name' | 'baseBranch' | 'fresh'> & { remote: string } | StartRefused> {
+  const checkout = home ? { path: home.workspace.path, remote: home.remote.remote } : clone ? { path: await cloneFolder(deps, clone), remote: clone.remote } : null
+  if (!checkout) return refuse(noRepoWorkspace(target.repo), 'warning')
+  if (typeof checkout.path !== 'string') return checkout.path
+  const host = await tabHome(deps, { org: target.org, project: target.project, checkout: checkout.path }, home?.workspace ?? null)
+  if (!host) return refuse(noTabHome(target.repo), 'warning')
+  return { host, clone: checkout.path, repo: target.repo, remote: checkout.remote }
+}
+
 async function repoWorkspaces(
   deps: SubjectDeps,
   target: { org: string; project: string; repo: string }
@@ -616,11 +636,10 @@ async function projectPathOf(deps: SubjectDeps, projectId: string | null): Promi
   return project && isLocalWorkspace({ hostId: project.hostId } as WorkspaceEntry) ? project.path : null
 }
 
-async function createGuarded(deps: SubjectDeps, { projectId: known, name, baseBranch, add }: CreatePlan): Promise<Created | StartRefused> {
+async function createGuarded(deps: SubjectDeps, { projectId, name, baseBranch }: CreatePlan): Promise<Created | StartRefused> {
+  if (!projectId) return refuse(NO_PROJECT, 'danger')
   const release = deps.creating.hold(name)
   try {
-    const projectId = known ?? (add ? await addToOrca(deps, add) : refuse(NO_PROJECT, 'danger'))
-    if (typeof projectId !== 'string') return projectId
     return await deps.call('workspace.create', { projectId, name, ...(baseBranch ? { baseBranch } : {}), open: true })
   } catch (error) {
     return refusedBy(error)
@@ -740,7 +759,10 @@ async function failedLogsOf(
 
 export function placeText(where: Exclude<Where, StartRefused>): string {
   if ('workspace' in where) return `In ${where.workspace.name}, on ${workspaceBranch(where.workspace)}`
-  const { name, baseBranch, add } = where.create
-  const made = baseBranch ? `New workspace on ${name}, from ${baseBranch}` : `New workspace on ${name}`
-  return add ? `${made}, after adding ${add.repo.name} from your project folder to Orca` : made
+  if ('folder' in where) {
+    const { host, clone, repo, name, baseBranch } = where.folder
+    return `New tab in ${host.name}, on ${name} of ${repo} in a worktree next to ${path.basename(clone)} (from ${baseBranch} when new)`
+  }
+  const { name, baseBranch } = where.create
+  return baseBranch ? `New workspace on ${name}, from ${baseBranch}` : `New workspace on ${name}`
 }

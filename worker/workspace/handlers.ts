@@ -1,3 +1,4 @@
+import type { GitRun } from '../actions/folder-worktree'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { CodeRepos } from '../ado/code-projects'
 import type { AdoHttp } from '../ado/http'
@@ -39,6 +40,8 @@ export interface WorkspaceHandlerDeps {
   team: (org: string) => Promise<string | null>
   home: string
   hasGit: boolean
+  /** Runs git, for the worktrees actions work in; null when git wasn't found. */
+  git: GitRun | null
   root: RootDeps
   codeRepos: (org: string) => CodeRepos
   folders: FolderDeps
@@ -56,7 +59,7 @@ export interface WorkspaceHandlerDeps {
 
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
-  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http, projects }: WorkspaceHandlerDeps
+  { boards, store, call, arm, remoteSets, entities, team, home, hasGit, git, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http, projects }: WorkspaceHandlerDeps
 ): Promise<{ links: LinkStore }> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
@@ -140,10 +143,7 @@ export async function registerWorkspaceHandlers(
     creating,
     projects,
     folders,
-    files,
-    shell,
-    hasGit,
-    later,
+    git,
     ...objects
   }, starting)
   registerSetupHandlers(orca, {

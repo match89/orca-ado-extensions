@@ -43,12 +43,6 @@ export function siblingCommand({ fileId, folder, branch }: { fileId: string; fol
   )
 }
 
-/** Adds a repository found on disk to Orca, so a workspace can then be made in it. */
-export function repoAddCommand({ fileId, folder }: { fileId: string; folder: string }): StartCommand | null {
-  if (PATH_CONTROL.test(folder)) throw new Error(`A folder can't hold a control character: ${JSON.stringify(folder)}`)
-  return assemble(fileId, { full: '', short: '' }, (_value, file) => `orca repo add --path ${file('folder', folder)}`)
-}
-
 export function promptFor(prompts: Prompts, platform: string = process.platform): { prompt: string; shortened: boolean } {
   const full = promptText(prompts.full)
   const shortened = Buffer.byteLength(full) > (platform === 'win32' ? MAX_WINDOWS_PROMPT_BYTES : MAX_PROMPT_BYTES)

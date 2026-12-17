@@ -2,35 +2,27 @@ import path from 'node:path'
 import type { Link } from '../../src/shared/links'
 import type { StartRefused } from '../../src/shared/work'
 import type { Links } from '../links/links'
-import { ADD_NEEDS_HOME, CHECKOUT_GONE, COMMAND_TOO_LONG, NO_GIT, repoNotAdded, START_FILES_NOT_REMOVED, TERMINAL_REFUSED } from '../messages'
-import { shownPath, type FolderDeps } from '../workspace/clone'
-import { repoAddCommand } from '../workspace/command'
+import { CHECKOUT_GONE } from '../messages'
+import type { FolderDeps } from '../workspace/clone'
 import { checkoutsIn } from '../workspace/folder-checkouts'
-import { focusedWorkspace, isLocalWorkspace, listWorkspaces, type HostCall } from '../workspace/focused'
-import { refuse, refusedCode } from '../workspace/launch'
+import { isLocalWorkspace, listWorkspaces, type HostCall, type WorkspaceEntry } from '../workspace/focused'
+import { refuse } from '../workspace/launch'
 import { sameRepo, type AdoRepo, type RemoteSets } from '../workspace/remotes'
 import { localRepos, type LocalRepo } from '../workspace/repo-candidates'
-import { runIn } from '../workspace/repo-for-item'
-import { unsupportedShell, type ShellHost } from '../workspace/shell'
 import { checkoutFolder } from '../workspace/start-siblings'
-import { START_FILE_MS, type StartFiles } from '../workspace/start-files'
 import { PROJECT_ACTIONS_FOLDER } from './catalog'
-
-export const ADD_WAIT_MS = 45_000
-export const ADD_POLL_MS = 1_000
+import type { GitRun } from './folder-worktree'
 
 /** What the actions need to use the Orca project linked to an Azure DevOps project, and the clones in its folder. */
 export interface LinkedDeps {
   call: HostCall
   remoteSets: RemoteSets
   log: (message: string) => void
-  projects: Pick<Links, 'linkOf' | 'foldersOf' | 'expectProject'>
+  projects: Pick<Links, 'linkOf' | 'foldersOf'>
   folders: FolderDeps
-  files: StartFiles
-  shell: ShellHost
-  hasGit: boolean
   home: string
-  later: (ms: number, run: () => void) => void
+  /** Runs git, for the worktrees agents work in; null when git wasn't found. */
+  git: GitRun | null
 }
 
 /** A repository that is only a clone in a linked project folder, not in Orca yet. */
@@ -84,37 +76,32 @@ export async function linkedClone(deps: LinkedDeps, repo: AdoRepo): Promise<Link
   return null
 }
 
-/** Runs `orca repo add` for the clone in a terminal and waits for Orca's project there. */
-export async function addToOrca(deps: LinkedDeps, clone: LinkedClone): Promise<string | StartRefused> {
-  const unsupported = unsupportedShell(deps.shell)
-  if (unsupported) return refuse(unsupported, 'warning')
-  if (!deps.hasGit) return refuse(NO_GIT, 'danger')
+/** The checkout folder of a linked clone, checked to be a git checkout that belongs to you. */
+export async function cloneFolder(deps: Pick<LinkedDeps, 'folders' | 'home'>, clone: LinkedClone): Promise<string | StartRefused> {
   const folder = await checkoutFolder(deps, clone.repo)
-  if (folder === 'gone') return refuse(CHECKOUT_GONE, 'warning')
-  if (typeof folder !== 'string') return folder
-  const already = await projectAt(deps, folder)
-  if (already) return already
-  const listed = await listWorkspaces(deps.call)
-  const homes = listed.filter(isLocalWorkspace)
-  if (homes.length === 0) return refuse(ADD_NEEDS_HOME, 'warning')
-  const home = runIn({ workspaces: homes }, (await focusedWorkspace(deps.call, listed))?.id ?? null)
-  const built = repoAddCommand({ fileId: deps.files.id(), folder })
-  if (!built) return refuse(COMMAND_TOO_LONG, 'danger')
-  const remove = () => deps.files.remove(Object.keys(built.files)).catch(() => deps.log(START_FILES_NOT_REMOVED))
-  await deps.files.write(built.files)
-  deps.later(START_FILE_MS, () => void remove())
-  deps.projects.expectProject(folder, clone.link)
-  try {
-    await deps.call('terminal.create', { workspaceId: home.id, title: `ADO · add ${clone.repo.name}`, command: built.command })
-  } catch (error) {
-    void remove()
-    if (!refusedCode(error)) throw error
-    return refuse(TERMINAL_REFUSED, 'danger')
-  }
-  for (let waited = 0; waited < ADD_WAIT_MS; waited += ADD_POLL_MS) {
-    await new Promise<void>(resolve => deps.later(ADD_POLL_MS, resolve))
-    const added = await projectAt(deps, folder)
-    if (added) return added
-  }
-  return refuse(repoNotAdded(shownPath(folder, deps.home)), 'warning')
+  return folder === 'gone' ? refuse(CHECKOUT_GONE, 'warning') : folder
+}
+
+/**
+ * The Orca workspace an agent's tab opens in for work on a repository checked out at `checkout`:
+ * the linked project folder holding it, else `fallback` (the repository's own workspace), else
+ * any linked project folder that is open in Orca.
+ */
+export async function tabHome(
+  deps: Pick<LinkedDeps, 'call' | 'projects'>,
+  target: { org: string; project: string; checkout: string },
+  fallback: WorkspaceEntry | null
+): Promise<WorkspaceEntry | null> {
+  const link = await deps.projects.linkOf(target.org, target.project)
+  const folders = link ? await deps.projects.foldersOf(link) : []
+  if (folders.length === 0) return fallback
+  const listed = (await listWorkspaces(deps.call)).filter(isLocalWorkspace)
+  const open = folders.flatMap(folder => listed.filter(entry => sameFolder(entry.path, folder)))
+  const holding = open.find(entry => isInside(entry.path, target.checkout))
+  return holding ?? fallback ?? open[0] ?? null
+}
+
+function isInside(folder: string, inner: string): boolean {
+  const relative = path.relative(folder.normalize('NFC').toLowerCase(), inner.normalize('NFC').toLowerCase())
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
 }

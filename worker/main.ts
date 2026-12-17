@@ -87,6 +87,7 @@ import { registerWorkspaceHandlers } from './workspace/handlers'
 import { createStartFiles } from './workspace/start-files'
 
 const SHUTDOWN = { killAfterMs: 1_500, withinMs: 1_900 }
+const GIT_WORKTREE_MS = 120_000
 const FLUSH_WITHIN_MS = 1_500
 
 let stopPolling = () => {}
@@ -387,6 +388,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     team: async org => (await connections.list()).find(status => status.org === org)?.boards?.teamId ?? null,
     home,
     hasGit: gitPath !== null,
+    git: gitPath ? (folder, args) => runCommand(gitPath, ['-C', folder, ...args], { timeoutMs: GIT_WORKTREE_MS }) : null,
     root: { fs, uid },
     codeRepos: org => {
       const table = entities.of(org).codeRepos

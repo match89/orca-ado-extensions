@@ -5,6 +5,7 @@ import type { StartRefused } from '../../src/shared/work'
 import { ACTION_BRANCH_FIXED, ACTION_CHANGED, ACTION_GONE, ACTION_MODEL_IGNORED, ACTION_NOT_LISTED, ACTION_PROMPT_TOO_LONG, ACTION_RUNNING, ACTION_UNTRUSTED, actionInputMissing, agentNotFound, BAD_AGENT, contextNotWritten } from '../messages'
 import type { DraftFs } from '../wiki/draft-files'
 import { MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, validAgent } from '../workspace/command'
+import { shownPath } from '../workspace/clone'
 import { listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
 import { refuse } from '../workspace/launch'
 import { reposSection, withRepos } from '../workspace/siblings'
@@ -15,6 +16,7 @@ import { readCatalog, trustScope, type ActionFs, type ActionTrust, type LoadedAc
 import { contextDirOf, contextFileNames, writeContext } from './context'
 import { agentsFound, choicesToKeep, effectiveOf, fileValues, inputVariables, missingInputs, rememberedOf, type ActionChoiceStore, type Effective } from './customize'
 import { render, workspacesOf, type ActionDef, type AgentCli, type Variables } from './definition'
+import { ensureWorktree } from './folder-worktree'
 import { clearOutput, type HandbackFs, type Handbacks } from './handback'
 import { multiRepoContract, outputContract } from './output'
 import { placeText, subjectOf, workspaceBranch, type Subject, type SubjectDeps, type Where } from './subjects'
@@ -87,7 +89,7 @@ async function previewAction(deps: ActionDeps, target: ActionTarget, key: string
     trusted: trusted(deps, subject, loaded),
     agent: effective.cli,
     agentName: effective.agentName,
-    place: placeText('create' in where ? { create: { ...where.create, name: branch } } : where),
+    place: placeText(named(where, branch)),
     context: contextFileNames(action.context).map(name => `${dir}/${name}`),
     ...(others.length > 0 ? { also: others } : {}),
     prompt: effective.prompt ?? promptOf(action, effective, subject.variables(action, branch)),
@@ -122,12 +124,20 @@ function withWorkspace(action: ActionDef, workspace: ActionWorkspace): ActionDef
 }
 
 function renamable(where: Exclude<Where, StartRefused>): boolean {
-  return 'create' in where && where.create.fresh === true
+  if ('create' in where) return where.create.fresh === true
+  return 'folder' in where && where.folder.fresh === true
 }
 
 function branchOf(where: Exclude<Where, StartRefused>, effective: Effective): string {
   if ('workspace' in where) return workspaceBranch(where.workspace)
-  return renamable(where) && effective.branch !== null ? effective.branch : where.create.name
+  const planned = 'create' in where ? where.create.name : where.folder.name
+  return renamable(where) && effective.branch !== null ? effective.branch : planned
+}
+
+function named(where: Exclude<Where, StartRefused>, name: string): Exclude<Where, StartRefused> {
+  if ('create' in where) return { create: { ...where.create, name } }
+  if ('folder' in where) return { folder: { ...where.folder, name } }
+  return where
 }
 
 function storedOf(deps: ActionDeps, subject: Subject, loaded: LoadedAction) {
@@ -159,7 +169,22 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
 
   let workspace: WorkspaceEntry
   let created = false
-  if ('create' in where) {
+  let worktree: { repo: string; branch: string; path: string } | null = null
+  if ('folder' in where) {
+    const name = branchOf(where, effective)
+    if (tooLong(deps, promptFor(name))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
+    const { host, clone, repo, baseBranch } = where.folder
+    const release = deps.creating.hold(name)
+    let made: Awaited<ReturnType<typeof ensureWorktree>>
+    try {
+      made = await ensureWorktree({ git: deps.git, fs: deps.fs }, { clone, name, baseBranch })
+    } finally {
+      release()
+    }
+    if ('status' in made) return made
+    worktree = { repo, branch: name, path: made.path }
+    workspace = host
+  } else if ('create' in where) {
     const name = branchOf(where, effective)
     if (tooLong(deps, promptFor(name))) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
     const made = await subject.create({ ...where.create, name })
@@ -174,11 +199,12 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
 
   // Once the workspace exists the panel must hear of it, even when the run stops short.
   const stopped = (refused: StartRefused): ActionResult => (created ? { ...refused, workspace: refOf(workspace) } : refused)
-  const branch = workspaceBranch(workspace)
+  const branch = worktree?.branch ?? workspaceBranch(workspace)
   const repos = await subject.repos(action, workspace, created)
   if ('status' in repos) return stopped(repos)
   const multiPr = action.output === 'pullRequestDraft' && repos.siblings.length > 0
-  const prompt = withRepos(promptFor(branch), [reposSection(repos.here, repos.siblings), multiPr ? multiRepoContract() : ''].filter(Boolean).join('\n\n'))
+  const sections = [worktree ? worktreeSection(worktree) : '', reposSection(repos.here, repos.siblings), multiPr ? multiRepoContract() : '']
+  const prompt = withRepos(promptFor(branch), sections.filter(Boolean).join('\n\n'))
   if (tooLong(deps, prompt)) return stopped(refuse(ACTION_PROMPT_TOO_LONG, 'danger'))
   const contextDir = contextDirOf(action.id, subject.objectId)
   try {
@@ -189,7 +215,7 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
   }
   const name = cli === 'copilot' ? effective.agentName : null
   const model = MODEL_CLIS.has(cli) ? effective.model : null
-  const dirs = siblingDirs(repos.siblings)
+  const dirs = [...(worktree ? [worktree.path] : []), ...siblingDirs(repos.siblings)]
   if (name || model || dirs.length > 0) deps.agentNames.expect(workspace.id, cli, { name, dirs, model })
   let launched: Awaited<ReturnType<Subject['launch']>>
   try {
@@ -215,7 +241,18 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
       startedAt: deps.now()
     })
   }
-  return created ? { status: 'created', branch, agent: cli, workspace: refOf(workspace) } : { status: 'sent', agent: cli, workspace: refOf(workspace) }
+  if (created) return { status: 'created', branch, agent: cli, workspace: refOf(workspace) }
+  const inWorktree = worktree ? { worktree: { branch: worktree.branch, folder: shownPath(worktree.path, deps.home) } } : {}
+  return { status: 'sent', agent: cli, workspace: refOf(workspace), ...inWorktree }
+}
+
+function worktreeSection({ repo, branch, path: folder }: { repo: string; branch: string; path: string }): string {
+  const shown = (text: string) => text.replace(/[\u0000-\u001f\u007f`]/g, "'")
+  return [
+    '## Where to work',
+    `The code is in a git worktree of ${shown(repo)} at \`${shown(folder)}\`, on branch \`${shown(branch)}\`. It is not this folder.`,
+    'Read, change, build, commit and push there. Keep the context files of this action where they are.'
+  ].join('\n\n')
 }
 
 async function findAction(deps: ActionDeps, subject: Subject, key: string): Promise<LoadedAction | null> {

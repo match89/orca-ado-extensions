@@ -1,0 +1,50 @@
+import { execFileSync } from 'node:child_process'
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { assert, test } from 'orca/testing'
+import { NO_GIT_WORKTREE } from '../messages'
+import { runCommand } from '../sys/run'
+import { ensureWorktree, type GitRun } from './folder-worktree'
+
+const git: GitRun = (folder, args) => runCommand('git', ['-C', folder, ...args], { timeoutMs: 30_000 })
+
+function sh(folder: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', folder, ...args], { encoding: 'utf8' }).trim()
+}
+
+test('a worktree is made next to the clone from the remote branch, reused, and falls back to a numbered folder', async () => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ado-worktree-')))
+  try {
+    const origin = path.join(dir, 'origin.git')
+    const clone = path.join(dir, 'web')
+    execFileSync('git', ['init', '--bare', '-b', 'main', origin])
+    execFileSync('git', ['clone', '-q', origin, clone])
+    for (const [key, value] of [['user.email', 'a@b.c'], ['user.name', 'A'], ['commit.gpgsign', 'false']]) sh(clone, 'config', key, value)
+    sh(clone, 'commit', '-q', '--allow-empty', '-m', 'one')
+    sh(clone, 'push', '-q', 'origin', 'main')
+    sh(clone, 'push', '-q', 'origin', 'main:feature/7-search')
+    const deps = { git, fs }
+
+    const source = await ensureWorktree(deps, { clone, name: 'feature/7-search', baseBranch: 'origin/feature/7-search' })
+    assert.deepEqual(source, { path: path.join(dir, 'web.feature-7-search'), made: true })
+    assert.ok(!('status' in source))
+    assert.equal(sh(source.path, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/feature/7-search', 'the source branch tracks its remote')
+    assert.deepEqual(await ensureWorktree(deps, { clone, name: 'feature/7-search', baseBranch: 'origin/feature/7-search' }), { path: source.path, made: false })
+
+    await fs.mkdir(path.join(dir, 'web.fix-ci-1'))
+    const fix = await ensureWorktree(deps, { clone, name: 'fix/ci-1', baseBranch: 'origin/main' })
+    assert.deepEqual(fix, { path: path.join(dir, 'web.fix-ci-1-2'), made: true }, 'a taken folder gets a number')
+    assert.ok(!('status' in fix))
+    assert.equal(sh(fix.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'fix/ci-1')
+    assert.throws(() => sh(fix.path, 'rev-parse', '--abbrev-ref', '@{upstream}'), /no upstream/)
+
+    await fs.rm(fix.path, { recursive: true })
+    const again = await ensureWorktree(deps, { clone, name: 'fix/ci-1', baseBranch: 'origin/main' })
+    assert.deepEqual(again, { path: path.join(dir, 'web.fix-ci-1-2'), made: true }, 'a removed worktree is pruned and its local branch checked out again')
+
+    assert.deepEqual(await ensureWorktree({ git: null, fs }, { clone, name: 'x', baseBranch: 'origin/main' }), { status: 'refused', message: NO_GIT_WORKTREE, tone: 'danger' })
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})

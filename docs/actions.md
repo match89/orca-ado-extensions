@@ -111,21 +111,22 @@ inputs:
 | --- | --- | --- |
 | `workItem` | `newBranch` | The item's workspace, or a new one on the branch your branch template gives, in the chosen repository. |
 | `workItem` | `current` | The item's workspace only; the button is off until it has one. |
-| `pullRequest` | `prSource` | Any Orca workspace on the pull request's source branch, or a new one on that branch, made from the remote branch. |
+| `pullRequest` | `prSource` | Any Orca workspace on the pull request's source branch, or else a git worktree on that branch, made from the remote branch (see below). |
 | `pullRequest` | `current` | A workspace on the source branch only; otherwise the button says to check out the pull request first. |
-| `run` | `runBranch` | A workspace on the branch the run built, or a new one on it. A run of a pull request builds the pull request's source branch. |
+| `run` | `runBranch` | A workspace on the branch the run built, or else a git worktree on it. A run of a pull request builds the pull request's source branch. |
 | `run` | `current` | A workspace on the run's branch only. |
-| `release` | `artifactBranch` | A workspace on the branch the release's primary build artifact was built from, or a new one on it. |
+| `release` | `artifactBranch` | A workspace on the branch the release's primary build artifact was built from, or else a git worktree on it. |
 | `release` | `current` | A workspace on that branch only. |
 | `test` | `sourceBranch` | As `runBranch` for a run's tests, and as `artifactBranch` for a release's. |
 | `test` | `current` | A workspace on that branch only. |
 
-- A new workspace is only made for a pull request that is still active and doesn't come from a fork. A run of a fork's pull request has no workspace either.
-- A run on the repository's default branch works on a new branch made from it, named by the **Branch name for fixing a run** setting (`runBranchTemplate`, default `fix/{pipeline}-{runNumber}`). A second press finds that branch's workspace.
+- Pull request, run, release and test actions never add a project or a workspace to Orca. When no Orca workspace is on the branch, the press makes a plain git worktree on it next to the repository's checkout (`<checkout>.<branch>`, numbered when taken), or reuses the one already on that branch. The agent then opens in a new tab of the linked project folder that holds the checkout, or else of the repository's workspace in Orca, or else of any open linked project folder. The prompt ends with a **Where to work** section naming the worktree, and Copilot and Claude get `--add-dir` for it. The context folder stays in the workspace the tab opens in. The preview says `New tab in …`.
+- The checkout the worktree comes from is the repository's workspace in Orca, or else a clone of it in the linked project folder. With neither, the button stays off.
+- Only a pull request that is still active and doesn't come from a fork gets a worktree. A run of a fork's pull request has none either.
+- A run on the repository's default branch works on a new branch made from it, named by the **Branch name for fixing a run** setting (`runBranchTemplate`, default `fix/{pipeline}-{runNumber}`). A second press finds that branch's worktree.
 - A release whose primary build artifact was built from the default branch works the same way, on a branch named by **Branch name for fixing a release** (`releaseBranchTemplate`, default `fix/{definition}-{release}`).
 - A run that built a tag, or a repository outside Azure Repos, has no workspace, and its buttons are off. So does a release with no build artifact from Azure Repos.
 - One action runs at a time per pull request, run, release or set of tests; a second press while it starts says so.
-- A new workspace needs the repository in Orca. When it isn't there but a clone of it sits in the linked project folder, the button still works: the preview says so, and the first press types `orca repo add` for that clone in a terminal of the folder project, waits up to 45 seconds for Orca to add it, then makes the workspace. Without a clone either, the button stays off.
 
 ### More than one repository
 

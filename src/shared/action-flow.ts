@@ -151,7 +151,9 @@ export function actionNotice(title: string, result: ActionResult): StartNotice {
     case 'created':
       return { tone: 'success', text: `${result.branch} is open, and ${result.agent} is starting "${title}".`, show: result.workspace }
     case 'sent':
-      return { tone: 'success', text: `${result.agent} is starting "${title}" in ${result.workspace.name}.`, show: result.workspace }
+      return result.worktree
+        ? { tone: 'success', text: `${result.agent} is starting "${title}" in a new tab of ${result.workspace.name}, on ${result.worktree.branch} in ${result.worktree.folder}.`, show: result.workspace }
+        : { tone: 'success', text: `${result.agent} is starting "${title}" in ${result.workspace.name}.`, show: result.workspace }
   }
 }
 

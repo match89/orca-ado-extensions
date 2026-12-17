@@ -19,6 +19,7 @@ import type { AdoRemote } from '../workspace/remotes'
 import { createAgentNames } from './agent-name'
 import { createActionChoices } from './customize'
 import { createActionTrust } from './catalog'
+import { worktreeFolderName, type GitRun } from './folder-worktree'
 import { createHandbacks } from './handback'
 import { multiRepoContract, outputContract } from './output'
 import { runContextFiles } from './run-context'
@@ -167,6 +168,13 @@ function detailsOf(over: Partial<WorkItemSummary> = {}): WorkItemDetails {
   return { item, descriptionMd: 'Filter by make.', acceptanceMd: '', comments: [], links: [], assignee: null, tasks: [], moreTasks: 0, tasksRead: true, prs: [], taskTypes: [], taskType: null, readAt: 0 }
 }
 
+/** The worktree an action makes next to the web-main checkout for a branch. */
+function worktreeOf(main: WorkspaceEntry, branch: string): string {
+  return path.join(path.dirname(main.path), worktreeFolderName(main.path, branch))
+}
+
+const IN_MAIN = { id: 'web-main', name: 'web-main' }
+
 async function setup(
   run: (desk: Awaited<ReturnType<typeof deskOf>>) => Promise<void>,
   launch: () => unknown = () => ({ terminalId: 'term-1' }),
@@ -203,6 +211,29 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
   const creating = createCreateGuard()
   const handbacks = await createHandbacks(store, () => T0)
   const guarded: string[] = []
+  // A stand-in for git: each clone is on main, worktrees are recorded as they're added.
+  const gitCalls: { folder: string; args: string[] }[] = []
+  const worktrees: { path: string; branch: string }[] = []
+  const git: GitRun = async (folder, args) => {
+    gitCalls.push({ folder, args })
+    const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+    if (args[0] === 'worktree' && args[1] === 'list') {
+      const all = [{ path: folder, branch: 'main' }, ...worktrees]
+      return ok(all.map(each => `worktree ${each.path}\nHEAD 0000\nbranch refs/heads/${each.branch}\n`).join('\n'))
+    }
+    if (args[0] === 'rev-parse') return { code: 1, stdout: '', stderr: '' }
+    if (args[0] === 'fetch') return ok()
+    if (args[0] === 'worktree' && args[1] === 'add') {
+      const at = args.indexOf('-b')
+      const name = args[at + 1]
+      const target = args[at + 2]
+      if (creating.holds(name)) guarded.push(name)
+      await fs.mkdir(target, { recursive: true })
+      worktrees.push({ path: target, branch: name })
+      return ok()
+    }
+    return ok()
+  }
   const deps: ActionDeps = {
     call: async (method, params) => {
       calls.push({ method, params })
@@ -270,17 +301,14 @@ async function deskOf(dir: string, launch: () => unknown, over: Partial<ActionDe
     releaseLog: async ({ logId, first }) => logOf(logId, first),
     tests: async () => testsOf(),
     screenshot: async (_org, _project, _source, key) => ({ name: `${key}.png`, data: Buffer.from(`png ${key}`) }),
-    projects: { linkOf: async () => null, foldersOf: async () => [], expectProject: () => {} },
+    projects: { linkOf: async () => null, foldersOf: async () => [] },
     folders: { fs, uid: process.getuid?.() ?? 0, topLevel: async folder => folder, hasHead: async () => true, remotes: async () => [] },
-    files: { id: () => '0123456789abcdef01234567', write: async () => {}, remove: async () => {}, sweep: async () => 0 },
-    shell: { platform: 'darwin', shell: '/bin/zsh' },
-    hasGit: true,
-    later: (_ms, run) => void setImmediate(run),
+    git,
     ...over
   }
   const w = await mountWorker({ default: orca => registerActionHandlers(orca, deps, new Map()) })
   const methods = () => calls.map(call => call.method).filter(method => method !== 'workspace.list' && method !== 'project.list' && method !== 'workspace.readContext')
-  return { w, calls, methods, main, created, agentNames, guarded, listed, handbacks, home: deps.home }
+  return { w, calls, methods, main, created, agentNames, guarded, listed, handbacks, home: deps.home, gitCalls, worktrees }
 }
 
 test('a new-branch action needs trust, then creates the workspace bare, writes context and launches the named agent', () =>
@@ -411,8 +439,8 @@ test("a work item action makes the other repositories' worktrees on its branch a
     { api: true }
   ))
 
-test('a pull request action creates a workspace on the source branch, then reuses it', () =>
-  setup(async ({ w, calls, methods, main, guarded }) => {
+test('a pull request action opens a new tab with a git worktree on the source branch, then reuses the worktree', () =>
+  setup(async ({ w, calls, methods, main, guarded, gitCalls, agentNames }) => {
     await writeAction(main, 'review-pr', PR_REVIEW)
     const listed: ActionList = await w.request('actions.list', { target: PR_TARGET })
     assert.deepEqual(listed.actions.map(button => [button.key, button.blocked]), [['project:review-pr', null]], 'work item actions stay off pull requests')
@@ -420,20 +448,30 @@ test('a pull request action creates a workspace on the source branch, then reuse
 
     const preview = await w.request('actions.preview', { target: PR_TARGET, key: action.key })
     assert.ok(!('status' in preview))
-    assert.equal(preview.place, `New workspace on ${SOURCE}, from origin/${SOURCE}`)
+    assert.equal(preview.place, `New tab in web-main, on ${SOURCE} of web-app in a worktree next to web-main (from origin/${SOURCE} when new)`)
     assert.equal(preview.prompt, `Review !77 (${SOURCE} into main). Context: .orca-ado/context/review-pr-pr-77.`)
 
     const result = await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash, trust: true })
-    assert.deepEqual(result, { status: 'created', branch: SOURCE, agent: 'claude', workspace: { id: `new:${SOURCE}`, name: SOURCE } })
-    assert.deepEqual(calls.find(call => call.method === 'workspace.create')?.params, { projectId: PROJECT, name: SOURCE, baseBranch: `origin/${SOURCE}`, open: true })
-    assert.deepEqual(guarded, [SOURCE], 'the arm hook is told to keep out while the action creates')
-    const dir = path.join(main.path, '..', SOURCE.replace(/\W+/g, '-'), '.orca-ado/context/review-pr-pr-77')
+    const worktree = path.join(path.dirname(main.path), 'web-main.feature-77-faster-search')
+    assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: { id: 'web-main', name: 'web-main' }, worktree: { branch: SOURCE, folder: worktree } })
+    assert.deepEqual(
+      gitCalls.map(call => call.args.join(' ')),
+      ['worktree list --porcelain', `rev-parse --verify --quiet refs/heads/${SOURCE}`, `fetch origin ${SOURCE}`, `worktree add --track -b ${SOURCE} ${worktree} origin/${SOURCE}`]
+    )
+    assert.ok(gitCalls.every(call => call.folder === main.path), 'the worktree comes from the checkout Orca knows')
+    assert.deepEqual(guarded, [SOURCE], 'the arm hook is told to keep out while the worktree is made')
+    const launch = calls.find(call => call.method === 'agent.launch')?.params as { workspaceId: string; prompt: string }
+    assert.equal(launch.workspaceId, 'web-main', 'the agent opens in a new tab of the same workspace')
+    assert.ok(launch.prompt.includes(`## Where to work\n\nThe code is in a git worktree of web-app at \`${worktree}\`, on branch \`${SOURCE}\``), launch.prompt)
+    assert.equal(agentNames.commandFor({ agent: 'claude', workspaceId: 'web-main', command: 'claude' }), `claude --add-dir '${worktree}'`)
+    const dir = path.join(main.path, '.orca-ado/context/review-pr-pr-77')
     assert.deepEqual((await fs.readdir(dir)).sort(), ['diff.md', 'pr.md'])
     assert.match(await fs.readFile(path.join(dir, 'diff.md'), 'utf8'), /\+new src\/filters\.ts/)
 
     const again = await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash })
-    assert.deepEqual(again, { status: 'sent', agent: 'claude', workspace: { id: `new:${SOURCE}`, name: SOURCE } })
-    assert.deepEqual(methods(), ['workspace.create', 'agent.launch', 'terminal.focus', 'agent.launch', 'terminal.focus'])
+    assert.deepEqual(again, result)
+    assert.equal(gitCalls.filter(call => call.args[1] === 'add').length, 1, 'the second press reuses the worktree')
+    assert.deepEqual(methods(), ['agent.launch', 'terminal.focus', 'agent.launch', 'terminal.focus'], 'no Orca workspace or project is made')
   }))
 
 test("a pull request action can list the other pull requests of its work items, such as the same change in another repository", () => {
@@ -446,7 +484,7 @@ test("a pull request action can list the other pull requests of its work items, 
       await writeAction(main, 'review-pr', PR_REVIEW.replace('context: [pr, diff]', 'context: [pr, relatedPrs]'))
       const [action] = ((await w.request('actions.list', { target: PR_TARGET })) as ActionList).actions
       await w.request('actions.run', { target: PR_TARGET, key: action.key, hash: action.hash, trust: true })
-      const dir = path.join(main.path, '..', SOURCE.replace(/\W+/g, '-'), '.orca-ado/context/review-pr-pr-77')
+      const dir = path.join(main.path, '.orca-ado/context/review-pr-pr-77')
       assert.equal(
         await fs.readFile(path.join(dir, 'related-prs.md'), 'utf8'),
         '# Other pull requests for the work items of !77\n\nOften the same change in another repository; review or fix them together.\n\n' +
@@ -475,7 +513,7 @@ test('an action that hands back a draft asks for it in the prompt, clears the la
   setup(async ({ w, calls, main, handbacks }) => {
     await writeAction(main, 'review-pr', PR_REVIEW.replace('context: [pr, diff]', 'context: [pr]\noutput: reviewComments'))
     const [action] = (await w.request('actions.list', { target: PR_TARGET })).actions
-    const dir = path.join(main.path, '..', SOURCE.replace(/\W+/g, '-'), '.orca-ado/context/review-pr-pr-77')
+    const dir = path.join(main.path, '.orca-ado/context/review-pr-pr-77')
     const preview = await w.request('actions.preview', { target: PR_TARGET, key: action.key })
     assert.ok(!('status' in preview))
     const contract = outputContract('reviewComments').replace('{{outputFile}}', '.orca-ado/context/review-pr-pr-77/output.json')
@@ -488,7 +526,7 @@ test('an action that hands back a draft asks for it in the prompt, clears the la
     assert.deepEqual((await fs.readdir(dir)).sort(), ['pr.md'], "the last run's draft is gone before the agent starts")
     assert.deepEqual(
       handbacks.of(PR_TARGET).map(record => [record.id, record.actionTitle, record.output, record.contextDir, record.seen]),
-      [[`new:${SOURCE}:.orca-ado/context/review-pr-pr-77`, 'Review with the team agent', 'reviewComments', '.orca-ado/context/review-pr-pr-77', null]],
+      [['web-main:.orca-ado/context/review-pr-pr-77', 'Review with the team agent', 'reviewComments', '.orca-ado/context/review-pr-pr-77', null]],
       'a rerun replaces the record'
     )
     assert.deepEqual(handbacks.of(ITEM), [])
@@ -533,15 +571,17 @@ test('pull request actions follow their filters and refuse forks', async () => {
 })
 
 test('a run on the default branch gets a fix branch from it, with the failed log tail as context', () =>
-  setup(async ({ w, calls, main }) => {
+  setup(async ({ w, calls, main, gitCalls }) => {
     await writeAction(main, 'fix-run', RUN_FIX)
     const [action] = ((await w.request('actions.list', { target: RUN_TARGET })) as ActionList).actions
     assert.equal(action.key, 'project:fix-run')
     const result = await w.request('actions.run', { target: RUN_TARGET, key: action.key, hash: action.hash, trust: true })
-    assert.deepEqual(result, { status: 'created', branch: FIX_BRANCH, agent: 'claude', workspace: { id: `new:${FIX_BRANCH}`, name: FIX_BRANCH } })
-    assert.deepEqual(calls.find(call => call.method === 'workspace.create')?.params, { projectId: PROJECT, name: FIX_BRANCH, baseBranch: 'origin/main', open: true })
-    assert.deepEqual(calls.find(call => call.method === 'agent.launch')?.params, { workspaceId: `new:${FIX_BRANCH}`, agent: 'claude', prompt: `Fix Web App CI 20261211.3 on ${FIX_BRANCH}.` })
-    const logs = await fs.readFile(path.join(main.path, '..', FIX_BRANCH.replace(/\W+/g, '-'), '.orca-ado/context/fix-run-run-4512/failed-logs.md'), 'utf8')
+    assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: IN_MAIN, worktree: { branch: FIX_BRANCH, folder: worktreeOf(main, FIX_BRANCH) } })
+    assert.deepEqual(gitCalls.at(-1)?.args, ['worktree', 'add', '--no-track', '-b', FIX_BRANCH, worktreeOf(main, FIX_BRANCH), 'origin/main'], 'a new branch from the default one')
+    const launch = calls.find(call => call.method === 'agent.launch')?.params as { workspaceId: string; prompt: string }
+    assert.equal(launch.workspaceId, 'web-main')
+    assert.ok(launch.prompt.startsWith(`Fix Web App CI 20261211.3 on ${FIX_BRANCH}.\n\n## Where to work`), launch.prompt)
+    const logs = await fs.readFile(path.join(main.path, '.orca-ado/context/fix-run-run-4512/failed-logs.md'), 'utf8')
     assert.match(logs, /line 500/)
     assert.ok(!/line 300\b|\u001b/.test(logs), 'only the plain tail is kept')
   }))
@@ -556,22 +596,22 @@ test('run actions follow the result filter and use the run branch off the defaul
     { runView: async () => runViewOf({ state: 'succeeded' }) }
   )
   await setup(
-    async ({ w, main, calls }) => {
+    async ({ w, main, gitCalls }) => {
       await writeAction(main, 'fix-run', RUN_FIX)
       const [action] = ((await w.request('actions.list', { target: RUN_TARGET })) as ActionList).actions
       await w.request('actions.run', { target: RUN_TARGET, key: action.key, hash: action.hash, trust: true })
-      assert.deepEqual(calls.find(call => call.method === 'workspace.create')?.params, { projectId: PROJECT, name: SOURCE, baseBranch: `origin/${SOURCE}`, open: true })
+      assert.deepEqual(gitCalls.at(-1)?.args, ['worktree', 'add', '--track', '-b', SOURCE, worktreeOf(main, SOURCE), `origin/${SOURCE}`])
     },
     undefined,
     { runView: async () => runViewOf({ branch: SOURCE, prId: 77 }) }
   )
   await setup(
-    async ({ w, main, calls }) => {
+    async ({ w, main, gitCalls }) => {
       await writeAction(main, 'fix-run', RUN_FIX)
       const [action] = ((await w.request('actions.list', { target: RUN_TARGET })) as ActionList).actions
       assert.equal(action.blocked, null, 'a pull request build naming only its merge ref works on the source branch')
       await w.request('actions.run', { target: RUN_TARGET, key: action.key, hash: action.hash, trust: true })
-      assert.deepEqual(calls.find(call => call.method === 'workspace.create')?.params, { projectId: PROJECT, name: SOURCE, baseBranch: `origin/${SOURCE}`, open: true })
+      assert.deepEqual(gitCalls.at(-1)?.args, ['worktree', 'add', '--track', '-b', SOURCE, worktreeOf(main, SOURCE), `origin/${SOURCE}`])
     },
     undefined,
     { runView: async () => runViewOf({ branch: 'refs/pull/77/merge', prId: 77 }), pullRequest: async () => rawPrOf() }
@@ -603,15 +643,15 @@ test('run actions follow the result filter and use the run branch off the defaul
 })
 
 test('a release action works on the primary artifact branch, or a fix branch off the default one, with tests and screenshots', () =>
-  setup(async ({ w, calls, main }) => {
+  setup(async ({ w, calls, main, gitCalls }) => {
     await writeAction(main, 'fix-release', RELEASE_FIX)
     const [action] = ((await w.request('actions.list', { target: RELEASE_TARGET })) as ActionList).actions
     assert.equal(action.workspace, 'artifactBranch')
     const result = await w.request('actions.run', { target: RELEASE_TARGET, key: action.key, hash: action.hash, trust: true })
-    assert.deepEqual(result, { status: 'created', branch: RELEASE_BRANCH, agent: 'claude', workspace: { id: `new:${RELEASE_BRANCH}`, name: RELEASE_BRANCH } })
-    assert.deepEqual(calls.find(call => call.method === 'workspace.create')?.params, { projectId: PROJECT, name: RELEASE_BRANCH, baseBranch: 'origin/main', open: true })
-    assert.equal((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt, `Fix Web Deploy Release-12 (20261211.3 on main) on ${RELEASE_BRANCH}.`)
-    const dir = path.join(main.path, '..', RELEASE_BRANCH.replace(/\W+/g, '-'), '.orca-ado/context/fix-release-release-88')
+    assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: IN_MAIN, worktree: { branch: RELEASE_BRANCH, folder: worktreeOf(main, RELEASE_BRANCH) } })
+    assert.deepEqual(gitCalls.at(-1)?.args, ['worktree', 'add', '--no-track', '-b', RELEASE_BRANCH, worktreeOf(main, RELEASE_BRANCH), 'origin/main'])
+    assert.ok((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt.startsWith(`Fix Web Deploy Release-12 (20261211.3 on main) on ${RELEASE_BRANCH}.\n\n`))
+    const dir = path.join(main.path, '.orca-ado/context/fix-release-release-88')
     assert.match(await fs.readFile(path.join(dir, 'release.md'), 'utf8'), /- Primary artifact: Web App CI 20261211\.3 \(build 4512\)\n- Branch: main\n- Repository: Fabrikam Web\/web-app/)
     const tests = await fs.readFile(path.join(dir, 'tests.md'), 'utf8')
     assert.match(tests, /## search finds vehicles[\s\S]*screenshots\/01-search -- finds -failed-\.png/)
@@ -650,8 +690,8 @@ test('test actions list the tests they match, and get only those tests and their
 
     const one: ActionTarget = { ...all, tests: [{ runId: 5, resultId: 1 }] }
     await w.request('actions.run', { target: one, key: action.key, hash: action.hash, trust: true })
-    assert.equal((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt, `Fix search finds vehicles (1) from run Web App CI 20261211.3 on ${FIX_BRANCH}.`)
-    const root = path.join(main.path, '..', FIX_BRANCH.replace(/\W+/g, '-'), '.orca-ado/context')
+    assert.ok((calls.find(call => call.method === 'agent.launch')?.params as { prompt: string }).prompt.startsWith(`Fix search finds vehicles (1) from run Web App CI 20261211.3 on ${FIX_BRANCH}.\n\n`))
+    const root = path.join(main.path, '.orca-ado/context')
     const [dir] = (await fs.readdir(root)).filter(name => name.startsWith('fix-test-tests-run-4512-'))
     assert.ok(dir, 'a selection gets its own folder')
     const tests = await fs.readFile(path.join(root, dir, 'tests.md'), 'utf8')
@@ -754,15 +794,15 @@ test('Customize sets inputs, model, extra text and the new branch; the choices a
   }))
 
 test('a run fix branch can be renamed, a pull request source branch cannot', () =>
-  setup(async ({ w, main, calls }) => {
+  setup(async ({ w, main, worktrees }) => {
     await writeAction(main, 'fix-run', RUN_FIX)
     await writeAction(main, 'review-pr', PR_REVIEW)
     const [fix] = ((await w.request('actions.list', { target: RUN_TARGET })) as ActionList).actions
     const preview = (await w.request('actions.preview', { target: RUN_TARGET, key: fix.key })) as ActionPreview
     assert.equal(preview.customize.branch, FIX_BRANCH)
     const result = await w.request('actions.run', { target: RUN_TARGET, key: fix.key, hash: fix.hash, trust: true, custom: { branch: 'fix/flaky-search' } })
-    assert.equal((result as { status: string }).status, 'created')
-    assert.equal((calls.find(call => call.method === 'workspace.create')?.params as { name: string }).name, 'fix/flaky-search')
+    assert.equal((result as { status: string }).status, 'sent')
+    assert.deepEqual(worktrees.map(each => each.branch), ['fix/flaky-search'])
 
     const [review] = ((await w.request('actions.list', { target: PR_TARGET })) as ActionList).actions
     const reviewPreview = (await w.request('actions.preview', { target: PR_TARGET, key: review.key })) as ActionPreview
@@ -770,16 +810,14 @@ test('a run fix branch can be renamed, a pull request source branch cannot', () 
     assert.deepEqual(await w.request('actions.run', { target: PR_TARGET, key: review.key, hash: review.hash, trust: true, custom: { branch: 'other' } }), { status: 'refused', message: ACTION_BRANCH_FIXED, tone: 'warning' })
   }))
 
-test("a run whose repository is only a clone in the linked folder offers that folder's actions, and adds the clone to Orca before it runs", async () => {
+test("a run whose repository is only a clone in the linked folder offers that folder's actions, and works in a worktree next to the clone from a new tab of that folder", async () => {
   let linked = ''
   let clone = ''
-  let added = false
   const calls: { method: string; params: unknown }[] = []
   const listed: WorkspaceEntry[] = []
   const link = { org: 'contoso', projectId: 'proj-1', projectName: 'Fabrikam Web', teamId: 't', teamName: 'Team' }
-  const expected: string[] = []
   await setup(
-    async ({ w, main }) => {
+    async ({ w, main, gitCalls }) => {
       linked = path.join(path.dirname(main.path), 'work')
       clone = path.join(linked, 'web-clone')
       await fs.mkdir(path.join(linked, '.github/ado-actions'), { recursive: true })
@@ -789,42 +827,29 @@ test("a run whose repository is only a clone in the linked folder offers that fo
       const listedRun: ActionList = await w.request('actions.list', { target: RUN_TARGET })
       assert.deepEqual(listedRun.actions.map(each => [each.key, each.blocked]), [['project:fix-run', null]])
       const preview = (await w.request('actions.preview', { target: RUN_TARGET, key: 'project:fix-run' })) as ActionPreview
-      assert.equal(preview.place, `New workspace on ${FIX_BRANCH}, from origin/main, after adding web-app from your project folder to Orca`)
+      assert.equal(preview.place, `New tab in work, on ${FIX_BRANCH} of web-app in a worktree next to web-clone (from origin/main when new)`)
       const result = await w.request('actions.run', { target: RUN_TARGET, key: 'project:fix-run', hash: preview.hash, trust: true })
-      assert.equal(result.status, 'created')
-      const terminal = calls.find(call => call.method === 'terminal.create')?.params as { command: string; workspaceId: string }
-      assert.match(terminal.command, /orca repo add --path /)
-      assert.equal(terminal.workspaceId, 'work-ws')
-      assert.deepEqual(expected, [clone], 'the new project is linked to the Azure DevOps project')
-      const create = calls.find(call => call.method === 'workspace.create')?.params
-      assert.deepEqual(create, { projectId: 'web-clone', name: FIX_BRANCH, baseBranch: 'origin/main', open: true })
+      const worktree = path.join(linked, worktreeFolderName(clone, FIX_BRANCH))
+      assert.deepEqual(result, { status: 'sent', agent: 'claude', workspace: { id: 'work-ws', name: 'work' }, worktree: { branch: FIX_BRANCH, folder: worktree } })
+      assert.ok(gitCalls.every(call => call.folder === clone), 'the worktree comes from the clone')
+      assert.deepEqual(gitCalls.at(-1)?.args, ['worktree', 'add', '--no-track', '-b', FIX_BRANCH, worktree, 'origin/main'])
+      assert.deepEqual(
+        calls.map(call => call.method).filter(method => method !== 'workspace.list' && method !== 'project.list' && method !== 'workspace.readContext'),
+        ['agent.launch', 'terminal.focus'],
+        'nothing is added to Orca'
+      )
+      assert.equal((calls.find(call => call.method === 'agent.launch')?.params as { workspaceId: string }).workspaceId, 'work-ws')
+      assert.ok((await fs.readdir(path.join(linked, '.orca-ado/context'))).includes('fix-run-run-4512'), 'the context sits in the folder the tab opens in')
     },
     undefined,
     {
-      projects: { linkOf: async () => link, foldersOf: async () => [linked], expectProject: folder => void expected.push(folder) },
+      projects: { linkOf: async () => link, foldersOf: async () => [linked] },
       remoteSets: async folder => ({ ado: folder === clone ? [WEB] : [], other: null }),
       call: async (method, params) => {
         calls.push({ method, params })
         if (method === 'workspace.list') return { workspaces: listed, truncated: false }
         if (method === 'workspace.readContext') return null
-        if (method === 'project.list')
-          return {
-            projects: [
-              { id: 'work', name: 'work', kind: 'folder', hostId: null, path: linked },
-              ...(added ? [{ id: 'web-clone', name: 'web-clone', kind: 'git', hostId: null, path: clone }] : [])
-            ]
-          }
-        if (method === 'terminal.create') {
-          added = true
-          return { terminalId: 't-add' }
-        }
-        if (method === 'workspace.create') {
-          const { name } = params as { name: string }
-          const made: WorkspaceEntry = { id: `new:${name}`, kind: 'worktree', name, path: path.join(linked, name.replace(/\W+/g, '-')), branch: `refs/heads/${name}`, hostId: null, projectId: 'web-clone' }
-          await fs.mkdir(made.path, { recursive: true })
-          listed.push(made)
-          return { workspaceId: made.id }
-        }
+        if (method === 'project.list') return { projects: [{ id: 'work', name: 'work', kind: 'folder', hostId: null, path: linked }] }
         if (method === 'agent.launch') return { terminalId: 'term-1' }
         if (method === 'terminal.focus') return {}
         throw new Error(`unexpected ${method}`)

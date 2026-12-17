@@ -536,10 +536,14 @@ export function cloneFolderTaken(folder: string, repo: string): string {
   return `${folder} already exists and isn't a clone of ${repo}. Move it, or change "Folder for new clones", then try again.`
 }
 
-export const ADD_NEEDS_HOME = 'Adding the repository to Orca needs a workspace in Orca to run in. Open any folder in Orca, then try again.'
+export const NO_GIT_WORKTREE = "Git wasn't found, so the plugin can't make a worktree for the agent. Install Git, then try again."
 
-export function repoNotAdded(folder: string): string {
-  return `Orca didn't add ${folder} in time. Check the terminal that ran "orca repo add", then press the button again.`
+export function worktreeNotMade(branch: string, why: string): string {
+  return `Couldn't make a worktree on ${branch}: ${why}.`
+}
+
+export function noTabHome(repo: string): string {
+  return `Open the project folder linked to this Azure DevOps project in Orca, or a workspace of ${repo}, so the agent has a place to open its tab.`
 }
 
 export const CHECKOUT_GONE = "That repository's folder isn't a git checkout any more. Choose another."

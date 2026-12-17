@@ -101,7 +101,7 @@ export interface ActionPreview {
 
 export type ActionResult =
   | { status: 'created'; branch: string; agent: string; workspace: WorkspaceRef }
-  | { status: 'sent'; agent: string; workspace: WorkspaceRef }
+  | { status: 'sent'; agent: string; workspace: WorkspaceRef; worktree?: { branch: string; folder: string } }
   | StartRefused
   | (StartRefused & { workspace: WorkspaceRef })
 
