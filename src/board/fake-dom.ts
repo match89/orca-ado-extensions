@@ -158,6 +158,8 @@ class FakeElement implements FakeNode {
     if (active) active.activeElement = this
   }
 
+  select(): void {}
+
   private adopt(nodes: (FakeElement | string)[]): FakeElement[] {
     const adopted = nodes.flatMap(node => {
       if (typeof node === 'string') return [textNode(node)]

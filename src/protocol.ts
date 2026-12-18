@@ -8,7 +8,7 @@ import type { PipelinesOverview, ReleasesOverview } from './shared/overview'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
-import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates } from './shared/sprints'
+import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates, WorkChange } from './shared/sprints'
 import type { ConnectFailure, ConnectionMethod, Identity, OrgStatus } from './shared/types'
 import type { ArtifactSummary, ImageChunk, SavedFile, TestsView } from './shared/tests'
 import type { DraftSummary, WikiHit, WikiLevel, WikiPage, WikiPageRef, WikiRef, WikiResult } from './shared/wiki'
@@ -35,6 +35,7 @@ declare module 'orca' {
     'sprint.item': { input: { org: string; projectId: string; id: number }; output: SprintItemDetail }
     'sprint.save': { input: { org: string; projectId: string; id: number; rev: number; changes: SprintItemChanges }; output: SprintItemDetail }
     'sprint.move': { input: { org: string; projectId: string; id: number; rev: number; state: string }; output: { rev: number } }
+    'sprint.work': { input: { org: string; projectId: string; id: number; change: WorkChange }; output: { rev: number; remaining: number | null } }
     'sprint.open': { input: { org: string; projectId: string; teamId: string }; output: { opened: boolean; message?: string } }
     'work.snapshot': { input: { org: string }; output: WorkSnapshot }
     'work.refresh': { input: { org: string }; output: WorkSnapshot }

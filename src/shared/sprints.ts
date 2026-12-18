@@ -19,8 +19,16 @@ export interface SprintItem {
   state: string
   assignedTo: string | null
   parentId: number | null
+  /** Remaining Work in hours; null when it isn't set. */
+  remaining: number | null
   url: string
 }
+
+/** What `sprint.work` changes: Remaining Work set outright, or lowered from its latest value. */
+export type WorkChange = { set: number | null } | { deduct: number }
+
+export const MAX_HOURS = 10_000
+export const REMAINING_WORK = 'Microsoft.VSTS.Scheduling.RemainingWork'
 
 export interface SprintItems {
   items: SprintItem[]
@@ -95,6 +103,11 @@ const categoryRank = (category: string): number => {
 export function isRemoved(item: Pick<SprintItem, 'type' | 'state'>, states: TypeStates): boolean {
   const known = states[item.type]?.find(state => state.name === item.state)
   return known ? dropped(known) : /^removed$/i.test(item.state)
+}
+
+export function isCompleted(item: Pick<SprintItem, 'type' | 'state'>, states: TypeStates): boolean {
+  const known = states[item.type]?.find(state => state.name === item.state)
+  return known ? known.category.toLowerCase() === 'completed' : /^(done|closed|completed)$/i.test(item.state)
 }
 
 // What a type's process allows: its states without the removed ones, in process order.

@@ -3,7 +3,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import type { OrgStatus } from '../../src/shared/types'
 import { readSprintItemDetail, readTypesStates, saveSprintItem } from '../ado/sprint-item'
 import { listTeams } from '../ado/core'
-import { listSprints, moveSprintItem, readSprintItems } from '../ado/iterations'
+import { changeRemaining, listSprints, moveSprintItem, readSprintItems } from '../ado/iterations'
 import type { AdoHttp } from '../ado/http'
 import type { Swr } from '../data/swr'
 import type { HostCall } from '../workspace/focused'
@@ -42,6 +42,12 @@ export function registerSprintHandlers(orca: OrcaWorkerApi, { http, orgs, call, 
     swr.drop(input.org, SPRINT_GROUP)
     swr.drop(input.org, itemKey(input.id))
     return { rev }
+  })
+  orca.panels.handle('sprint.work', async input => {
+    const changed = await changeRemaining(http, input.org, input.projectId, input.id, input.change)
+    swr.drop(input.org, SPRINT_GROUP)
+    swr.drop(input.org, itemKey(input.id))
+    return changed
   })
   orca.panels.handle('sprint.open', input => openSprintBoard({ call, fs, teamName: async (org, projectId, teamId) => (await listTeams(http, org, projectId)).find(team => team.id === teamId)?.name ?? null }, input))
 }

@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { isRemoved, type SprintItem } from '../shared/sprints'
 import { layoutSprint, LOOSE_GROUP, treeRows, type TreeRow } from './layout'
 
-const item = (id: number, state: string, parentId: number | null = null): SprintItem => ({ id, rev: 1, type: 'Task', title: `T${id}`, state, assignedTo: null, parentId, url: '' })
+const item = (id: number, state: string, parentId: number | null = null): SprintItem => ({ id, rev: 1, type: 'Task', title: `T${id}`, state, assignedTo: null, parentId, remaining: null, url: '' })
 
 const story = (id: number, state = 'Active'): SprintItem => ({ ...item(id, state), type: 'User Story' })
 

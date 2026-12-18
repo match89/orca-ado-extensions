@@ -1,12 +1,14 @@
 import { followDocument, remember } from './follow'
 import { messageOf, OPEN_LINK_UNAVAILABLE } from '../shared/messages'
-import { isRemoved, supportedStates, type Sprint, type SprintItem, type SprintItems, type TypeStates } from '../shared/sprints'
+import { isCompleted, isRemoved, REMAINING_WORK, supportedStates, type Sprint, type SprintItem, type SprintItems, type TypeStates, type WorkChange } from '../shared/sprints'
 import { showDetails } from './details'
 import type { Assignee } from '../shared/work'
 import type { OrgStatus } from '../shared/types'
 import { attachDrag } from '../board/drag'
 import { isFiltering, matchesFilter, NO_FILTER, type SprintFilter, type Who } from './filter'
-import { typeIcon } from './type-icon'
+import { typeIcon, typeKind } from './type-icon'
+import { bucketHours, hoursText, splitBuckets, taskHours, type SprintBuckets } from './buckets'
+import { bucketChip, hoursControl, showBucket, type ChangeWork } from './hours'
 import { initials, layoutSprint, LOOSE_GROUP, treeRows, type SprintLanes, type TreeRow } from './layout'
 import { sprintFileText, type SprintRef } from './ref'
 import { MAX_NUDGES, moreNudges, NUDGES_FRESH_MS, sameNudge, suggestionsOf, type Suggestion } from './nudges'
@@ -127,7 +129,16 @@ function details(item: Pick<SprintItem, 'id' | 'url'>): void {
         items = {
           ...items,
           items: items.items.map(entry =>
-            entry.id === detail.id ? { ...entry, rev: detail.rev, title: detail.title, state: detail.state, assignedTo: detail.assignee?.displayName ?? null } : entry
+            entry.id === detail.id
+              ? {
+                  ...entry,
+                  rev: detail.rev,
+                  title: detail.title,
+                  state: detail.state,
+                  assignedTo: detail.assignee?.displayName ?? null,
+                  remaining: detail.numbers.find(number => number.ref === REMAINING_WORK)?.value ?? entry.remaining
+                }
+              : entry
           )
         }
         paint()
@@ -155,6 +166,7 @@ function card(item: SprintItem): HTMLElement {
     who.dataset.name = item.assignedTo
     meta.append(who)
   }
+  if (typeKind(item.type) === 'task') meta.append(hoursControl(item, editHours))
   node.append(meta, el('div', 'card-title', item.title))
   node.addEventListener('keydown', event => {
     if (event.key !== 'Enter' && event.key !== ' ') return
@@ -168,8 +180,54 @@ function shown(all: SprintItems): SprintItem[] {
   return all.items.filter(item => !isRemoved(item, typeStates))
 }
 
+async function changeWork(id: number, change: WorkChange): Promise<void> {
+  const here = ref
+  if (!here) return
+  pending.add(id)
+  paint()
+  try {
+    const { rev, remaining } = await orca.plugin.request('sprint.work', { org: here.org, projectId: here.projectId, id, change })
+    if (items && ref === here) items = { ...items, items: items.items.map(entry => (entry.id === id ? { ...entry, rev, remaining } : entry)) }
+  } finally {
+    pending.delete(id)
+    paint()
+  }
+}
+
+// Inline edits report failures in the banner; the bucket dialog shows its own.
+const editHours: ChangeWork = (id, change) => {
+  banner = null
+  return changeWork(id, change).catch(error => {
+    banner = messageOf(error)
+    paint()
+    throw error
+  })
+}
+
+function openBucket(bucket: SprintItem): void {
+  showBucket(bucket, { change: changeWork, details })
+}
+
+function bucketChips(buckets: readonly SprintItem[]): HTMLElement[] {
+  return buckets.map(bucket => bucketChip(bucket, isCompleted(bucket, typeStates), () => openBucket(bucket)))
+}
+
+// Remaining hours of the tasks under `parentId` (or without a parent in the sprint, for null), filter or not.
+function hoursUnder(split: SprintBuckets, parentId: number | null): number | null {
+  const ids = new Set(split.work.map(item => item.id))
+  return taskHours(split.work.filter(item => (parentId === null ? item.parentId === null || !ids.has(item.parentId) : item.parentId === parentId)))
+}
+
+// Left empty when none of the tasks has hours set.
+function hoursTotal(hours: number | null): HTMLElement {
+  const node = el('span', 'hours-total muted', hours === null ? '' : hoursText(hours))
+  if (hours !== null) node.title = 'Remaining work of the tasks'
+  return node
+}
+
 function grid(all: SprintItems): HTMLElement {
-  const layout = layoutSprint(shown(all), lanes, isFiltering(filter) ? item => matchesFilter(item, filter, me) : undefined, typeStates)
+  const split = splitBuckets(shown(all))
+  const layout = layoutSprint(split.work, lanes, isFiltering(filter) ? item => matchesFilter(item, filter, me) : undefined, typeStates)
   laneOf.clear()
   lastLanes = layout.lanes.filter(lane => lane.title).map(lane => lane.id)
   const node = el('div', 'lanes')
@@ -203,6 +261,15 @@ function grid(all: SprintItems): HTMLElement {
         if (lane.item.assignedTo) head.append(el('span', 'muted', lane.item.assignedTo))
       }
       head.append(el('span', 'muted lane-count', `${Object.values(lane.cells).reduce((total, list) => total + list.length, 0)} tasks`))
+      head.append(hoursTotal(hoursUnder(split, lane.item?.id ?? null)))
+      if (lane.item) {
+        const chips = bucketChips(split.byParent.get(lane.item.id) ?? [])
+        if (chips.length > 0) {
+          const strip = el('span', 'lane-buckets')
+          strip.append(...chips)
+          head.append(strip)
+        }
+      }
       const story = lane.item
       if (story) {
         head.classList.add('link')
@@ -238,7 +305,8 @@ function grid(all: SprintItems): HTMLElement {
 }
 
 function listView(all: SprintItems): HTMLElement {
-  const rows = treeRows(shown(all), collapsed, isFiltering(filter) ? item => matchesFilter(item, filter, me) : undefined)
+  const split = splitBuckets(shown(all))
+  const rows = treeRows(split.work, collapsed, isFiltering(filter) ? item => matchesFilter(item, filter, me) : undefined)
   const node = el('div', 'tree')
   node.setAttribute('role', 'tree')
   const fold = (key: number) => {
@@ -268,7 +336,7 @@ function listView(all: SprintItems): HTMLElement {
       line.setAttribute('aria-label', row.title)
       line.setAttribute('aria-expanded', String(!row.collapsed))
       line.style.paddingLeft = '8px'
-      line.append(twisty(row, LOOSE_GROUP, true), el('span', 'row-title', row.title), el('span', 'muted', `${row.count} tasks`))
+      line.append(twisty(row, LOOSE_GROUP, true), el('span', 'row-title', row.title), el('span', 'muted', `${row.count} tasks`), hoursTotal(hoursUnder(split, null)))
       line.addEventListener('click', () => fold(LOOSE_GROUP))
       line.addEventListener('keydown', event => {
         if (event.key !== 'Enter' && event.key !== ' ') return
@@ -287,7 +355,15 @@ function listView(all: SprintItems): HTMLElement {
     const title = el('span', 'row-title', row.item.title)
     const state = el('span', 'pill', row.item.state)
     const who = el('span', 'row-who muted', row.item.assignedTo ?? 'Unassigned')
-    line.append(toggle, typeIcon(row.item.type), el('span', 'muted', `#${row.item.id}`), title, state, who)
+    line.append(toggle, typeIcon(row.item.type), el('span', 'muted', `#${row.item.id}`), title)
+    const buckets = split.byParent.get(row.item.id) ?? []
+    if (buckets.length > 0) {
+      const strip = el('span', 'row-buckets')
+      strip.append(...bucketChips(buckets))
+      line.append(strip)
+    }
+    if (pending.has(row.item.id)) line.classList.add('busy')
+    line.append(state, typeKind(row.item.type) === 'task' ? hoursControl(row.item, editHours) : row.hasChildren ? hoursTotal(hoursUnder(split, row.item.id)) : el('span', 'hours'), who)
     line.addEventListener('click', () => details(row.item))
     line.addEventListener('keydown', event => {
       if (event.key !== 'Enter' && event.key !== ' ') return
@@ -313,6 +389,17 @@ function toolbar(): HTMLElement {
     }))
   }
   bar.append(el('span', 'muted', loading ? 'Loading…' : ''))
+  if (items && !loading) {
+    const split = splitBuckets(shown(items))
+    const left = taskHours(split.work)
+    const buckets = [...split.loose, ...[...split.byParent.values()].flat()]
+    const parts = [left === null ? '' : `Tasks ${hoursText(left)} left`, buckets.length > 0 ? `Buckets ${hoursText(bucketHours(buckets))}` : ''].filter(Boolean)
+    if (parts.length > 0) {
+      const totals = el('span', 'totals', parts.join(' · '))
+      totals.title = 'Remaining work in this sprint'
+      bar.append(totals)
+    }
+  }
   const who = el('div', 'segmented')
   who.setAttribute('role', 'group')
   who.setAttribute('aria-label', 'Assignee')
@@ -461,6 +548,17 @@ async function loadNudges(here: SprintRef): Promise<void> {
   paint()
 }
 
+// Buckets without a parent in the sprint, such as an AI or unplanned-work bucket.
+function bucketStrip(): HTMLElement | null {
+  if (!items || failure) return null
+  const { loose } = splitBuckets(shown(items))
+  if (loose.length === 0) return null
+  const section = el('section', 'buckets')
+  section.setAttribute('aria-label', 'Buckets')
+  section.append(el('span', 'muted', 'Buckets'), ...bucketChips(loose))
+  return section
+}
+
 function paint(): void {
   if (drag.dragging()) {
     deferred = true
@@ -476,6 +574,8 @@ function paint(): void {
   }
   const nudges = nudgeSection()
   if (nudges) parts.push(nudges)
+  const loose = bucketStrip()
+  if (loose) parts.push(loose)
   if (notes) parts.push(el('p', 'note muted', notes))
   parts.push(board)
   root.replaceChildren(...parts)

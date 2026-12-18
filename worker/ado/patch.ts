@@ -3,7 +3,7 @@ import { AdoError, type AdoHttp } from './http'
 import { shaped } from './shape'
 
 export interface PatchOp {
-  op: 'test' | 'replace' | 'add'
+  op: 'test' | 'replace' | 'add' | 'remove'
   path: string
   value: unknown
 }

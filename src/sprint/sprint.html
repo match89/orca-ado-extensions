@@ -91,7 +91,8 @@
       .card .who { position: relative; }
       .card .who:hover::after, .card .who:focus::after { content: attr(data-name); position: absolute; right: 0; top: 100%; z-index: 5; margin-top: 4px; padding: 3px 8px; white-space: nowrap; border-radius: var(--orca-radius); border: 1px solid var(--orca-border); background: var(--orca-popover, var(--orca-card)); color: var(--orca-popover-foreground, var(--orca-card-foreground)); font-size: 12px; box-shadow: 0 4px 12px color-mix(in srgb, var(--orca-foreground) 20%, transparent); }
       .lane-head .lane-title { font-weight: 600; }
-      .lane-head .lane-count { margin-left: auto; font-size: 12px; }
+      .lane-head .lane-count { margin-left: auto; font-size: 12px; white-space: nowrap; }
+      .lane-head > .muted, .lane-head > .pill { white-space: nowrap; }
       .lane-head.link { cursor: pointer; }
       .lane-head.link:hover { background: var(--orca-accent, var(--orca-muted)); }
       .overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--orca-background) 60%, transparent); }
@@ -124,6 +125,29 @@
       .dialog-chrome { flex: 1; display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px; min-width: 0; }
       .dialog-chrome .tag-list { min-width: 0; }
       .dialog-icons { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+      .totals { color: var(--orca-muted-foreground); font-size: 12px; white-space: nowrap; }
+      .buckets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 12px 0; }
+      .lane-buckets, .row-buckets { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+      .bucket { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 1px 8px; border: 1px dashed var(--orca-input); border-radius: 999px; background: var(--orca-card); color: var(--orca-card-foreground); font: inherit; font-size: 12px; cursor: pointer; }
+      .bucket:hover { border-style: solid; background: var(--orca-accent, var(--orca-muted)); }
+      .bucket.done { opacity: 0.5; }
+      .bucket-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bucket-hours { font-weight: 600; white-space: nowrap; }
+      .hours { display: inline-flex; min-width: 44px; justify-content: flex-end; }
+      .hours-button { padding: 0 6px; border: 1px solid transparent; border-radius: var(--orca-radius); background: transparent; color: var(--orca-muted-foreground); font: inherit; font-size: 12px; white-space: nowrap; cursor: text; }
+      .hours-button:hover { border-color: var(--orca-input); color: var(--orca-foreground); }
+      .hours-button.unset { opacity: 0.6; }
+      .hours-input { width: 56px; box-sizing: border-box; padding: 0 4px; border: 1px solid var(--orca-input); border-radius: var(--orca-radius); background: var(--orca-background); color: var(--orca-foreground); font: inherit; font-size: 12px; }
+      .hours-input.invalid { border-color: var(--orca-destructive); }
+      .hours-total { font-size: 12px; white-space: nowrap; }
+      .row.busy { opacity: 0.6; cursor: progress; }
+      .dialog.bucket-dialog { width: min(380px, 100%); height: auto; }
+      .bucket-title { margin: 0; font-size: 16px; }
+      .bucket-left { margin: 0; font-size: 20px; font-weight: 600; }
+      .bucket-form { display: flex; align-items: flex-end; gap: 8px; }
+      .bucket-form .field { flex: 1; }
+      .bucket-actions { display: flex; justify-content: flex-end; }
 
       .slot { display: contents; }
       .button:disabled { opacity: 0.5; cursor: default; }

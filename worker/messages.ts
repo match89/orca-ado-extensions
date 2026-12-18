@@ -32,6 +32,7 @@ export const BAD_SPRINT = "That sprint board can't be opened."
 export const NO_LOCAL_WORKSPACE_SPRINT = 'Open a local workspace first; the sprint board opens in a tab there.'
 export const EMPTY_TITLE = 'A work item needs a title.'
 export const BAD_FIELD = "That field can't be edited here."
+export const BAD_HOURS = 'Hours must be a number from 0 to 10,000.'
 export const BAD_BOARD = "That board can't be opened."
 export const NO_ITEM_WORKSPACE = 'This item has no workspace in Orca yet. Start a workspace and agent first.'
 export const AGENT_STARTING = 'An agent is already starting for this item.'

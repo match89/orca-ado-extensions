@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import type { SprintItem } from '../shared/sprints'
 import { matchesFilter, NO_FILTER } from './filter'
 
-const item = (assignedTo: string | null, title = 'Fix login'): SprintItem => ({ id: 7, rev: 1, type: 'Task', title, state: 'New', assignedTo, parentId: null, url: '' })
+const item = (assignedTo: string | null, title = 'Fix login'): SprintItem => ({ id: 7, rev: 1, type: 'Task', title, state: 'New', assignedTo, parentId: null, remaining: null, url: '' })
 
 test('mine matches the signed-in name, case-insensitively, and nothing before it is known', () => {
   assert.equal(matchesFilter(item('Ada Lovelace'), { ...NO_FILTER, who: 'mine' }, 'ada lovelace'), true)
