@@ -15,6 +15,8 @@ Run these from a clean working tree at the commit to release, and name that comm
    orca plugin check . --json
    ```
 
+   On a machine or sandbox where endpoint security allows it, also run `ORCA_ADO_SHELL_TESTS=1 orca plugin test .` so the interactive bash and zsh checks run too. See [Development](development.md).
+
 2. **Inspect the plugin.** Compare what Orca says it asks for with the Permissions and Settings sections of [docs/reference.md](reference.md): every capability, hook and event has a line under Permissions, and every setting has a line under Settings. The file count must be at most 2,000 and the size at most 50 MiB.
 
    `orca plugin inspect` fails in the working folder because of the symlinks in `node_modules/.bin`, so run it on an export of the commit:

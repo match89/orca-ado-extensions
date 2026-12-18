@@ -10,6 +10,8 @@ orca plugin check .
 orca plugin validate .
 ```
 
+`worker/workspace/command.test.ts` runs the start commands in bash, zsh, sh, dash and ksh with `-c`. It reads the shell's input from a file and discards its output, so no pipe or socket is attached. The interactive `bash -i` and `zsh -i` runs, which type the command as Orca does, are skipped unless `ORCA_ADO_SHELL_TESTS=1` is set, because endpoint security can report an interactive shell started by a test runner as a reverse shell. Set it in CI or a sandbox, and after changing `worker/workspace/command.ts`.
+
 `npm run typecheck` writes Orca's plugin typings into `.orca/types/`, downloading them from the matching Orca release tag when the installed Orca doesn't ship them, then runs `tsc`.
 
 To load the plugin for development, run `orca plugin dev watch .`. Orca asks for your approval first.

@@ -10,7 +10,7 @@ const FAKE_ORCA = '#!/bin/sh\nfor arg in "$@"; do printf \'%s\\0\' "$arg"; done 
 const ID = '0123456789abcdef01234567'
 const FOLDER = `~/${START_FILES_FOLDER}`
 
-const POSIX_SHELLS: { name: string; argv: string[]; typed?: boolean }[] = [
+const ALL_POSIX_SHELLS: { name: string; argv: string[]; typed?: boolean }[] = [
   { name: 'bash -c', argv: ['/bin/bash', '-c'] },
   { name: 'bash -i', argv: ['/bin/bash', '--noprofile', '--norc', '-i'], typed: true },
   { name: 'zsh -c', argv: ['/bin/zsh', '-f', '-c'] },
@@ -20,6 +20,9 @@ const POSIX_SHELLS: { name: string; argv: string[]; typed?: boolean }[] = [
   { name: 'dash -c', argv: ['/bin/dash', '-c'] },
   { name: 'ksh -c', argv: ['/bin/ksh', '-c'] }
 ]
+// Endpoint security can flag a test runner's interactive shells as a reverse shell, so they run only on request.
+const INTERACTIVE_SHELLS = process.env.ORCA_ADO_SHELL_TESTS === '1'
+const POSIX_SHELLS = ALL_POSIX_SHELLS.filter(shell => !shell.typed || INTERACTIVE_SHELLS)
 
 const HOSTILE = [
   `[ADO Bug #12: it's "quoted"](https://dev.azure.com/contoso/Fabrikam%20Web/_workitems/edit/12)`,
@@ -58,7 +61,15 @@ function inShell(argv: string[], built: StartCommand, options: { typed?: boolean
     const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, ORCA_ARGV_OUT: out, TERM: 'dumb' }
     const [shell, ...flags] = argv
     const line = orcaTypes(built.command, true).replace(/\r$/, '\n')
-    spawnSync(shell, options.typed ? flags : [...flags, line], { cwd: home, env, input: options.typed ? line : '', encoding: 'utf8' })
+    // The shell reads a file and writes nowhere: no pipe or socket is ever attached to it.
+    const typed = path.join(root, 'typed')
+    fs.writeFileSync(typed, options.typed ? line : '')
+    const input = fs.openSync(typed, 'r')
+    try {
+      spawnSync(shell, options.typed ? flags : [...flags, line], { cwd: home, env, stdio: [input, 'ignore', 'ignore'] })
+    } finally {
+      fs.closeSync(input)
+    }
     const pwned = fs.readdirSync(home).some(name => name.startsWith('PWNED'))
     return { argv: fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\0').slice(0, -1) : null, pwned }
   } finally {
