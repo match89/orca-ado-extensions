@@ -21,6 +21,12 @@ Running and Failed show their counts. The tab remembers the filter for each work
 
 **All** lists every enabled release definition of the linked project, by folder, with a search box. Each stage shows one chip with the state of the release last deployed to it, the way the Azure DevOps releases overview does, so one definition can show stages from different releases. The chip's tooltip names the release, and pressing it opens that release in the release tab. A stage nothing was ever deployed to shows `<stage> · never`, greyed out.
 
+Each card also follows [a release card](#a-release-card), for the definition's newest release: its state badge, then its name, version, branch and commit, like `Release-42 · 20261215.1 · main · 3f2a9c1 Fix the login page · Ann`, with how long ago it was created. Below the stage chips, **Recent** shows the last 5 releases, newest first, as `✓`, `✗`, `!`, `⊘` or `●`. Each one's tooltip has the release name, its state, the version and branch of its primary artifact, and the commit; pressing it opens the release. The plugin reads a definition's recent releases again only when it has a new release, one of them is still deploying or waiting, or you refresh.
+
+The card ends with **Open release**, **Watch** (while it deploys or waits), **Open release in Azure DevOps** and **Actions** for the newest release.
+
+The star on a definition moves it to a **Starred** group at the top, with `↑` and `↓` to reorder it, the same way as [starred pipelines](pipelines.md#starred-pipelines). Stars are kept for each linked project, apart from the pipelines'.
+
 ### A release card
 
 - The state, the release definition and when a stage last started or finished.
@@ -38,6 +44,7 @@ Running and Failed show their counts. The tab remembers the filter for each work
 The tab is the run tab's layout, with stages in place of a run's stages, and their jobs and tasks:
 
 - **Logs**: the stage strip, the jobs and tasks of the selected stage with their durations, the **Errors** box, and the log of the selected task. [The log](pipelines.md#the-log) and [Errors and Open in Orca](pipelines.md#errors-and-open-in-orca) work as in a run. A stage that hasn't deployed has no jobs yet.
+- **Changes**: the work items and commits of the release, read from the pipeline run its primary artifact deploys. They're what changed since the definition's previous release of an older run of that pipeline, and the tab says which, like `Changes since Release-41 (20261214.3).` For the first release, or when the two runs can't be compared, it shows the run's own changes and says so. A release whose primary artifact isn't a pipeline run has none. Work items and commits work as in [the run tab](pipelines.md#changes).
 - **Tests**: the failed tests of every stage. Each names its stage and test run. See below.
 - **Artifacts**: **Release logs**, every log of the release as one zip, and one row per stage that has deployed, with that stage's logs. This is Azure DevOps's **Download all logs**, whole or split by stage.
 - The toolbar has the state, **Watch** and **Open in Azure DevOps**. There's no rerun or cancel.

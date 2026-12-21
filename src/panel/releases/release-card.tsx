@@ -7,7 +7,7 @@ import { ActionsSection } from '../actions/actions-section'
 import { StageChips } from '../pipelines/run-card'
 import { isBusy, noteOf, openInAzureDevOps, openRelease, toggleWatch } from './state'
 
-const STATE_BADGE: Record<RunState, string> = {
+export const STATE_BADGE: Record<RunState, string> = {
   queued: 'not started',
   running: 'deploying',
   waiting: 'waiting',

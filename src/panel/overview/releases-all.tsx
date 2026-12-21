@@ -1,13 +1,17 @@
-import { Box, Button, Callout, EmptyState, IconButton, Input, read, Row, set, Skeleton, Stack, Text, type OrcaNode } from 'orca'
-import type { ReleaseDefinitionStatus, ReleasesOverview, StageStatus } from '../../shared/overview'
-import { STEP_GLYPH } from '../../shared/runs'
+import { Badge, Box, Button, Callout, EmptyState, IconButton, Input, read, Row, set, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { commitLine, type RecentRelease, type ReleaseDefinitionStatus, type ReleasesOverview, type StageStatus } from '../../shared/overview'
+import { RUN_STATE_TEXT, RUN_STATE_TONE, STEP_GLYPH } from '../../shared/runs'
 import type { OrgStatus } from '../../shared/types'
 import { counted, OPEN_IN_ADO } from '../copy'
 import { STAGE_TONE } from '../pipelines/run-card'
+import { STATE_BADGE } from '../releases/release-card'
 import { linkedProject } from '../state'
 import { LoadFailure } from '../snapshot-parts'
 import { foldActions, TabToolbar, type ToolAction } from '../toolbar'
 import { Folders, matchesSearch } from './folders'
+import { RUN_GLYPH } from './pipelines-all'
+import { CardHeader, LatestActions, MetaLine } from './latest'
+import { MoveButtons, splitStarred, StarButton, StarredGroup } from './starred'
 import { noteOf, openExternal, openFrom, refreshOverview, releasesAll, retryOverview } from './state'
 
 function StageChip({ definition, stage }: { definition: ReleaseDefinitionStatus; stage: StageStatus }): OrcaNode {
@@ -32,26 +36,69 @@ function StageChip({ definition, stage }: { definition: ReleaseDefinitionStatus;
   )
 }
 
-function DefinitionRow({ definition }: { definition: ReleaseDefinitionStatus }): OrcaNode {
-  const note = noteOf(releasesAll, definition.id)
+function releaseText(release: RecentRelease): string {
+  return [release.name, RUN_STATE_TEXT[release.state], release.source, release.commit ? commitLine(release.commit) : ''].filter(part => part !== '').join(' · ')
+}
+
+/** The newest releases, newest first, as ✓ and ✗. */
+function Recent({ definition }: { definition: ReleaseDefinitionStatus }): OrcaNode {
+  if (definition.recent.length === 0) return null
   return (
-    <Box border radius="md" background="card" padding="sm" gap="xs">
-      <Row justify="between" align="center" gap="xs">
-        <Box grow minWidth={0}>
-          <Text weight="semibold" size="sm" truncate>
-            {definition.name}
-          </Text>
-        </Box>
-        <Box shrink={false}>
-          <IconButton
-            icon="open-external"
-            label={OPEN_IN_ADO}
+    <Row gap="xs" align="center">
+      <Text size="xs" muted>
+        Recent
+      </Text>
+      <Row gap="none" align="center">
+        {definition.recent.map(release => (
+          <Button
+            key={release.id}
             size="xs"
             variant="ghost"
-            onPress={() => openExternal(releasesAll, definition.id, definition.url)}
-          />
-        </Box>
+            tone={RUN_STATE_TONE[release.state]}
+            tooltip={releaseText(release)}
+            onPress={() => openFrom(releasesAll, definition.id, { releaseId: release.id })}
+          >
+            {RUN_GLYPH[release.state]}
+          </Button>
+        ))}
       </Row>
+    </Row>
+  )
+}
+
+interface RowProps {
+  org: string
+  projectId: string
+  definition: ReleaseDefinitionStatus
+  starred: boolean
+  known: readonly number[]
+  /** The starred definitions shown, when this row is one of them. */
+  order: readonly number[] | null
+}
+
+function DefinitionRow({ org, projectId, definition, starred, known, order }: RowProps): OrcaNode {
+  const note = noteOf(releasesAll, definition.id)
+  const [newest] = definition.recent
+  const about = newest ? [newest.name, newest.source, newest.commit ? commitLine(newest.commit) : ''].filter(part => part !== '').join(' · ') : null
+  return (
+    <Box border radius="md" background="card" padding="sm" gap="xs">
+      <CardHeader
+        name={definition.name}
+        badge={newest ? <Badge tone={RUN_STATE_TONE[newest.state]}>{STATE_BADGE[newest.state]}</Badge> : null}
+        tools={
+          <>
+            <StarButton view={releasesAll} id={definition.id} starred={starred} known={known} />
+            <IconButton
+              icon="open-external"
+              label={OPEN_IN_ADO}
+              size="xs"
+              variant="ghost"
+              onPress={() => openExternal(releasesAll, definition.id, definition.url)}
+            />
+          </>
+        }
+      />
+      {about ? <MetaLine text={about} at={newest?.createdAt || null} /> : null}
       {definition.stages.length > 0 ? (
         <Row gap="xs" wrap>
           {definition.stages.map(stage => (
@@ -63,6 +110,15 @@ function DefinitionRow({ definition }: { definition: ReleaseDefinitionStatus }):
           No stages.
         </Text>
       )}
+      <Recent definition={definition} />
+      <LatestActions
+        view={releasesAll}
+        org={org}
+        projectId={projectId}
+        rowId={definition.id}
+        latest={newest ? { kind: 'release', id: newest.id, state: newest.state, url: newest.url } : null}
+        extra={order ? <MoveButtons view={releasesAll} id={definition.id} order={order} /> : null}
+      />
       {note ? <Callout tone="danger">{note}</Callout> : null}
     </Box>
   )
@@ -81,7 +137,7 @@ function Toolbar({ org, filters, current }: { org: string; filters: OrcaNode; cu
   return <TabToolbar left={filters} actions={actions} updatedAt={current.updatedAt} message={current.message} stale={current.stale} />
 }
 
-/** The Releases tab's All filter: each release definition with the latest deployment to each stage. */
+/** The Releases tab's All filter: each release definition with the latest deployment to each stage and its recent releases, starred ones first. */
 export function ReleasesAll({ org, filters }: { org: OrgStatus; filters: OrcaNode }): OrcaNode {
   const stored = read(releasesAll.value)
   const linked = linkedProject(org)
@@ -94,6 +150,10 @@ export function ReleasesAll({ org, filters }: { org: OrgStatus; filters: OrcaNod
   const search = read(releasesAll.search)
   const shown = current.definitions.filter(definition => matchesSearch(definition, search))
   const notice = read(releasesAll.notice)
+  const known = current.definitions.map(definition => definition.id)
+  const split = splitStarred(shown, current.starred)
+  const order = split.starred.map(definition => definition.id)
+  const count = (items: readonly ReleaseDefinitionStatus[]) => counted(items.length, 'definition', 'definitions')
   return (
     <Stack gap="md">
       <Toolbar org={org.org} filters={filters} current={current} />
@@ -113,14 +173,24 @@ export function ReleasesAll({ org, filters }: { org: OrgStatus; filters: OrcaNod
       ) : shown.length === 0 ? (
         <EmptyState title="Nothing matches" description="No release definition name or folder has that text." />
       ) : (
-        <Folders
-          org={org.org}
-          tab="releases"
-          items={shown}
-          count={items => counted(items.length, 'definition', 'definitions')}
-          hint={failingHint}
-          draw={definition => <DefinitionRow key={definition.id} definition={definition} />}
-        />
+        <Stack gap="sm">
+          <StarredGroup
+            org={org.org}
+            tab="releases"
+            items={split.starred}
+            count={count}
+            hint={failingHint}
+            draw={definition => <DefinitionRow key={definition.id} org={org.org} projectId={current.projectId} definition={definition} starred known={known} order={order} />}
+          />
+          <Folders
+            org={org.org}
+            tab="releases"
+            items={split.rest}
+            count={count}
+            hint={failingHint}
+            draw={definition => <DefinitionRow key={definition.id} org={org.org} projectId={current.projectId} definition={definition} starred={false} known={known} order={null} />}
+          />
+        </Stack>
       )}
     </Stack>
   )

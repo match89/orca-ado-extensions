@@ -18,7 +18,7 @@ export const STAGE_TONE: Record<StepState, Tone> = {
   canceled: 'neutral'
 }
 
-const STATE_BADGE: Record<RunState, string> = {
+export const STATE_BADGE: Record<RunState, string> = {
   queued: 'queued',
   running: 'running',
   waiting: 'waiting',

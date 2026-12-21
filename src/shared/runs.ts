@@ -42,7 +42,7 @@ const REPLACING_STATES: ReadonlySet<RunState> = new Set(['queued', 'running', 'w
 const COMPLETED_STATUS = 'completed'
 const CANCELLING_STATUS = 'cancelling'
 
-export function isActive(run: RunSummary): boolean {
+export function isActive(run: Pick<RunSummary, 'state'>): boolean {
   return ACTIVE_STATES.has(run.state)
 }
 

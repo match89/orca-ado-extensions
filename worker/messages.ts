@@ -148,6 +148,11 @@ export const RELEASES_NEED_READ = 'Releases need Release (Read) access.'
 export const RELEASES_MORE_BODY = 'Open the Releases tab in the Azure DevOps panel to see them.'
 export const RELEASES_LOAD_FAILED = "Couldn't load releases."
 export const BAD_BRANCHES = 'Name up to 5 branches, separated by commas.'
+export const BAD_STARRED = 'You can star up to 50 items.'
+export const CHANGES_LOAD_FAILED = "Couldn't load the changes in this run."
+export const CHANGES_NOT_BUILD = "This release's primary artifact isn't a pipeline run, so its changes aren't known."
+export const CHANGES_FIRST_RELEASE = 'Changes in the build this release deploys.'
+export const changesSince = (release: string, version: string): string => `Changes since ${release}${version ? ` (${version})` : ''}.`
 export const BAD_RELEASE = "That isn't an Azure DevOps release."
 export const RELEASE_NO_STAGE = 'That stage is not in this release.'
 export const RELEASE_STAGE_NO_LOGS = 'That stage has no logs yet.'

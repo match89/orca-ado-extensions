@@ -1,16 +1,19 @@
-import { Box, Button, Callout, EmptyState, IconButton, Input, read, Row, set, Skeleton, Stack, Text, type OrcaNode } from 'orca'
-import { MAX_BRANCHES, type BranchStatus, type PipelineStatus, type PipelinesOverview } from '../../shared/overview'
+import { Badge, Box, Button, Callout, EmptyState, IconButton, Input, read, Row, set, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { commitLine, latestRun, MAX_BRANCHES, type BranchRun, type BranchStatus, type PipelineStatus, type PipelinesOverview } from '../../shared/overview'
 import type { RunState } from '../../shared/pipelines'
 import { RUN_STATE_TEXT, RUN_STATE_TONE } from '../../shared/runs'
 import type { OrgStatus } from '../../shared/types'
 import { counted, OPEN_IN_ADO } from '../copy'
 import { ScopedEmpty } from '../group'
 import { choicesOf, inScope, type Choices, type Place } from '../grouping'
+import { STATE_BADGE } from '../pipelines/run-card'
 import { runsPrefs, scopeIn } from '../prefs'
 import { linkedProject } from '../state'
 import { LoadFailure } from '../snapshot-parts'
 import { foldActions, ScopePickers, TabToolbar, type ToolAction } from '../toolbar'
 import { Folders, matchesSearch } from './folders'
+import { CardHeader, LatestActions, MetaLine } from './latest'
+import { MoveButtons, splitStarred, StarButton, StarredGroup } from './starred'
 import {
   branchEditor,
   branchNotice,
@@ -45,32 +48,39 @@ const placesOf =
     { projectId: linked.id, projectName: linked.name, repoId: pipeline.repo?.id ?? null, repoName: pipeline.repo?.name ?? null }
   ]
 
-function tooltipOf({ branch, last, running }: BranchStatus): string {
-  const parts = [branch, last ? `${last.number} ${RUN_STATE_TEXT[last.state]}` : 'no finished runs']
-  if (running) parts.push(`${running.number} ${RUN_STATE_TEXT[running.state]}`)
-  return parts.join(' · ')
+function runText(run: BranchRun): string {
+  return [`${run.number} ${RUN_STATE_TEXT[run.state]}`, run.commit ? commitLine(run.commit) : ''].filter(part => part !== '').join(' · ')
 }
 
-function BranchChip({ pipeline, status }: { pipeline: PipelineStatus; status: BranchStatus }): OrcaNode {
-  const shown = status.last ?? status.running
-  if (!shown) {
-    return (
-      <Button size="xs" variant="ghost" disabled tooltip={`No runs on ${status.branch}`}>
-        {`${status.branch} · no runs`}
-      </Button>
-    )
-  }
-  const glyph = status.last ? RUN_GLYPH[status.last.state] : RUN_GLYPH.running
+/** One branch's runs, newest first: the one going, then the finished ones, as ✓ and ✗. */
+function BranchRuns({ pipeline, status }: { pipeline: PipelineStatus; status: BranchStatus }): OrcaNode {
+  const runs = [...(status.running ? [status.running] : []), ...status.recent]
   return (
-    <Button
-      size="xs"
-      variant="outline"
-      tone={RUN_STATE_TONE[shown.state]}
-      tooltip={tooltipOf(status)}
-      onPress={() => openFrom(pipelinesAll, pipeline.id, { buildId: shown.buildId })}
-    >
-      {`${status.branch} ${glyph}${status.last && status.running ? ' ●' : ''}`}
-    </Button>
+    <Row gap="xs" align="center">
+      <Text size="xs" muted>
+        {status.branch}
+      </Text>
+      {runs.length === 0 ? (
+        <Text size="xs" muted>
+          no runs
+        </Text>
+      ) : (
+        <Row gap="none" align="center">
+          {runs.map(run => (
+            <Button
+              key={run.buildId}
+              size="xs"
+              variant="ghost"
+              tone={RUN_STATE_TONE[run.state]}
+              tooltip={`${status.branch} · ${runText(run)}`}
+              onPress={() => openFrom(pipelinesAll, pipeline.id, { buildId: run.buildId })}
+            >
+              {RUN_GLYPH[run.state]}
+            </Button>
+          ))}
+        </Row>
+      )}
+    </Row>
   )
 }
 
@@ -112,39 +122,60 @@ function BranchEditor({ target, custom }: { target: BranchTarget; custom: boolea
   )
 }
 
-function PipelineRow({ pipeline }: { pipeline: PipelineStatus }): OrcaNode {
+interface RowProps {
+  org: string
+  projectId: string
+  pipeline: PipelineStatus
+  starred: boolean
+  known: readonly number[]
+  /** The starred pipelines shown, when this row is one of them. */
+  order: readonly number[] | null
+}
+
+function PipelineRow({ org, projectId, pipeline, starred, known, order }: RowProps): OrcaNode {
   const note = noteOf(pipelinesAll, pipeline.id)
   const editing = read(branchEditor)?.target === pipeline.id
+  const latest = latestRun(pipeline)
+  const about = latest ? [latest.run.number, latest.branch, latest.run.commit ? commitLine(latest.run.commit) : ''].filter(part => part !== '').join(' · ') : null
   return (
     <Box border radius="md" background="card" padding="sm" gap="xs">
-      <Row justify="between" align="center" gap="xs">
-        <Box grow minWidth={0}>
-          <Text weight="semibold" size="sm" truncate>
-            {pipeline.name}
-          </Text>
-        </Box>
-        <Box direction="row" gap="xs" shrink={false}>
-          <IconButton
-            icon="branch"
-            label={pipeline.custom ? "Change this pipeline's branches" : 'Choose branches for this pipeline'}
-            size="xs"
-            variant={pipeline.custom ? 'solid' : 'ghost'}
-            onPress={() => (editing ? closeBranches() : editBranches(pipeline.id))}
-          />
-          <IconButton icon="open-external" label={OPEN_IN_ADO} size="xs" variant="ghost" onPress={() => openExternal(pipelinesAll, pipeline.id, pipeline.url)} />
-        </Box>
-      </Row>
+      <CardHeader
+        name={pipeline.name}
+        badge={latest ? <Badge tone={RUN_STATE_TONE[latest.run.state]}>{STATE_BADGE[latest.run.state]}</Badge> : null}
+        tools={
+          <>
+            <StarButton view={pipelinesAll} id={pipeline.id} starred={starred} known={known} />
+            <IconButton
+              icon="branch"
+              label={pipeline.custom ? "Change this pipeline's branches" : 'Choose branches for this pipeline'}
+              size="xs"
+              variant={pipeline.custom ? 'solid' : 'ghost'}
+              onPress={() => (editing ? closeBranches() : editBranches(pipeline.id))}
+            />
+            <IconButton icon="open-external" label={OPEN_IN_ADO} size="xs" variant="ghost" onPress={() => openExternal(pipelinesAll, pipeline.id, pipeline.url)} />
+          </>
+        }
+      />
+      {about ? <MetaLine text={about} at={latest?.run.finishedAt ?? null} /> : null}
       {pipeline.branches.length > 0 ? (
-        <Row gap="xs" wrap>
+        <Stack gap="none">
           {pipeline.branches.map(status => (
-            <BranchChip key={status.branch} pipeline={pipeline} status={status} />
+            <BranchRuns key={status.branch} pipeline={pipeline} status={status} />
           ))}
-        </Row>
+        </Stack>
       ) : (
         <Text size="xs" muted>
           No branch to show. Choose branches for it.
         </Text>
       )}
+      <LatestActions
+        view={pipelinesAll}
+        org={org}
+        projectId={projectId}
+        rowId={pipeline.id}
+        latest={latest ? { kind: 'run', id: latest.run.buildId, state: latest.run.state, url: latest.run.url } : null}
+        extra={order ? <MoveButtons view={pipelinesAll} id={pipeline.id} order={order} /> : null}
+      />
       {editing ? <BranchEditor target={pipeline.id} custom={pipeline.custom} /> : null}
       {note ? <Callout tone="danger">{note}</Callout> : null}
     </Box>
@@ -179,7 +210,7 @@ function Toolbar({ org, filters, current, choices }: { org: string; filters: Orc
   )
 }
 
-/** The Pipelines tab's All filter: every pipeline's latest run on each chosen branch. */
+/** The Pipelines tab's All filter: every pipeline's recent runs on each chosen branch, starred ones first. */
 export function PipelinesAll({ org, filters }: { org: OrgStatus; filters: OrcaNode }): OrcaNode {
   const stored = read(pipelinesAll.value)
   const linked = linkedProject(org)
@@ -195,6 +226,10 @@ export function PipelinesAll({ org, filters }: { org: OrgStatus; filters: OrcaNo
   const scoped = inScope(current.pipelines, places, choices.scope)
   const shown = scoped.filter(pipeline => matchesSearch(pipeline, search))
   const notice = read(pipelinesAll.notice)
+  const known = current.pipelines.map(pipeline => pipeline.id)
+  const split = splitStarred(shown, current.starred)
+  const order = split.starred.map(pipeline => pipeline.id)
+  const count = (items: readonly PipelineStatus[]) => counted(items.length, 'pipeline', 'pipelines')
   return (
     <Stack gap="md">
       <Toolbar org={org.org} filters={filters} current={current} choices={choices} />
@@ -210,14 +245,24 @@ export function PipelinesAll({ org, filters }: { org: OrgStatus; filters: OrcaNo
       ) : shown.length === 0 ? (
         <EmptyState title="Nothing matches" description="No pipeline name or folder has that text." />
       ) : (
-        <Folders
-          org={org.org}
-          tab="pipelines"
-          items={shown}
-          count={items => counted(items.length, 'pipeline', 'pipelines')}
-          hint={failingHint}
-          draw={pipeline => <PipelineRow key={pipeline.id} pipeline={pipeline} />}
-        />
+        <Stack gap="sm">
+          <StarredGroup
+            org={org.org}
+            tab="pipelines"
+            items={split.starred}
+            count={count}
+            hint={failingHint}
+            draw={pipeline => <PipelineRow key={pipeline.id} org={org.org} projectId={current.projectId} pipeline={pipeline} starred known={known} order={order} />}
+          />
+          <Folders
+            org={org.org}
+            tab="pipelines"
+            items={split.rest}
+            count={count}
+            hint={failingHint}
+            draw={pipeline => <PipelineRow key={pipeline.id} org={org.org} projectId={current.projectId} pipeline={pipeline} starred={false} known={known} order={null} />}
+          />
+        </Stack>
       )}
     </Stack>
   )

@@ -47,6 +47,7 @@ import { createReleaseFiles } from './releases/files'
 import { registerReleaseHandlers } from './releases/handlers'
 import { createReleasesService } from './releases/service'
 import { createOverviewService } from './overview/service'
+import { createChangesService } from './pipelines/changes'
 import { createReleaseViews } from './releases/views'
 import { createRunViews } from './pipelines/run-views'
 import { createPipelinesService } from './pipelines/service'
@@ -290,8 +291,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     scheduler,
     postPipelines: value => orca.panels.post('runs.overviewChanged', value),
     postReleases: value => orca.panels.post('releases.overviewChanged', value),
+    isWatched: (surface, org, id) => (surface === 'pipelines' ? pipelines.isWatched(org, id) : releases.isWatched(org, id)),
     now: Date.now
   })
+  const changes = createChangesService(http)
   const runViews = createRunViews({
     http,
     orgs: () => connections.list(),
@@ -348,6 +351,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     pipelines.dispose()
     releases.dispose()
     overview.dispose()
+    changes.dispose()
     runViews.dispose()
   }
   stopSignIns = () => connections.abandon()
@@ -496,7 +500,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
   host.panels.handle('runs.overview', input => overview.pipelines(input))
   host.panels.handle('runs.branches', input => overview.setBranches(input))
+  host.panels.handle('runs.starred', input => overview.starPipelines(input))
+  host.panels.handle('runs.changes', input => changes.run(input))
   host.panels.handle('releases.overview', input => overview.releases(input))
+  host.panels.handle('releases.starred', input => overview.starReleases(input))
+  host.panels.handle('releases.changes', input => changes.release(input))
   registerShareHandlers(host, share)
   registerVisibilityHandler(host, { boards, prs, pipelines, runViews, releases, overview })
   orca.commands.register('status', async () =>

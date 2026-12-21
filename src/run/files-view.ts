@@ -22,9 +22,9 @@ export interface FilesSource {
   openUrl(url: string): void
 }
 
-export type Mode = 'logs' | 'tests' | 'artifacts'
+export type Mode = 'logs' | 'tests' | 'artifacts' | 'changes'
 
-const MODE_TEXT: Record<Mode, string> = { logs: 'Logs', tests: 'Tests', artifacts: 'Artifacts' }
+const MODE_TEXT: Record<Mode, string> = { logs: 'Logs', changes: 'Changes', tests: 'Tests', artifacts: 'Artifacts' }
 
 export function createModeSwitch(onChange: (mode: Mode) => void) {
   const node = el('div', 'modes')

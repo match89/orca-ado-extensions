@@ -5,6 +5,7 @@ import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from '.
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
 import type { ReleasesSnapshot } from './shared/releases'
 import type { PipelinesOverview, ReleasesOverview } from './shared/overview'
+import type { ChangesView } from './shared/changes'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
 import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
@@ -138,7 +139,11 @@ declare module 'orca' {
     'runs.download': { input: { org: string; projectId: string; buildId: number; artifact?: string; label?: string }; output: SavedFile }
     'runs.overview': { input: { org: string; projectId: string; refresh?: boolean }; output: PipelinesOverview }
     'runs.branches': { input: { org: string; projectId: string; pipelineId?: number; branches: string[] | null }; output: PipelinesOverview }
+    'runs.starred': { input: { org: string; projectId: string; ids: number[] }; output: PipelinesOverview }
+    'runs.changes': { input: { org: string; projectId: string; buildId: number }; output: ChangesView }
     'releases.overview': { input: ReleaseProject & { refresh?: boolean }; output: ReleasesOverview }
+    'releases.starred': { input: ReleaseProject & { ids: number[] }; output: ReleasesOverview }
+    'releases.changes': { input: ReleaseRef; output: ChangesView }
     'releases.snapshot': { input: ReleaseProject; output: ReleasesSnapshot }
     'releases.refresh': { input: ReleaseProject; output: ReleasesSnapshot }
     'releases.watch': { input: ReleaseRef & { watched: boolean }; output: { ok: true } }

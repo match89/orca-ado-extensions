@@ -4,6 +4,7 @@ import { messageOf, OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import type { FileRef, Issue, JobView, RunActionResult, RunView, StepView } from '../shared/pipelines'
 import { isActive, RUN_STATE_TEXT, RUN_STATE_TONE } from '../shared/runs'
 import { createActionsBar } from './actions-bar'
+import { changesLabel, createChangesView, type ChangesSource } from './changes-view'
 import { createArtifactsView, createModeSwitch, createTestsView, testsLabel, type FilesSource, type Mode } from './files-view'
 import { plainText } from './ansi'
 import { appendChunk, earlierStart, errorLines, lastLine, nextHit, nextRead, searchHits, visibleIndexes, type LogBuffer } from './log-model'
@@ -107,7 +108,9 @@ split.append(steps, detail)
 const modes = createModeSwitch(changeMode)
 const testsView = createTestsView()
 const artifactsView = createArtifactsView()
+const changesView = createChangesView()
 testsView.onChange(() => paint())
+changesView.onChange(() => paint())
 testsView.onMemo(() => remember())
 const tabMemory = createTabMemory(orca.storage, { now: Date.now })
 
@@ -178,8 +181,15 @@ function paint(): void {
 }
 
 function paintMode(current: State): void {
-  modes.update(current.mode, { tests: testsLabel(testsView.view) })
-  const shown = current.mode === 'logs' ? [stages.node, approvalsSlot, split] : current.mode === 'tests' ? [testsView.node] : [artifactsView.node]
+  modes.update(current.mode, { tests: testsLabel(testsView.view), changes: changesLabel(changesView.view) })
+  const shown =
+    current.mode === 'logs'
+      ? [stages.node, approvalsSlot, split]
+      : current.mode === 'tests'
+        ? [testsView.node]
+        : current.mode === 'changes'
+          ? [changesView.node]
+          : [artifactsView.node]
   const want = [modes.node, ...shown]
   if (want.length !== body.children.length || want.some((node, index) => body.children[index] !== node)) body.replaceChildren(...want)
 }
@@ -194,6 +204,7 @@ function changeMode(mode: Mode): void {
     if (current.tests) testsView.restore(current.tests)
   }
   if (mode === 'artifacts') artifactsView.show(filesSource(current))
+  if (mode === 'changes') changesView.show(changesSource(current))
   paint()
   remember()
 }
@@ -232,6 +243,19 @@ function filesSource(current: State): FilesSource {
     logsLabel: 'Run logs',
     noArtifacts: 'This run published no artifacts.'
   }
+}
+
+function changesSource(current: State): ChangesSource {
+  const { org, projectId, buildId } = current.ref
+  const shared = {
+    item: (id: number) => orca.plugin.request('sprint.item', { org, projectId, id }),
+    openUrl: (url: string) => void orca.shell?.openExternal(url)
+  }
+  if (isRelease(current)) {
+    const ref = releaseRef(current.ref)
+    return { ...shared, key: `${org}:release:${ref.releaseId}`, changes: () => orca.plugin.request('releases.changes', ref) }
+  }
+  return { ...shared, key: `${org}:${buildId}`, changes: () => orca.plugin.request('runs.changes', { org, projectId, buildId }) }
 }
 
 function paintBanner(current: State): void {
@@ -702,7 +726,7 @@ function openRef(ref: RunRef): void {
     tests: null
   }
   actions.sync(null, '')
-  root.replaceChildren(toolbar.node, actions.node, banner, note, body, testsView.lightbox)
+  root.replaceChildren(toolbar.node, actions.node, banner, note, body, testsView.lightbox, changesView.popup)
   reportVisibility()
   void loadView()
 }

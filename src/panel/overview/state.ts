@@ -1,12 +1,14 @@
 import { atom, plugin, read, set, shell, update, type Atom } from 'orca'
 import { messageOf, OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
-import { branchNames, MAX_BRANCHES, type PipelinesOverview, type ReleasesOverview } from '../../shared/overview'
+import { branchNames, MAX_BRANCHES, moveStarred, type PipelinesOverview, type ReleasesOverview } from '../../shared/overview'
 import type { OrgStatus } from '../../shared/types'
 import { LONG_WAIT, linkedProject, shownTab, type TabId } from '../state'
 import { hostIsVisible, surfaceVisibility } from '../visibility'
 
 type Load = { status: 'idle' | 'loading' | 'ready' } | { status: 'failed'; message: string }
 type Key = { org: string; projectId: string }
+type Starrable = Key & { starred: number[] }
+type Watchable = Key & { watched: number[] }
 /** Whose branches the editor changes: the project's list, or one pipeline's own. */
 export type BranchTarget = 'project' | number
 
@@ -18,12 +20,17 @@ export interface Overview<T extends Key> {
   notice: Atom<string | null>
   search: Atom<string>
   notes: Atom<Record<number, string>>
+  /** Opens and watch changes going, by `open:<id>` or `watch:<id>` of the run or release. */
+  busy: Atom<Record<string, true>>
+  /** The row whose latest run or release shows its actions; one at a time, as in Mine. */
+  actionsOf: Atom<number | null>
   source: Atom<string | null>
   visibility: ReturnType<typeof surfaceVisibility>
   request: (key: Key & { refresh?: boolean }) => Promise<T>
+  star: (input: Key & { ids: number[] }) => Promise<T>
 }
 
-function overview<T extends Key>(tab: TabId, surface: 'pipelinesAll' | 'releasesAll', request: Overview<T>['request']): Overview<T> {
+function overview<T extends Key>(tab: TabId, surface: 'pipelinesAll' | 'releasesAll', request: Overview<T>['request'], star: Overview<T>['star']): Overview<T> {
   return {
     tab,
     value: atom<T | null>(null),
@@ -32,14 +39,27 @@ function overview<T extends Key>(tab: TabId, surface: 'pipelinesAll' | 'releases
     notice: atom<string | null>(null),
     search: atom(''),
     notes: atom<Record<number, string>>({}),
+    busy: atom<Record<string, true>>({}),
+    actionsOf: atom<number | null>(null),
     source: atom<string | null>(null),
     visibility: surfaceVisibility(surface),
-    request
+    request,
+    star
   }
 }
 
-export const pipelinesAll = overview<PipelinesOverview>('pipelines', 'pipelinesAll', input => plugin.request('runs.overview', input))
-export const releasesAll = overview<ReleasesOverview>('releases', 'releasesAll', input => plugin.request('releases.overview', input))
+export const pipelinesAll = overview<PipelinesOverview>(
+  'pipelines',
+  'pipelinesAll',
+  input => plugin.request('runs.overview', input),
+  input => plugin.request('runs.starred', input)
+)
+export const releasesAll = overview<ReleasesOverview>(
+  'releases',
+  'releasesAll',
+  input => plugin.request('releases.overview', input),
+  input => plugin.request('releases.starred', input)
+)
 export const branchEditor = atom<{ target: BranchTarget; text: string } | null>(null)
 export const savingBranches = atom(false)
 export const branchNotice = atom<string | null>(null)
@@ -59,6 +79,8 @@ function reset<T extends Key>(view: Overview<T>): void {
   set(view.refreshing, false)
   set(view.notice, null)
   set(view.notes, {})
+  set(view.busy, {})
+  set(view.actionsOf, null)
   if (view.tab === 'pipelines') {
     set(branchEditor, null)
     set(branchNotice, null)
@@ -144,12 +166,25 @@ function setNote<T extends Key>(view: Overview<T>, id: number, text: string | nu
 
 export const noteOf = <T extends Key>(view: Overview<T>, id: number): string | undefined => read(view.notes)[id]
 
+export const isBusy = <T extends Key>(view: Overview<T>, key: string): boolean => read(view.busy)[key] === true
+
+function setBusy<T extends Key>(view: Overview<T>, key: string, on: boolean): void {
+  update(view.busy, all => {
+    const next = { ...all }
+    if (on) next[key] = true
+    else delete next[key]
+    return next
+  })
+}
+
 /** Opens a run or release in its own tab; a refusal shows beside the row it came from. */
 export async function openFrom<T extends Key>(view: Overview<T>, rowId: number, target: { buildId: number } | { releaseId: number }): Promise<void> {
   const source = read(view.source)
-  if (!source) return
+  const busy = `open:${'buildId' in target ? target.buildId : target.releaseId}`
+  if (!source || isBusy(view, busy)) return
   const key = parse(source)
   setNote(view, rowId, null)
+  setBusy(view, busy, true)
   try {
     const result =
       'buildId' in target
@@ -159,6 +194,32 @@ export async function openFrom<T extends Key>(view: Overview<T>, rowId: number, 
   } catch (error) {
     if (isCurrent(view, key)) setNote(view, rowId, messageOf(error))
   }
+  if (isCurrent(view, key)) setBusy(view, busy, false)
+}
+
+/** Watches or stops watching a run or release, as the Mine cards' bell does, and marks it at once. */
+export async function toggleWatchFrom<T extends Watchable>(view: Overview<T>, rowId: number, target: { buildId: number } | { releaseId: number }): Promise<void> {
+  const source = read(view.source)
+  const id = 'buildId' in target ? target.buildId : target.releaseId
+  const busy = `watch:${id}`
+  const current = read(view.value)
+  if (!source || !current || isBusy(view, busy)) return
+  const key = parse(source)
+  const watched = !current.watched.includes(id)
+  setNote(view, rowId, null)
+  setBusy(view, busy, true)
+  try {
+    if ('buildId' in target) await plugin.request('runs.watch', { ...key, buildId: id, watched })
+    else await plugin.request('releases.watch', { ...key, releaseId: id, watched })
+    const now = read(view.value)
+    if (isCurrent(view, key) && now) {
+      const others = now.watched.filter(each => each !== id)
+      set(view.value, { ...now, watched: watched ? [...others, id] : others })
+    }
+  } catch (error) {
+    if (isCurrent(view, key)) setNote(view, rowId, messageOf(error))
+  }
+  if (isCurrent(view, key)) setBusy(view, busy, false)
 }
 
 export function openExternal<T extends Key>(view: Overview<T>, rowId: number, url: string): void {
@@ -212,4 +273,40 @@ export async function saveBranches(clear = false): Promise<void> {
     if (isCurrent(pipelinesAll, key)) set(branchNotice, messageOf(error))
   }
   if (isCurrent(pipelinesAll, key)) set(savingBranches, false)
+}
+
+/** Saves the starred list, showing it at once and putting back the previous one when saving fails. */
+async function saveStarred<T extends Starrable>(view: Overview<T>, ids: number[]): Promise<void> {
+  const source = read(view.source)
+  const current = read(view.value)
+  if (!source || !current) return
+  const key = parse(source)
+  const before = current.starred
+  set(view.value, { ...current, starred: ids })
+  set(view.notice, null)
+  try {
+    const next = await view.star({ ...key, ids })
+    if (isCurrent(view, key) && read(view.value)?.starred === ids) set(view.value, next)
+  } catch (error) {
+    if (!isCurrent(view, key)) return
+    const now = read(view.value)
+    if (now?.starred === ids) set(view.value, { ...now, starred: before })
+    set(view.notice, messageOf(error))
+  }
+}
+
+/** Stars or unstars an item; a new star goes last. Ids no longer in the list are dropped. */
+export function toggleStar<T extends Starrable>(view: Overview<T>, id: number, known: readonly number[]): void {
+  const current = read(view.value)
+  if (!current) return
+  const kept = current.starred.filter(each => known.includes(each))
+  void saveStarred(view, kept.includes(id) ? kept.filter(each => each !== id) : [...kept, id])
+}
+
+/** Moves a starred item above (-1) or below (1) the starred item shown next to it. */
+export function moveStar<T extends Starrable>(view: Overview<T>, id: number, by: -1 | 1, shown: readonly number[]): void {
+  const current = read(view.value)
+  if (!current) return
+  const next = moveStarred(current.starred, id, by, shown)
+  if (next.some((each, index) => each !== current.starred[index])) void saveStarred(view, next)
 }

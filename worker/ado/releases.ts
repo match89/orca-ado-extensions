@@ -74,6 +74,7 @@ interface RawArtifact {
     project?: RawRef
     repository?: RawRef
     'repository.provider'?: RawRef
+    sourceVersion?: RawRef
   }
 }
 
@@ -106,7 +107,7 @@ export async function listReleases(
   http: AdoHttp,
   org: string,
   projectId: string,
-  options: { top?: number; ids?: readonly number[]; signal?: AbortSignal } = {}
+  options: { top?: number; ids?: readonly number[]; definitionId?: number; signal?: AbortSignal } = {}
 ): Promise<RawRelease[]> {
   const { data } = await http.json<{ value: RawRelease[] }>({
     org,
@@ -117,7 +118,8 @@ export async function listReleases(
       $top: options.top ?? RELEASE_LIST_TOP,
       $expand: 'environments,artifacts',
       queryOrder: 'descending',
-      ...(options.ids ? { releaseIdFilter: options.ids.join(',') } : {})
+      ...(options.ids ? { releaseIdFilter: options.ids.join(',') } : {}),
+      ...(options.definitionId ? { definitionId: options.definitionId } : {})
     },
     signal: options.signal
   })
@@ -266,7 +268,26 @@ export function primaryArtifact(release: RawRelease): PrimaryArtifact | null {
   }
 }
 
-function sourceOf(release: RawRelease): string {
+/** The build behind the release's primary artifact, with the project it ran in and the commit it built when that's an Azure Repos one. */
+export function artifactBuild(release: RawRelease): { buildId: number; projectId: string; repoId: string | null; commitId: string | null } | null {
+  const artifacts = release.artifacts ?? []
+  const primary = artifacts.find(artifact => artifact.isPrimary === true) ?? artifacts[0]
+  if (!primary || primary.type !== 'Build') return null
+  const ref = primary.definitionReference ?? {}
+  const textOf = (value: unknown) => (typeof value === 'string' ? value : '')
+  const buildId = Number(textOf(ref.version?.id))
+  const projectId = textOf(ref.project?.id)
+  if (!Number.isSafeInteger(buildId) || buildId <= 0 || projectId === '') return null
+  const fromAzureRepos = textOf(ref['repository.provider']?.id) === 'TfsGit' && textOf(ref.repository?.id) !== ''
+  return {
+    buildId,
+    projectId,
+    repoId: fromAzureRepos ? textOf(ref.repository?.id) : null,
+    commitId: fromAzureRepos ? textOf(ref.sourceVersion?.id) || null : null
+  }
+}
+
+export function sourceOf(release: RawRelease): string {
   const artifacts = release.artifacts ?? []
   const primary = artifacts.find(artifact => artifact.isPrimary === true) ?? artifacts[0]
   const version = primary?.definitionReference?.version?.name

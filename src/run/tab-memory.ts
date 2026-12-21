@@ -1,6 +1,6 @@
 import type { Selection } from './view-state'
 
-export type TabMode = 'logs' | 'tests' | 'artifacts'
+export type TabMode = 'logs' | 'tests' | 'artifacts' | 'changes'
 
 export interface TestsMemo {
   ticked: string[]
@@ -75,5 +75,5 @@ export function createTabMemory(store: MemoStore, deps: { now: () => number; tim
 }
 
 function isMode(value: unknown): value is TabMode {
-  return value === 'logs' || value === 'tests' || value === 'artifacts'
+  return value === 'logs' || value === 'tests' || value === 'artifacts' || value === 'changes'
 }

@@ -22,6 +22,7 @@ export interface ReleasesService {
   snapshot(input: { org: string; projectId: string }): Promise<ReleasesSnapshot>
   refresh(input: { org: string; projectId: string }): Promise<ReleasesSnapshot>
   watch(input: { org: string; projectId: string; releaseId: number; watched: boolean }): Promise<{ ok: true }>
+  isWatched(org: string, releaseId: number): boolean
   visibility(input: { org: string; visible: boolean }): { ok: true }
   /** One release, read fresh, with the summary the list would show. */
   release(input: { org: string; projectId: string; releaseId: number }): Promise<{ raw: RawRelease; summary: ReleaseSummary }>
@@ -133,6 +134,7 @@ export function createReleasesService(deps: ReleasesServiceDeps): ReleasesServic
   }
 
   return {
+    isWatched,
     async snapshot({ org, projectId }) {
       const entry = entryOf(org, projectId)
       if (entry.snapshot && now() - entry.loadedAt < FRESH_MS) return entry.snapshot

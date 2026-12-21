@@ -15,6 +15,7 @@ export interface RawBuild {
   startTime?: string
   finishTime?: string
   sourceBranch: string
+  sourceVersion?: string
   reason?: string
   definition: { id: number; name: string }
   project: { id: string; name: string }
