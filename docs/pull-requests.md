@@ -17,6 +17,8 @@ The switch is remembered for each organisation.
 
 Only the linked project shows. Its pull requests are in one section for each repository, in name order. A section's header has a button that folds it, the repository's name and a count such as `web-app · 3 pull requests`. When some need you, `1 needs you` shows at its right in red: a pull request with conflicts, a failed build, a rejected policy, or a Rejected or Waiting for author vote.
 
+**Star** (the star at the right of a section's header) keeps a repository at the top, on **Mine** and **To review** alike, and puts its pull requests first under **Reviewed by you**. Starred repositories come first in the order you starred them; **↑** and **↓** beside the star move one among them. Stars are remembered for each organisation and project.
+
 When the project has more than one repository, a **Repository** picker (**All repos**) filters the list. The repository is remembered for each organisation. When the remembered repository is no longer in the data, the tab shows **All repos**. When the repository you chose has nothing in the list you are on, the tab says `Nothing here for <repository>` and suggests **All repos**.
 
 **Collapse all** folds every section and **Expand all** opens them. You can still open or close any one. Which are open is remembered for each organisation, and survives a reload.

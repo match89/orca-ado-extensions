@@ -7,7 +7,7 @@ import { counted } from '../copy'
 import { Group, ScopedEmpty } from '../group'
 import { choicesOf, inScope, type Choices, type Place } from '../grouping'
 import { cutLabel } from '../label'
-import { choosePrsView, prsPrefs, prsViewIn, scopeIn, type PrsView } from '../prefs'
+import { choosePrsView, prsPrefs, prsViewIn, scopeIn, starredReposIn, type PrsView } from '../prefs'
 import { Channels, openChannels } from '../share/channels'
 import { Composer } from '../share/composer'
 import { shareView } from '../share/state'
@@ -57,7 +57,12 @@ function Mine({ org, current, choices }: View): OrcaNode {
 
 function ToReview({ org, current, choices }: View): OrcaNode {
   const waiting = inScope(current.toReview, prPlaces, choices.scope)
-  const reviewed = inScope(current.reviewed, prPlaces, choices.scope).slice(0, MAX_REVIEWED)
+  const prefs = read(prsPrefs) ?? {}
+  const starRank = (pr: PrSummary): number => {
+    const at = starredReposIn(prefs, org, pr.projectId).indexOf(pr.repoId)
+    return at < 0 ? Number.MAX_SAFE_INTEGER : at
+  }
+  const reviewed = [...inScope(current.reviewed, prPlaces, choices.scope)].sort((a, b) => starRank(a) - starRank(b)).slice(0, MAX_REVIEWED)
   if (waiting.length === 0 && reviewed.length === 0) {
     return <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />
   }

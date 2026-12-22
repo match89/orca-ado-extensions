@@ -1397,3 +1397,77 @@ test("the large fixture, with every merged pull request shown and To review full
   assert.ok(foldStates().every(([, open]) => open))
   withinLimits()
 })
+
+const DOCS = { repoId: 'repo-docs', repoName: 'Docs' }
+
+test('a starred repository moves to the top of Mine and To review, in star order, and is remembered per project', async () => {
+  await open(
+    snapshotOf({
+      ...mine(prIn(55, WEB, WEB_APP), prIn(56, WEB, WEB_API), prIn(57, WEB, DOCS)),
+      toReview: [prIn(80, WEB, WEB_APP), prIn(81, WEB, DOCS)],
+      toReviewCount: 2,
+      reviewed: [prIn(90, WEB, DOCS, { title: 'Voted docs', reviewers: [myVote(10)] }), prIn(91, WEB, WEB_APP, { title: 'Voted web', reviewers: [myVote(10)] })]
+    })
+  )
+  const headers = () => outline().filter(line => !line.startsWith('  '))
+  assert.deepEqual(headers(), ['Docs · 1 pull request', 'fabrikam-api · 1 pull request', 'web-app · 1 pull request'])
+  const star = panel.find({ type: 'IconButton', label: 'Star web-app to keep it at the top' })
+  assert.deepEqual([star?.props.icon, star?.props.variant], ['star', 'ghost'])
+  assert.equal(panel.find({ type: 'Button', text: '↑' }), null, 'no move buttons before anything is starred')
+
+  await panel.press({ type: 'IconButton', label: 'Star web-app to keep it at the top' })
+  await panel.press({ type: 'IconButton', label: 'Star fabrikam-api to keep it at the top' })
+  assert.deepEqual(headers(), ['web-app · 1 pull request', 'fabrikam-api · 1 pull request', 'Docs · 1 pull request'])
+  assert.equal(panel.find({ type: 'IconButton', label: 'Unstar web-app' })?.props.variant, 'solid')
+  assert.deepEqual(
+    panel.findAll({ type: 'Button', text: '↑' }).map(button => button.props.disabled),
+    [true, false],
+    'the first starred repository cannot move up'
+  )
+  assert.deepEqual(panel.persisted.plugin.prsPrefs, { contoso: { starredRepos: { 'proj-web': ['repo-web', 'repo-api'] } } })
+
+  await panel.press({ type: 'Button', text: '↓' })
+  assert.deepEqual(headers(), ['fabrikam-api · 1 pull request', 'web-app · 1 pull request', 'Docs · 1 pull request'])
+
+  await panel.press({ type: 'Button', text: 'To review · 2' })
+  assert.deepEqual(outline(), [
+    'web-app · 1 pull request',
+    '  Change 80',
+    'Docs · 1 pull request',
+    '  Change 81',
+    'Reviewed by you · 2 pull requests',
+    '  web-app · you: Approved',
+    '  Voted web',
+    '  Docs · you: Approved',
+    '  Voted docs'
+  ])
+
+  await panel.press({ type: 'IconButton', label: 'Unstar web-app' })
+  assert.deepEqual(panel.persisted.plugin.prsPrefs.contoso.starredRepos, { 'proj-web': ['repo-api'] })
+})
+
+test('stars survive a reload, and a remembered entry without stars or with broken ones still loads', async () => {
+  await open(mine(prIn(55, WEB, WEB_APP), prIn(57, WEB, DOCS)), {}, { prefs: { contoso: { view: 'mine', repo: null } } })
+  assert.deepEqual(outline().filter(line => !line.startsWith('  ')), ['Docs · 1 pull request', 'web-app · 1 pull request'])
+  await panel.press({ type: 'IconButton', label: 'Star web-app to keep it at the top' })
+  assert.deepEqual(panel.persisted.plugin.prsPrefs, { contoso: { view: 'mine', repo: null, starredRepos: { 'proj-web': ['repo-web'] } } })
+
+  const saved = panel.persisted.plugin.prsPrefs as Record<string, unknown>
+  await closeCleanly(panel)
+  await open(mine(prIn(55, WEB, WEB_APP), prIn(57, WEB, DOCS)), {}, { prefs: saved })
+  assert.deepEqual(outline().filter(line => !line.startsWith('  ')), ['web-app · 1 pull request', 'Docs · 1 pull request'])
+
+  await closeCleanly(panel)
+  await open(mine(prIn(55, WEB, WEB_APP), prIn(57, WEB, DOCS)), {}, { prefs: { contoso: { view: 'mine', starredRepos: { 'proj-web': [42, 'repo-web', 'repo-web'] } } } })
+  assert.deepEqual(outline().filter(line => !line.startsWith('  ')), ['web-app · 1 pull request', 'Docs · 1 pull request'])
+  await closeCleanly(panel)
+  await open(mine(prIn(55, WEB, WEB_APP), prIn(57, WEB, DOCS)), {}, { prefs: { contoso: { view: 'mine', starredRepos: 'nonsense' } } })
+  assert.deepEqual(outline().filter(line => !line.startsWith('  ')), ['Docs · 1 pull request', 'web-app · 1 pull request'])
+})
+
+test('a project with the most starred repositories keeps them when another is starred', async () => {
+  const full = Array.from({ length: 50 }, (_, index) => `repo-gone-${index}`)
+  await open(mine(prIn(55, WEB, WEB_APP)), {}, { prefs: { contoso: { starredRepos: { 'proj-web': full } } } })
+  await panel.press({ type: 'IconButton', label: 'Star web-app to keep it at the top' })
+  assert.deepEqual(panel.persisted.plugin.prsPrefs, { contoso: { starredRepos: { 'proj-web': full } } })
+})

@@ -138,7 +138,7 @@ export function starredIds(value: unknown): number[] | null {
 }
 
 /** The starred list with `id` swapped with the starred item shown above (-1) or below (1) it; `shown` is what a filter leaves. */
-export function moveStarred(starred: readonly number[], id: number, by: -1 | 1, shown: readonly number[] = starred): number[] {
+export function moveStarred<T>(starred: readonly T[], id: T, by: -1 | 1, shown: readonly T[] = starred): T[] {
   const order = starred.filter(each => shown.includes(each))
   const at = order.indexOf(id)
   const neighbour = at < 0 ? undefined : order[at + by]
