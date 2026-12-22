@@ -8,7 +8,7 @@ import { OPEN_IN_ADO } from '../copy'
 import { cutLabel } from '../label'
 import { openComposer } from '../share/state'
 import { showReview } from './review/state'
-import { needsApprove, needsAttention, needsAutoComplete, prKeyOf, statusChips, voteChips, waitingOn } from './rows'
+import { commentChips, needsApprove, needsAttention, needsAutoComplete, prKeyOf, statusChips, voteChips, waitingOn } from './rows'
 import { act, copyFor, isActing, isExpanded, isSelected, outcomeOf, toggleExpanded, toggleSelected, type Outcome } from './state'
 
 export const optionsLine = (options: AutoCompleteOptions): string =>
@@ -90,7 +90,7 @@ export function PrCard({ org, pr, snapshot }: PrCardProps): OrcaNode {
   const outcome = outcomeOf([pr.prId])
   const who = whoLine(pr, snapshot)
   const waiting = waitingOn(pr)
-  const chips = [...statusChips(pr), ...voteChips(pr)]
+  const chips = [...statusChips(pr), ...voteChips(pr), ...commentChips(pr)]
   return (
     <Box key={key} border={borderOf(pr)} radius="md" background="card" padding="sm" gap="xs">
       <Row justify="between" align="start" gap="xs">

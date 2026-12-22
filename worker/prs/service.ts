@@ -1,10 +1,11 @@
-import type { AutoCompleteOptions, PrKey, PrSnapshot, PrSummary, ReleaseSet } from '../../src/shared/prs'
+import type { AutoCompleteOptions, PrComments, PrKey, PrSnapshot, PrSummary, ReleaseSet } from '../../src/shared/prs'
 import type { OrgStatus, PinnedAccount } from '../../src/shared/types'
 import { linkedAbort, untilAborted } from '../abort'
 import { cachedCodeProjects, type CodeProjects } from '../ado/code-projects'
 import { AdoError, type AdoHttp } from '../ado/http'
 import { byteLength, itemBytes, newestThatFit, POST_BUDGET_BYTES } from '../budget'
 import { fly, join, type Flight } from '../data/context'
+import { prKey } from '../data/records'
 import type { Entities } from '../data/entities'
 import { VALUE_BUDGET_BYTES, type Persisted } from '../data/persist'
 import type { SavedTables } from '../data/saved-tables'
@@ -22,6 +23,7 @@ import {
 } from '../messages'
 import { isSignedIn, loadFailure, notConnected, signedInStatus, type SignedInStatus } from '../org-status'
 import { longestVisibleMs, NOTIFY_CAP_MS, type Scheduler } from '../poll/scheduler'
+import { commentCounts } from './comment-counts'
 import { createPrSource, type FullLoad, type PrAuthor, type PrSource, type ThreadRead } from './load'
 import { watchedPrs, type PrNotifier, type PrThreads } from './notify'
 import { newestCreatedAt, releaseSets, reviewedOf, toReviewOf } from './release-sets'
@@ -60,6 +62,15 @@ interface OrgPrs {
   source: PrSource
   projects: CodeProjects
   threads: ThreadCadence
+  /** When each pull request's comment counts are read again; separate from the notifier's cadence. */
+  countsCadence: ThreadCadence
+  comments: Map<string, PrComments>
+  counting: Promise<void> | null
+  countsPausedUntil: number
+  /** A poll is running; it counts comments after the notifier reads, so the two share reads. */
+  polling: boolean
+  /** A full load succeeded during the poll, so the poll counts comments when it ends. */
+  countAfterPoll: boolean
   base: PrSnapshot | null
   snapshot: PrSnapshot | null
   fullAt: number | null
@@ -82,6 +93,8 @@ const FORBIDDEN_PAUSE_MS = 10 * 60_000
 const MAX_SETS = 50
 const MAX_TO_REVIEW = 100
 const MAX_REVIEWED = 50
+/** Active pull requests, newest first, whose comments a full load counts. */
+export const MAX_COUNTED = 60
 
 export function createPrsService(deps: PrsServiceDeps): PrsService {
   const { http, scheduler, now } = deps
@@ -103,6 +116,12 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       source: createPrSource(http, org, now, deps.entities.of(org), longestVisibleMs(PRS_MS)),
       projects: cachedCodeProjects(http, org, deps.entities.of(org)),
       threads: createThreadCadence(now),
+      countsCadence: createThreadCadence(now),
+      comments: new Map(),
+      counting: null,
+      countsPausedUntil: -Infinity,
+      polling: false,
+      countAfterPoll: false,
       base: null,
       snapshot: null,
       fullAt: null,
@@ -171,6 +190,7 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
     if (entries.get(org) !== entry || !connected(org) || painted(entry) || !isSavedPrs(saved?.value, org)) return null
     entry.restored = true
     const restored = { ...saved.value, stale: true, message: SHOWING_SAVED }
+    for (const pr of prsOf(restored)) if (isComments(pr.comments)) entry.comments.set(prKey(pr), pr.comments)
     entry.base = restored
     entry.snapshot = capPrSnapshot(restored)
     void loadInFull(org)
@@ -238,20 +258,23 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       if (kind === 'full') {
         const loaded = await entry.source.full(authorOf(status.account), projects, all, signal)
         signal.throwIfAborted()
-        const base = compose(org, me, releaseSets(loaded.mine, now()), loaded.review, teamIds(entry, me), offMessage(loaded))
         Object.assign(entry, { mine: loaded.mine, review: loaded.review, fullAt: now(), restored: false, failure: null })
+        const base = withComments(entry, compose(org, me, releaseSets(loaded.mine, now()), loaded.review, teamIds(entry, me), offMessage(loaded)))
         entry.fullLoads += 1
         deps.counts(org, base.toReviewCount)
         deps.persisted.save(org, 'prs', me, capPrSnapshot(base, VALUE_BUDGET_BYTES))
         deps.savedTables.save(org, me)
-        return publish(entry, base)
+        const published = publish(entry, base)
+        if (entry.polling) entry.countAfterPoll = true
+        else void countComments(org, entry)
+        return published
       }
       const review = await entry.source.reviews(me, projects, false, signal)
       signal.throwIfAborted()
       const myTeams = teamIds(entry, me)
       const toReview = toReviewOf(review, me, new Set(myTeams))
       const reviewed = reviewedOf(review, me)
-      const base = { ...(entry.base ?? compose(org, me, [], [], myTeams)), me, toReview, toReviewCount: toReview.length, reviewed, myTeams }
+      const base = withComments(entry, { ...(entry.base ?? compose(org, me, [], [], myTeams)), me, toReview, toReviewCount: toReview.length, reviewed, myTeams })
       entry.review = review
       entry.failure = null
       deps.counts(org, base.toReviewCount)
@@ -268,6 +291,71 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
     }
   }
 
+  function withComments(entry: OrgPrs, snapshot: PrSnapshot): PrSnapshot {
+    const attach = (pr: PrSummary): PrSummary => {
+      const comments = pr.status === 'active' ? entry.comments.get(prKey(pr)) : undefined
+      if (comments === pr.comments) return pr
+      const { comments: _, ...rest } = pr
+      return comments ? { ...rest, comments } : rest
+    }
+    return {
+      ...snapshot,
+      sets: snapshot.sets.map(set => ({ ...set, prs: set.prs.map(attach) })),
+      toReview: snapshot.toReview.map(attach),
+      reviewed: snapshot.reviewed.map(attach)
+    }
+  }
+
+  /** Reads the comments of the newest active pull requests that are due, then shows and saves the new counts. Never fails a load. */
+  function countComments(org: string, entry: OrgPrs): Promise<void> {
+    entry.counting ??= countDue(org, entry).finally(() => {
+      entry.counting = null
+    })
+    return entry.counting
+  }
+
+  async function countDue(org: string, entry: OrgPrs): Promise<void> {
+    const counted = newestActive([...entry.mine, ...entry.review], MAX_COUNTED)
+    const keys = new Set(counted.map(prKey))
+    for (const key of entry.comments.keys()) if (!keys.has(key)) entry.comments.delete(key)
+    const due = entry.countsCadence.due(counted)
+    if (due.length === 0 || now() < entry.countsPausedUntil || now() < entry.pausedUntil) return showCounts(org, entry)
+    const link = linkedAbort(entry.controller.signal)
+    try {
+      const reads = await entry.source.threads(due, link.signal)
+      if (link.signal.aborted || entries.get(org) !== entry) return
+      if (reads.every(read => 'unreadable' in read && read.unreadable === 'forbidden')) {
+        entry.countsPausedUntil = now() + FORBIDDEN_PAUSE_MS
+        return
+      }
+      due.forEach((pr, index) => {
+        const read = reads[index]
+        if (read && 'threads' in read) countedFrom(entry, pr, read.threads)
+      })
+      showCounts(org, entry)
+    } catch (error) {
+      if (link.signal.aborted) return
+      if (error instanceof AdoError && error.code === 'forbidden') entry.countsPausedUntil = now() + FORBIDDEN_PAUSE_MS
+      else deps.log(PR_COMMENTS_UNREAD)
+    } finally {
+      link.release()
+    }
+  }
+
+  /** Shows and saves the counts when they differ from what the snapshot carries, including counts the notifier's reads refreshed. */
+  function showCounts(org: string, entry: OrgPrs): void {
+    if (!entry.base) return
+    const base = withComments(entry, entry.base)
+    if (JSON.stringify(base) === JSON.stringify(entry.base)) return
+    if (entry.fullAt !== null && base.me) deps.persisted.save(org, 'prs', base.me, capPrSnapshot(base, VALUE_BUDGET_BYTES))
+    publish(entry, base)
+  }
+
+  function countedFrom(entry: OrgPrs, pr: PrKey, threads: Parameters<typeof commentCounts>[0]): void {
+    entry.comments.set(prKey(pr), commentCounts(threads))
+    entry.countsCadence.read(pr, threadSignature(threads))
+  }
+
   async function loadInFull(org: string): Promise<void> {
     const entry = entryOf(org)
     const loads = entry.fullLoads
@@ -279,9 +367,17 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
   async function poll(org: string, signal: AbortSignal): Promise<void | 'unchanged'> {
     const entry = entryOf(org)
     const before = entry.snapshot
-    const after = await untilAborted(load(org, visible.has(org) ? 'full' : 'reviews'), signal)
-    await untilAborted(observe(org, entry), signal)
-    return before && sameApartFromTime(before, after) ? 'unchanged' : undefined
+    entry.polling = true
+    entry.countAfterPoll = false
+    try {
+      const after = await untilAborted(load(org, visible.has(org) ? 'full' : 'reviews'), signal)
+      await untilAborted(observe(org, entry), signal)
+      return before && sameApartFromTime(before, after) ? 'unchanged' : undefined
+    } finally {
+      entry.polling = false
+      if (entry.countAfterPoll) void countComments(org, entry)
+      entry.countAfterPoll = false
+    }
   }
 
   async function observe(org: string, entry: OrgPrs): Promise<void> {
@@ -335,6 +431,7 @@ export function createPrsService(deps: PrsServiceDeps): PrsService {
       if (read === undefined) return [{ pr, threads: null }]
       if ('threads' in read) {
         entry.threads.read(pr, threadSignature(read.threads))
+        if (pr.status === 'active') countedFrom(entry, pr, read.threads)
         return [{ pr, threads: read.threads }]
       }
       return read.unreadable === 'gone' ? [] : [{ pr, threads: null }]
@@ -461,6 +558,19 @@ function isSavedPrs(value: unknown, org: string): value is PrSnapshot {
     isRecord(value.autoComplete) &&
     Number.isFinite(value.updatedAt)
   )
+}
+
+function prsOf(snapshot: PrSnapshot): PrSummary[] {
+  return [...snapshot.sets.flatMap(set => set.prs), ...snapshot.toReview, ...snapshot.reviewed]
+}
+
+function newestActive(prs: readonly PrSummary[], cap: number): PrSummary[] {
+  const byKey = new Map(prs.filter(pr => pr.status === 'active').map(pr => [prKey(pr), pr]))
+  return [...byKey.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, cap)
+}
+
+function isComments(value: unknown): value is PrComments {
+  return isRecord(value) && Number.isSafeInteger(value.open) && Number.isSafeInteger(value.resolved)
 }
 
 export function samePr(pr: PrKey, key: PrKey): boolean {

@@ -84,6 +84,8 @@ interface Harness {
   shown(): Shown[]
   logs(): readonly string[]
   forgotten: string[]
+  /** The pull requests whose threads the notifier was given, read for it; the comment counts' reads are not among them. */
+  notifierReads: number[]
   setOrgs(next: OrgStatus[]): void
   poll(ms?: number): Promise<Shown[]>
 }
@@ -103,6 +105,7 @@ async function withPrNotifications(body: (h: Harness) => Promise<void>): Promise
   ado.on(isThreads, call => json(200, { value: threads.get(threadsPrIdOf(call)) ?? [] }))
   const made: { service?: PrsService } = {}
   const forgotten: string[] = []
+  const notifierReads: number[] = []
   const module = {
     default: async (orca: OrcaWorkerApi) => {
       const log = (message: string) => orca.log(message)
@@ -122,6 +125,10 @@ async function withPrNotifications(body: (h: Harness) => Promise<void>): Promise
         savedTables: createSavedTables(entities, persisted),
         notifier: {
           ...notifier,
+          observe: (org, update) => {
+            for (const { pr, threads } of update.threads ?? []) if (threads) notifierReads.push(pr.prId)
+            notifier.observe(org, update)
+          },
           forget: org => {
             forgotten.push(org)
             notifier.forget(org)
@@ -145,6 +152,7 @@ async function withPrNotifications(body: (h: Harness) => Promise<void>): Promise
       shown,
       logs: () => w.logs,
       forgotten,
+      notifierReads,
       setOrgs(next) {
         orgs = next
         service.onOrgs(structuredClone(next))
@@ -361,14 +369,19 @@ test("thread reads that are all forbidden pause that org's thread reads for ten 
     h.review.push(requested(4120, 'Tighten the redirect check'))
     await h.clock.tick(10 * MINUTE - 1)
     assert.deepEqual(h.shown().map(note => note.title), ['Review requested: Pull Request 4120'], 'pull request loads and review requests carry on')
-    await h.service.refresh(ORG)
     assert.equal(reads(), paused, 'no thread reads for ten minutes')
+    await h.service.refresh(ORG)
+    await drain()
+    const counted = reads()
+    await h.service.refresh(ORG)
+    await drain()
+    assert.equal(reads(), counted, 'a refresh reads none either, once the comment counts found theirs refused too')
 
     refused.now = false
     await h.clock.tick(1)
     await h.service.refresh(ORG)
     await drain()
-    assert.equal(reads(), paused + 5, 'thread reads resume after ten minutes')
+    assert.equal(reads(), counted + 5, 'thread reads resume after ten minutes, while the comment counts still wait')
     assert.deepEqual(h.logs(), [], 'a refusal pauses; it is not logged')
   })
 })
@@ -614,7 +627,7 @@ test('my 20 newest active pull requests are watched, from the tab load while it 
     await drain()
     assert.equal(h.ado.count(isMineActive), lists + 1, "the full load lists them, keeping the quiet project's list the poll just read")
     await h.clock.tick(3 * MINUTE)
-    assert.equal(read().length, 40, 'their threads are read again once due')
+    assert.equal(h.notifierReads.length, 40, 'their threads are read again once due')
     assert.equal(h.ado.count(isMineActive), lists + 4, 'from the lists of the tab loads, with no list of their own')
   })
 })

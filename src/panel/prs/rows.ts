@@ -53,6 +53,15 @@ export function voteChips(pr: PrSummary): Chip[] {
   ]
 }
 
+/** Comment threads on an active pull request, as one chip to stay within the node budget: a warning while any are open, else muted. */
+export function commentChips(pr: PrSummary): Chip[] {
+  if (!isActive(pr) || !pr.comments) return []
+  const { open, resolved } = pr.comments
+  const resolvedText = resolved > 0 ? `${resolved} resolved` : null
+  if (open > 0) return [{ tone: 'warning', text: [`💬 ${open} open`, resolvedText].filter(Boolean).join(' · ') }]
+  return resolvedText ? [{ tone: 'neutral', text: resolvedText }] : []
+}
+
 /** Active and blocked: conflicts, a failed build or policy, a rejection or waiting for the author. */
 export function needsAttention(pr: PrSummary): boolean {
   return isActive(pr) && isStuck(pr)

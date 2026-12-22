@@ -31,7 +31,7 @@ Within a section, pull requests that need you come first, then the newest. A car
 
 - A tick box labelled `!N`, the title in bold, and at the right **Open**, which opens the pull request (see Reviewing a pull request), and **More actions** (`⋯`).
 - A muted line `source → target · 3d ago`, and `by <name>` under it when someone else created it, with `· for <team>` when only your team was asked to review.
-- One chip for each fact, so they read apart: `draft`, `conflicts`, the build (`✗ build`, `building`, `✓ build`), the policies (`✗ policies`, `policies pending`, `✓ policies`) and `auto-complete`. Then the votes: `✓ 2 approved`, `✗ 1 rejected` and `waiting for author`. A merged pull request shows only `merged`, and an abandoned one `abandoned`.
+- One chip for each fact, so they read apart: `draft`, `conflicts`, the build (`✗ build`, `building`, `✓ build`), the policies (`✗ policies`, `policies pending`, `✓ policies`) and `auto-complete`. Then the votes: `✓ 2 approved`, `✗ 1 rejected` and `waiting for author`. Then one chip for the comment threads people started: `💬 2 open · 3 resolved` while any are open (active or pending), or just `3 resolved` once none are. A merged pull request shows only `merged`, and an abandoned one `abandoned`.
 - `waiting for …` sits under the pull request's row and names the required reviewers who haven't voted or declined.
 - A red border when it needs you, and a grey one for a draft.
 
@@ -40,6 +40,8 @@ Merged pull requests fold into `+ N merged · show` at the end of their section.
 **More actions** opens a row of buttons on the card: **Approve** and **Auto-complete** when the pull request still needs them, **Share…**, **Copy link**, **Copy branch** (the source branch) and **Open in Azure DevOps**. Each reports its result on the card.
 
 **Mine** shows up to 100 pull requests and says when it leaves some out.
+
+Comment counts are read in the background after the list loads, for the 60 newest active pull requests across **Mine** and **To review**, so they can show a moment after the cards. Each pull request is read again after 2 minutes, and less often, up to every 10 minutes, while nothing changes. A pull request whose comments can't be read keeps its last counts.
 
 ### Acting on several pull requests
 

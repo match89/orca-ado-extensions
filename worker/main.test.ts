@@ -15,7 +15,7 @@ import { LINK_ORCA_PROJECT_GONE, LINK_PROJECT_GONE, LINK_TEAM_GONE, linkNotSigne
 import type { RawPullRequest } from './ado/pullrequests'
 import { accessToken, CLIENT_ID, fakeEntra, OID_ADA, tokenAnswer } from './auth/fake-entra'
 import { basicAuth } from './auth/pat'
-import { BOARDS, fakeAdo, fixture, isPatch, isWiql, json as reply, ORG_URL, PROJECT, REPO, STORIES, TEAM, type FakeAdo } from './boards/fake-ado'
+import { BOARDS, fakeAdo, fixture, isPatch, isWiql, json as reply, ORG_URL, PROJECT, REPO, STORIES, TEAM, type AdoCall, type FakeAdo } from './boards/fake-ado'
 import * as worker from './main'
 import {
   APPROVAL_4520,
@@ -30,7 +30,7 @@ import {
   isStagePatch,
   type FakePipelines
 } from './pipelines/fake-pipelines'
-import { fakePrs, isMineActive, isPrList, isReviewList, ME, PLATFORM, projectOf } from './prs/fake-prs'
+import { fakePrs, isEvaluations, isMineActive, isPrList, isReviewList, ME, PLATFORM, projectOf } from './prs/fake-prs'
 import { fakeReviews, isThreads } from './reviews/fake-reviews'
 import { connectError, drain, storedLinks, withMockTimers, withWorker } from './test-support'
 import { fakeWiki, isPage, isSearch } from './wiki/fake-wiki'
@@ -948,6 +948,12 @@ function prNotifyHost(settings: Record<string, JsonValue>) {
   })
 }
 
+/** The comment counts read threads only once a full load is done, so a thread read before that load's checks is the notifier's. */
+function notifierReadThreads(calls: readonly AdoCall[]): boolean {
+  const first = calls.findIndex(isThreads)
+  return first >= 0 && first < calls.findIndex(isEvaluations)
+}
+
 test('a PRs poll that adds a review request shows one desktop notification, and the PR notification settings are wired', async () => {
   const listed = fixture<{ value: RawPullRequest[] }>('pull-requests-review').value
   const request = { ...structuredClone(listed[0]), pullRequestId: 4120, title: 'Tighten the redirect check', sourceRefName: 'refs/heads/feature/4120' }
@@ -967,17 +973,18 @@ test('a PRs poll that adds a review request shows one desktop notification, and 
       await w.request('prs.refresh', { org: 'contoso' })
       await drain()
       assert.equal(host.callsOf('notifications.show').length, 1, 'each request notifies once')
-      assert.equal(ado.count(isThreads), 0, 'notifyPrComments off reads no threads')
+      assert.ok(!notifierReadThreads(ado.calls), 'notifyPrComments off reads no threads')
       assert.equal(w.refusals.length, 0)
     })
 
     listed.pop()
     const quiet = prNotifyHost({ notifyReviewRequests: false })
     await withWorker(worker, { host: quiet }, async w => {
+      const before = ado.calls.length
       await w.request('prs.refresh', { org: 'contoso' })
       listed.push(request)
       await w.request('prs.refresh', { org: 'contoso' })
-      assert.ok(await until(() => ado.count(isThreads) > 0), 'notifyPrComments on reads the threads of my pull requests')
+      assert.ok(await until(() => notifierReadThreads(ado.calls.slice(before))), 'notifyPrComments on reads the threads of my pull requests')
       await drain()
       assert.deepEqual(quiet.callsOf('notifications.show'), [], 'notifyReviewRequests off shows nothing')
       assert.equal(w.refusals.length, 0)

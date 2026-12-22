@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { PrChecks, PrSummary } from '../../shared/prs'
 import { NOW, prOf, reviewerOf, setOf } from './fixtures'
-import { attentionThenNewest, needsApprove, needsAttention, needsAutoComplete, prKeyOf, prPlace, prsOfSets, statusChips, voteChips, waitingOn } from './rows'
+import { attentionThenNewest, commentChips, needsApprove, needsAttention, needsAutoComplete, prKeyOf, prPlace, prsOfSets, statusChips, voteChips, waitingOn } from './rows'
 
 const checks = (build: PrChecks['build'], policies: PrChecks['policies']): PrChecks => ({ build, policies })
 
@@ -27,6 +27,16 @@ test('voteChips counts approvals and rejections, flags waiting for the author, s
   assert.deepEqual(texts({ reviewers: voted(10) }), ['success:✓ 1 approved'])
   assert.deepEqual(texts({ reviewers: [reviewerOf('Declined', 10, { hasDeclined: true }), ...voted(0)] }), [])
   assert.deepEqual(texts({ reviewers: voted(10, -10), status: 'completed', closedAt: NOW }), [])
+  assert.deepEqual(texts({}), [])
+})
+
+test('commentChips gives one chip, a warning while threads are open and neutral when all are resolved, only on an active pull request', () => {
+  const texts = (over: Partial<PrSummary>) => commentChips(prOf(1, over)).map(chip => `${chip.tone}:${chip.text}`)
+  assert.deepEqual(texts({ comments: { open: 2, resolved: 3 } }), ['warning:💬 2 open · 3 resolved'])
+  assert.deepEqual(texts({ comments: { open: 2, resolved: 0 } }), ['warning:💬 2 open'])
+  assert.deepEqual(texts({ comments: { open: 0, resolved: 1 } }), ['neutral:1 resolved'])
+  assert.deepEqual(texts({ comments: { open: 0, resolved: 0 } }), [])
+  assert.deepEqual(texts({ comments: { open: 2, resolved: 3 }, status: 'completed', closedAt: NOW }), [])
   assert.deepEqual(texts({}), [])
 })
 

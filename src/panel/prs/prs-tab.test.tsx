@@ -274,6 +274,7 @@ const maxChips: Partial<PrSummary> = {
   isDraft: true,
   mergeStatus: 'conflicts',
   createdBy: grace,
+  comments: { open: 12, resolved: 34 },
   reviewers: [
     reviewerOf('Grace Hopper', 10),
     reviewerOf('Margaret Hamilton', -10),
@@ -290,7 +291,8 @@ test('a pull request card shows its title, id, branches and age, then one chip p
         title: 'Fix the sign-in redirect',
         autoComplete: true,
         checks: { build: 'succeeded', policies: 'approved' },
-        reviewers: [reviewerOf('Grace Hopper', 10), reviewerOf('Linus Torvalds', 5), reviewerOf('Edsger Dijkstra', 0, { isRequired: true })]
+        reviewers: [reviewerOf('Grace Hopper', 10), reviewerOf('Linus Torvalds', 5), reviewerOf('Edsger Dijkstra', 0, { isRequired: true })],
+        comments: { open: 2, resolved: 3 }
       }),
       prOf(56, { target: 'qa', isDraft: true, mergeStatus: 'conflicts', checks: { build: 'failed', policies: 'rejected' }, reviewers: [reviewerOf('Margaret Hamilton', -10)] }),
       prOf(58, { checks: { build: 'running', policies: 'pending' } })
@@ -319,7 +321,8 @@ test('a pull request card shows its title, id, branches and age, then one chip p
     ['✓ build', 'success'],
     ['✓ policies', 'success'],
     ['auto-complete', 'accent'],
-    ['✓ 2 approved', 'success']
+    ['✓ 2 approved', 'success'],
+    ['💬 2 open · 3 resolved', 'warning']
   ])
   assert.deepEqual(mutedLinesOf(55), ['waiting for Edsger Dijkstra'])
   assert.deepEqual(badgesOf(56), [

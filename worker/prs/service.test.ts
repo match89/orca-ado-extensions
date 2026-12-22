@@ -125,7 +125,7 @@ function tally(ado: ReturnType<typeof fakePrs>) {
     commits: ado.count(isPrCommits),
     workItems: ado.count(isPrWorkItems),
     evaluations: ado.count(isEvaluations),
-    all: ado.calls.filter(call => !isMyTeams(call)).length
+    all: ado.calls.filter(call => !isMyTeams(call) && !isThreads(call)).length
   }
 }
 
@@ -191,7 +191,7 @@ test('a visible load fans out once per code project and caches the rest', async 
 
   await h.clock.tick(MINUTE)
   assert.deepEqual(tally(h.ado), { repositories: 1, active: 3, completed: 2, review: 3, scanned: 3, commits: 2, workItems: 7, evaluations: 7, all: 28 })
-  assert.equal(h.posts.length, 2)
+  assert.equal(h.posts.length, 3, 'the load, its comment counts, and the load a minute later')
 })
 
 test('a background run asks only for reviews and updates the count', async () => {
@@ -209,8 +209,9 @@ test('a background run asks only for reviews and updates the count', async () =>
   assert.deepEqual(tally(h.ado), { repositories: 1, active: 0, completed: 0, review: 4, scanned: 0, commits: 0, workItems: 0, evaluations: 0, all: 5 })
   assert.deepEqual(h.posts, [])
 
-  const snapshot = await h.service.snapshot(ORG)
-  assert.equal(snapshot.sets.length, 3)
+  assert.equal((await h.service.snapshot(ORG)).sets.length, 3)
+  await drain()
+  const snapshot: PrSnapshot = h.posts[h.posts.length - 1]
   h.ado.on(isReviewList, () => json(200, { value: [] }))
   await h.clock.tick(5 * MINUTE)
   assert.deepEqual(h.counts.at(-1), [ORG, 0])
@@ -438,6 +439,17 @@ test('the last load is shown at once only to the account it was loaded for', asy
   assert.deepEqual([snapshot.me, snapshot.stale], [OTHER_ACCOUNT, false])
 })
 
+/** Notifies of comments, and records whose threads it was given, read for it; the comment counts' reads are not among them. */
+function commentNotifier(shown: Shown[] = []): { notifier: PrNotifier; notifierReads: number[] } {
+  const notifier = createPrNotifier({ show: async note => shown.push(note), prefs: () => ({ reviews: false, comments: true }), log: () => {} })
+  const notifierReads: number[] = []
+  const observe: PrNotifier['observe'] = (org, update) => {
+    for (const { pr, threads } of update.threads ?? []) if (threads) notifierReads.push(pr.prId)
+    notifier.observe(org, update)
+  }
+  return { notifier: { ...notifier, observe }, notifierReads }
+}
+
 const GRACE = { id: 'a1b2c3d4-5555-4a6b-8c7d-9e0f1a2b3c4d', displayName: 'Grace Hopper' }
 
 function commentAt(id: number, at: number, content: string): NonNullable<RawThread['comments']>[number] {
@@ -448,7 +460,7 @@ test('a new comment on a quiet PR notifies once within 10 minutes', async () => 
   for (const visible of [true, false]) {
     const mode = visible ? 'visible' : 'hidden'
     const shown: Shown[] = []
-    const notifier = createPrNotifier({ show: async note => shown.push(note), prefs: () => ({ reviews: false, comments: true }), log: () => {} })
+    const { notifier, notifierReads } = commentNotifier(shown)
     const h = harness({ notifier })
     const open: RawThread = { id: 201, status: 'active', comments: [commentAt(1, T0 - HOUR, 'Please add a test.')] }
     h.ado.on(isThreads, call => json(200, { value: threadsPrIdOf(call) === 4101 ? [open] : [] }))
@@ -456,8 +468,7 @@ test('a new comment on a quiet PR notifies once within 10 minutes', async () => 
     h.show(visible)
     await h.clock.tick(0)
     await h.clock.tick(30 * MINUTE)
-    const reads = h.ado.calls.filter(call => isThreads(call) && threadsPrIdOf(call) === 4101).length
-    assert.equal(reads, 5, `${mode}: its threads were re-read after 2 or more, then 4, 8 and 10 minutes`)
+    assert.equal(notifierReads.filter(prId => prId === 4101).length, 5, `${mode}: its threads were re-read after 2 or more, then 4, 8 and 10 minutes`)
 
     open.comments?.push(commentAt(2, h.clock.now(), 'One more thing.'))
     await h.clock.tick(10 * MINUTE)
@@ -538,11 +549,13 @@ test('the snapshot holds release sets, to-review PRs and the saved auto-complete
   assert.deepEqual(h.posts, [snapshot])
   assert.deepEqual(h.counts, [[ORG, 1]])
 
-  const calls = h.ado.calls.length
+  const calls = h.ado.calls.filter(call => !isThreads(call)).length
   assert.deepEqual(await h.service.snapshot(ORG), snapshot)
-  assert.equal(h.ado.calls.length, calls, 'a snapshot younger than a minute is answered from memory')
+  await drain()
+  assert.equal(h.ado.calls.filter(call => !isThreads(call)).length, calls, 'a snapshot younger than a minute is answered from memory')
+  const counted = h.posts.at(-1)
   await h.clock.tick(MINUTE)
-  assert.deepEqual(await h.service.snapshot(ORG), snapshot, 'an older one is answered at once')
+  assert.deepEqual(await h.service.snapshot(ORG), counted, 'an older one, with its comment counts, is answered at once')
   await drain()
   assert.equal(h.ado.count(isMineActive), 3, 'and loaded again')
 
@@ -794,7 +807,9 @@ test('a background reviews-only poll moves a PR I voted on from To review to Rev
   const h = harness()
   h.setOrgs([status()])
   await h.clock.tick(0)
-  const first = await h.service.snapshot(ORG)
+  await h.service.snapshot(ORG)
+  await drain()
+  const first = h.posts[h.posts.length - 1]
   assert.deepEqual([first.toReview.map(pr => pr.prId), first.reviewed.map(pr => pr.prId)], [[4110], [4111]])
 
   const listed = fixture<{ value: RawPullRequest[] }>('pull-requests-review').value
@@ -820,7 +835,7 @@ test('becoming visible runs a full load when the last one is stale', async () =>
   assert.deepEqual(h.show(), { ok: true })
   await drain()
   assert.equal(h.ado.count(isMineActive), 2, 'there was no full snapshot, though the last run was 10 s ago')
-  assert.equal(h.posts.length, 1)
+  assert.equal(h.posts.length, 2, 'the full load, then its comment counts')
 
   h.show(false)
   await h.clock.tick(30_000)
@@ -843,7 +858,7 @@ test('becoming visible during a background run still loads in full', async () =>
   held.release()
   await drain()
   assert.equal(h.ado.count(isMineActive), 2, 'a full load follows at once')
-  assert.equal(h.posts.length, 1)
+  assert.equal(h.posts.length, 2, 'the full load, then its comment counts')
 })
 
 test('a removed job aborts its in-flight PR requests', async () => {
@@ -892,7 +907,7 @@ test('reloadFresh waits for the load in flight and then runs a full load of its 
   await first
   await fresh
   assert.equal(h.ado.count(isMineActive), 4)
-  assert.equal(h.posts.length, 2)
+  assert.equal(h.posts.length, 3, 'both loads, and the comment counts of the first')
   assert.deepEqual(await rejection(h.service.reloadFresh('fabrikam')), new AdoError('unauthorized', 401, NOT_CONNECTED))
 })
 
@@ -999,4 +1014,170 @@ test('a share of a restored PR reads it from Azure DevOps first', async () => {
   gate.release()
   await drain()
   assert.deepEqual([h.service.cached(ORG, mine)?.prId, h.service.cached(ORG, asked)?.prId], [mine.prId, asked.prId])
+})
+
+function threadsOn4101(ado: ReturnType<typeof fakePrs>, threads: RawThread[]): void {
+  ado.on(isThreads, call => json(200, { value: threadsPrIdOf(call) === 4101 ? threads : [] }))
+}
+
+const OPEN_THREAD: RawThread = { id: 201, status: 'active', comments: [commentAt(1, T0 - HOUR, 'Please add a test.')] }
+const FIXED_THREAD: RawThread = { id: 202, status: 'fixed', comments: [commentAt(2, T0 - HOUR, 'Renamed.')] }
+
+test('a full load posts and saves its snapshot again once the comments are counted', async () => {
+  const h = harness()
+  threadsOn4101(h.ado, [OPEN_THREAD, FIXED_THREAD])
+  const loaded = await h.service.snapshot(ORG)
+  assert.equal(loaded.sets[2].prs[0].comments, undefined, 'the load answers without waiting for the counts')
+
+  await drain()
+  const counted = h.posts.at(-1)
+  assert.deepEqual(counted?.sets[2].prs.map(pr => pr.comments), [{ open: 1, resolved: 1 }, { open: 0, resolved: 0 }, { open: 0, resolved: 0 }])
+  assert.deepEqual(counted?.toReview[0].comments, { open: 0, resolved: 0 })
+  await h.persisted.flush()
+  const saved = (h.cache.data[cacheKey(ORG, 'prs')] as Saved<PrSnapshot>).value
+  assert.deepEqual(saved.sets[2].prs[0].comments, { open: 1, resolved: 1 })
+})
+
+test('comments are counted again no sooner than 2 minutes later', async () => {
+  const h = harness()
+  h.setOrgs([status()])
+  h.show()
+  await h.clock.tick(0)
+  const reads = () => h.ado.count(isThreads)
+  assert.equal(reads(), 7, 'each active pull request once')
+
+  await h.clock.tick(2 * MINUTE - 1)
+  assert.equal(h.ado.count(isMineActive), 3, 'the tab loaded again at minute 1')
+  assert.equal(reads(), 7)
+  await h.clock.tick(2 * MINUTE)
+  assert.equal(reads(), 14)
+})
+
+test('the comments of the 60 newest active pull requests are counted', async () => {
+  const h = harness()
+  const mine = Array.from({ length: 45 }, (_, index) => rawPr(5000 + index, T0 - 2 * index * MINUTE, `Change ${index}`))
+  const review = Array.from({ length: 30 }, (_, index) => toReviewPr(6000 + index, T0 - (2 * index + 1) * MINUTE, `Review ${index}`))
+  h.ado.on(isMineActive, call => json(200, { value: projectOf(call) === PROJECT ? mine : [] }))
+  h.ado.on(isReviewList, call => json(200, { value: projectOf(call) === PROJECT ? review : [] }))
+  await h.service.snapshot(ORG)
+  await drain()
+
+  const read = h.ado.calls.filter(isThreads).map(threadsPrIdOf)
+  assert.deepEqual(read.sort(), [...mine.slice(0, 30), ...review].map(pr => pr.pullRequestId).sort(), 'not my completed ones nor the older active ones')
+})
+
+test("the notifier's thread reads count those pull requests' comments without reading them again", async () => {
+  const notifier = createPrNotifier({ show: async () => {}, prefs: () => ({ reviews: false, comments: true }), log: () => {} })
+  const h = harness({ notifier })
+  threadsOn4101(h.ado, [OPEN_THREAD])
+  h.setOrgs([status()])
+  await h.clock.tick(0)
+  const read = () => h.ado.calls.filter(isThreads).map(threadsPrIdOf)
+  assert.deepEqual(read().sort(), [4101, 4102, 4103, 4104, 4105], 'the notifier read my active pull requests')
+
+  await h.service.snapshot(ORG)
+  await drain()
+  assert.deepEqual(read().slice(5).sort(), [4110, 4111], 'the counts read only the others')
+  assert.deepEqual(h.posts.at(-1)?.sets[2].prs[0].comments, { open: 1, resolved: 0 })
+})
+
+test('comment counts that are all refused pause for 10 minutes', async () => {
+  const h = harness()
+  const refused = { now: true }
+  h.ado.on(call => refused.now && isThreads(call), () => json(403, { message: 'TF401019: no access.' }))
+  h.setOrgs([status()])
+  h.show()
+  await h.clock.tick(0)
+  const reads = () => h.ado.count(isThreads)
+  assert.equal(reads(), 7)
+  refused.now = false
+
+  await h.clock.tick(10 * MINUTE - 1)
+  assert.equal(reads(), 7, 'no reads for 10 minutes, though the tab kept loading')
+  assert.equal(h.posts.at(-1)?.sets[2].prs[0].comments, undefined)
+  await h.clock.tick(2 * MINUTE)
+  assert.equal(reads(), 14)
+  assert.deepEqual(h.posts.at(-1)?.sets[2].prs[0].comments, { open: 0, resolved: 0 })
+})
+
+test('saved comment counts are shown after a restart until they are read again', async () => {
+  const before = harness()
+  threadsOn4101(before.ado, [OPEN_THREAD])
+  await before.service.snapshot(ORG)
+  await drain()
+  await before.persisted.flush()
+
+  const h = harness({ cache: structuredClone(before.cache.data), at: T0 + HOUR })
+  h.setOrgs([status()])
+  const painted = await h.service.snapshot(ORG)
+  assert.deepEqual([painted.stale, painted.sets[2].prs[0].comments], [true, { open: 1, resolved: 0 }])
+
+  await drain()
+  assert.deepEqual(h.posts.find(post => !post.stale)?.sets[2].prs[0].comments, { open: 1, resolved: 0 }, 'the live load keeps them')
+  assert.deepEqual(h.posts.at(-1)?.sets[2].prs[0].comments, { open: 0, resolved: 0 }, 'until the counts are read')
+})
+
+test('a visible poll with comment notifications on reads each pull request\'s threads once, the notifier first', async () => {
+  const { notifier, notifierReads } = commentNotifier()
+  const h = harness({ notifier })
+  h.setOrgs([status()])
+  h.show()
+  await h.clock.tick(0)
+  const read = () => h.ado.calls.filter(isThreads).map(threadsPrIdOf)
+  assert.deepEqual(read(), [...notifierReads, 4111, 4110], 'the counts read only what the notifier did not')
+
+  await h.clock.tick(30 * MINUTE)
+  const mine = (prIds: number[]) => prIds.filter(prId => prId < 4110).sort()
+  assert.deepEqual(mine(read()), mine(notifierReads), 'my pull requests are read only for the notifier')
+})
+
+test('a count re-read with unchanged counts posts and saves nothing more than the load', async () => {
+  const h = harness()
+  const save = h.persisted.save
+  let saves = 0
+  h.persisted.save = (...args) => {
+    if (args[1] === 'prs') saves += 1
+    save(...args)
+  }
+  h.setOrgs([status()])
+  await h.service.refresh(ORG)
+  await drain()
+  await h.clock.tick(3 * MINUTE)
+  const [posts, saved, reads] = [h.posts.length, saves, h.ado.count(isThreads)]
+
+  await h.service.reloadFresh(ORG)
+  await drain()
+  assert.equal(h.ado.count(isThreads), reads + 7, 'every count was read again')
+  assert.deepEqual([h.posts.length, saves], [posts + 1, saved + 1], 'only the load posted and saved')
+})
+
+test("counts the notifier's reads refreshed reach the cards when no count read is due", async () => {
+  const { notifier, notifierReads } = commentNotifier()
+  const h = harness({ notifier })
+  h.ado.on(isReviewList, () => json(200, { value: [] }))
+  const threads: RawThread[] = []
+  threadsOn4101(h.ado, threads)
+  h.setOrgs([status()])
+  h.show()
+  await h.clock.tick(0)
+  threads.push(OPEN_THREAD)
+
+  await h.clock.tick(3 * MINUTE)
+  assert.equal(h.ado.calls.filter(call => isThreads(call) && threadsPrIdOf(call) === 4101).length, 2)
+  assert.equal(notifierReads.filter(prId => prId === 4101).length, 2, 'both reads were the notifier\'s')
+  assert.deepEqual(h.posts.at(-1)?.sets[2].prs[0].comments, { open: 1, resolved: 0 })
+})
+
+test('a visible poll whose full load fails reads no comment counts', async () => {
+  const h = harness()
+  h.setOrgs([status()])
+  h.show()
+  await h.clock.tick(0)
+  const reads = h.ado.count(isThreads)
+  assert.equal(reads, 7)
+
+  h.ado.on(isMineActive, () => json(500, { message: OUTAGE }))
+  await h.clock.tick(3 * MINUTE)
+  assert.deepEqual([h.posts.at(-1)?.stale, h.posts.at(-1)?.message], [true, OUTAGE], 'the polls failed')
+  assert.equal(h.ado.count(isThreads), reads, 'though the counts were due')
 })

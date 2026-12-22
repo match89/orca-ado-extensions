@@ -487,7 +487,7 @@ test('the snapshot is refreshed after the actions without the answer waiting for
   assert.deepEqual(h.posts, [], 'and is still waiting for the held list')
   held.release()
   await drain()
-  assert.equal(h.posts.length, 1, 'the refreshed snapshot was posted')
+  assert.equal(h.posts.length, 2, 'the refreshed snapshot was posted, then again with its comment counts')
 })
 
 test('the refresh starts a fresh load after the writes instead of joining one that began before them', async () => {
@@ -507,7 +507,7 @@ test('the refresh starts a fresh load after the writes instead of joining one th
 
   const listedAfterWrite = h.ado.calls.flatMap((call, index) => (isMineActive(call) ? [index > wroteAt] : []))
   assert.deepEqual(listedAfterWrite, [false, false, true, true], 'a second full load listed my PRs after the write')
-  assert.equal(h.posts.length, 2, 'the stale load and the fresh one were both posted, the fresh one last')
+  assert.equal(h.posts.length, 3, 'the stale load, its comment counts and the fresh one were posted, the fresh one last')
 })
 
 test('a refresh that fails after the actions changes none of the rows', async () => {

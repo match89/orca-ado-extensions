@@ -19,6 +19,12 @@ export interface PrChecks {
   policies: 'none' | 'pending' | 'approved' | 'rejected'
 }
 
+/** Comment threads people started on a pull request, by state. */
+export interface PrComments {
+  open: number
+  resolved: number
+}
+
 export interface PrSummary extends PrKey {
   org: string
   projectName: string
@@ -39,6 +45,8 @@ export interface PrSummary extends PrKey {
   checks: PrChecks | null
   /** Someone else's pull request that has commits you authored. */
   contributed?: boolean
+  /** Read in the background after a full load; missing until then. */
+  comments?: PrComments
 }
 
 /** The team a pull request asks for your review through, when it doesn't name you yourself. */
