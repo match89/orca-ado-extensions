@@ -45,13 +45,13 @@ test('a signal reaches every request of a full load', async () => {
   assert.deepEqual(review.map(pr => pr.prId), [4110, 4111])
   assert.deepEqual(
     [isMineActive, isMineCompleted, isReviewList, isPrWorkItems, isEvaluations].map(match => ado.count(match)),
-    [2, 2, 2, 7, 5]
+    [2, 2, 2, 7, 7]
   )
   controller.abort()
   assert.ok(ado.calls.every(call => call.signal?.aborted), 'every request carried the signal')
 })
 
-test('a full load enriches my PRs: work items for all, checks for active ones only', async () => {
+test('a full load enriches my PRs: work items for all, checks for active ones only; PRs to review get checks only', async () => {
   const { source } = setup()
   const { mine, review } = await source.full(YOU, PROJECTS, true)
   const byId = new Map(mine.map(pr => [pr.prId, pr]))
@@ -60,7 +60,8 @@ test('a full load enriches my PRs: work items for all, checks for active ones on
   assert.deepEqual(byId.get(4101)?.checks, { build: 'succeeded', policies: 'approved' })
   assert.deepEqual(byId.get(4090)?.workItemIds, [1198])
   assert.equal(byId.get(4090)?.checks, null)
-  assert.ok(review.every(pr => pr.workItemIds.length === 0 && pr.checks === null), 'PRs to review are not enriched')
+  assert.ok(review.every(pr => pr.workItemIds.length === 0), 'PRs to review get no work items')
+  assert.deepEqual(review.map(pr => pr.checks), [{ build: 'succeeded', policies: 'approved' }, { build: 'succeeded', policies: 'approved' }])
 })
 
 test('caches expire on the polling budget', async () => {
@@ -69,28 +70,28 @@ test('caches expire on the polling budget', async () => {
   const tally = () => [isMineActive, isMineCompleted, isReviewList, isPrWorkItems, isEvaluations].map(match => ado.count(match))
   const evaluated = () => ado.calls.filter(isEvaluations).map(evaluatedPr)
   await source.full(YOU, PROJECTS, true)
-  assert.deepEqual(tally(), [2, 2, 2, 7, 5])
+  assert.deepEqual(tally(), [2, 2, 2, 7, 7])
 
   clock.now += 2 * MINUTE
   await source.full(YOU, PROJECTS, true)
-  assert.deepEqual(tally(), [4, 2, 4, 7, 6], 'at 2 minutes only the PR whose build runs is re-read')
-  assert.deepEqual(evaluated().slice(5), [4102])
+  assert.deepEqual(tally(), [4, 2, 4, 7, 8], 'at 2 minutes only the PR whose build runs is re-read')
+  assert.deepEqual(evaluated().slice(7), [4102])
 
   clock.now += 3 * MINUTE
   await source.full(YOU, PROJECTS, true)
-  assert.deepEqual(tally(), [6, 4, 6, 7, 7], 'completed lists last 5 minutes')
+  assert.deepEqual(tally(), [6, 4, 6, 7, 9], 'completed lists last 5 minutes')
 
   clock.now += 5 * MINUTE
   await source.full(YOU, PROJECTS, true)
-  assert.deepEqual(tally(), [8, 6, 8, 12, 8], 'work items of active PRs last 10 minutes')
+  assert.deepEqual(tally(), [8, 6, 8, 12, 10], 'work items of active PRs last 10 minutes')
 
   clock.now += 20 * MINUTE
   await source.full(YOU, PROJECTS, true)
-  assert.deepEqual(tally(), [10, 8, 10, 17, 13], 'at 30 minutes every active PR is re-read')
+  assert.deepEqual(tally(), [10, 8, 10, 17, 17], 'at 30 minutes every active PR is re-read')
 
   clock.now += 30 * MINUTE
   await source.full(YOU, PROJECTS, true)
-  assert.deepEqual(tally(), [12, 10, 12, 24, 18], 'work items of completed PRs last an hour')
+  assert.deepEqual(tally(), [12, 10, 12, 24, 24], 'work items of completed PRs last an hour')
 
   const changed = listed('pull-requests-mine').map(raw =>
     raw.pullRequestId === 4101
@@ -102,7 +103,7 @@ test('caches expire on the polling budget', async () => {
   ado.on(isMineActive, call => json(200, { value: changed.filter(raw => raw.repository.project.id === projectOf(call)) }))
   clock.now += MINUTE
   await source.full(YOU, PROJECTS, true)
-  assert.deepEqual(evaluated().slice(18).sort(), [4101, 4103], 'a vote change or a push re-reads that PR at once')
+  assert.deepEqual(evaluated().slice(24).sort(), [4101, 4103], 'a vote change or a push re-reads that PR at once')
 })
 
 test('the completed list of a project is read at most every 5 minutes', async () => {
@@ -128,7 +129,8 @@ test('listed PRs and their checks land in the shared store', async () => {
   const everyListed = [...mine, ...listed('pull-requests-completed'), ...listed('pull-requests-review')]
   assert.deepEqual(tables.prs.entries().map(([key]) => key).sort(), everyListed.map(keyOf).sort())
   assert.deepEqual(tables.prs.get(keyOf(mine[0]))?.value.sourceCommit, mine[0].lastMergeSourceCommit?.commitId)
-  assert.deepEqual(tables.prChecks.entries().map(([key]) => key).sort(), mine.map(keyOf).sort())
+  const active = [...mine, ...listed('pull-requests-review')]
+  assert.deepEqual(tables.prChecks.entries().map(([key]) => key).sort(), active.map(keyOf).sort(), 'checks of my PRs and those to review')
   assert.deepEqual(tables.prChecks.get(keyOf(mine[0]))?.value, {
     build: 'succeeded',
     policies: 'approved',
@@ -147,7 +149,7 @@ test('checks read for a chip are reused by the PRs tab while fresh', async () =>
 
   clock.now += MINUTE
   const { mine } = await source.full(YOU, PROJECTS, true)
-  assert.equal(ado.count(isEvaluations), 5)
+  assert.equal(ado.count(isEvaluations), 7, 'only the PRs to review are read')
   assert.deepEqual(mine.find(pr => pr.prId === 4101)?.checks, { build: 'succeeded', policies: 'approved' })
 })
 
@@ -233,4 +235,74 @@ test('my own pull requests are not read for commit authors, and unreadable commi
   const { mine } = await source.full(YOU, PROJECTS, true)
   assert.deepEqual(ado.calls.filter(isPrCommits).map(commitsPrIdOf), [4110, 4111])
   assert.ok(mine.every(pr => !pr.contributed))
+})
+
+test('a full load reads checks for active PRs to review, but not for drafts', async () => {
+  const { ado, source } = setup()
+  const review = listed('pull-requests-review').map(raw => (raw.pullRequestId === 4111 ? { ...raw, isDraft: true } : raw))
+  ado.on(isReviewList, call => json(200, { value: review.filter(raw => raw.repository.project.id === projectOf(call)) }))
+  const full = await source.full(YOU, PROJECTS, true)
+  assert.deepEqual(ado.calls.filter(isEvaluations).map(evaluatedPr).filter(prId => prId > 4105), [4110])
+  assert.deepEqual(full.review.map(pr => [pr.prId, pr.checks]), [[4110, { build: 'succeeded', policies: 'approved' }], [4111, null]])
+})
+
+test('reviews reads no checks, but shows those a full load read', async () => {
+  const { ado, clock, source } = setup()
+  assert.deepEqual((await source.reviews(ME, PROJECTS, true)).map(pr => pr.checks), [null, null])
+  await source.full(YOU, PROJECTS, true)
+  const read = ado.count(isEvaluations)
+
+  clock.now += 40 * MINUTE
+  const review = await source.reviews(ME, PROJECTS, true)
+  assert.equal(ado.count(isEvaluations), read)
+  assert.deepEqual(review.map(pr => pr.checks), [{ build: 'succeeded', policies: 'approved' }, { build: 'succeeded', policies: 'approved' }], 'even when due for a re-read')
+})
+
+test('refused checks leave PRs to review without them, and are not asked for again for 10 minutes', async () => {
+  const { ado, clock, source } = setup()
+  ado.on(isEvaluations, () => json(403, { message: 'Access denied.' }))
+  const first = await source.full(YOU, PROJECTS, true)
+  assert.ok(first.off.checks)
+  assert.deepEqual(first.review.map(pr => pr.checks), [null, null])
+  const refused = ado.count(isEvaluations)
+
+  clock.now += 9 * MINUTE
+  const second = await source.full(YOU, PROJECTS, true)
+  assert.equal(ado.count(isEvaluations), refused)
+  assert.deepEqual(second.review.map(pr => pr.checks), [null, null])
+
+  clock.now += 2 * MINUTE
+  await source.full(YOU, PROJECTS, true)
+  assert.ok(ado.count(isEvaluations) > refused, 'asked again after the backoff')
+})
+
+test("a PR to review whose checks can't be read keeps what was read before, and the load goes on", async () => {
+  const { ado, clock, source } = setup()
+  await source.full(YOU, PROJECTS, true)
+  ado.on(call => isEvaluations(call) && evaluatedPr(call) === 4111, () => json(500, { message: 'Server error.' }))
+
+  clock.now += 40 * MINUTE
+  const { mine, review } = await source.full(YOU, PROJECTS, true)
+  assert.equal(mine.length, 7)
+  assert.deepEqual(review.map(pr => [pr.prId, pr.checks]), [[4110, { build: 'succeeded', policies: 'approved' }], [4111, { build: 'succeeded', policies: 'approved' }]])
+})
+
+test('checks read for an older commit are not shown once the source commit moves', async () => {
+  const { ado, source } = setup()
+  await source.full(YOU, PROJECTS, true)
+  const moved = listed('pull-requests-review').map(raw => (raw.pullRequestId === 4111 ? { ...raw, lastMergeSourceCommit: { commitId: 'f'.repeat(40) } } : raw))
+  ado.on(isReviewList, call => json(200, { value: moved.filter(raw => raw.repository.project.id === projectOf(call)) }))
+
+  const review = await source.reviews(ME, PROJECTS, true)
+  assert.deepEqual(review.map(pr => [pr.prId, pr.checks]), [[4110, { build: 'succeeded', policies: 'approved' }], [4111, null]])
+})
+
+test('once checks are refused, PRs to review keep what was read before', async () => {
+  const { ado, clock, source } = setup()
+  await source.full(YOU, PROJECTS, true)
+  ado.on(isEvaluations, () => json(403, { message: 'Access denied.' }))
+
+  clock.now += 40 * MINUTE
+  const { review } = await source.full(YOU, PROJECTS, true)
+  assert.deepEqual(review.map(pr => pr.checks), [{ build: 'succeeded', policies: 'approved' }, { build: 'succeeded', policies: 'approved' }])
 })

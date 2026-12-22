@@ -17,6 +17,8 @@ const MINE_TOP = 100
 const COMPLETED_TOP = 50
 const REVIEW_TOP = 100
 const SCANNED_TOP = 200
+/** Review pull requests whose checks a full load reads; the rest show what is cached. */
+export const REVIEW_CHECKS_TOP = 100
 const COMPLETED_EVERY_MS = 5 * MINUTE
 const ENRICHMENT_OFF_MS = 10 * MINUTE
 const TEAMS_EVERY_MS = 30 * MINUTE
@@ -162,6 +164,38 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
     })
   }
 
+  /** Checks already held for the current commit of an active pull request, without reading anything. */
+  function cachedChecks(pr: PrRecord): PrChecks | null {
+    const held = pr.status === 'active' ? tables.prChecks.get(prKey(pr)) : undefined
+    return held && held.value.commit === pr.sourceCommit ? { build: held.value.build, policies: held.value.policies } : null
+  }
+
+  /** A review pull request whose checks cannot be read, or are refused, keeps what is cached rather than failing the load. */
+  async function reviewChecksOf(scoped: AdoHttp, pr: PrRecord, signal?: AbortSignal): Promise<PrChecks | null> {
+    try {
+      return (await checksOf(scoped, pr)) ?? cachedChecks(pr)
+    } catch (error) {
+      if (signal?.aborted || (error instanceof AdoError && error.code === 'rate_limited')) throw error
+      return cachedChecks(pr)
+    }
+  }
+
+  /** Review pull requests with checks: read for the newest non-drafts, cached for the rest. */
+  async function reviewWithChecks(scoped: AdoHttp | null, listed: Listed[], signal?: AbortSignal): Promise<PrSummary[]> {
+    const read = new Set(
+      scoped === null
+        ? []
+        : listed
+            .filter(pr => pr.status === 'active' && !pr.isDraft)
+            .sort((a, b) => b.createdAt - a.createdAt)
+            .slice(0, REVIEW_CHECKS_TOP)
+    )
+    return mapLimit(listed, IN_FLIGHT, async listing => {
+      const { record, ...pr } = listing
+      return { ...pr, checks: scoped !== null && read.has(listing) ? await reviewChecksOf(scoped, record, signal) : cachedChecks(record) }
+    })
+  }
+
   async function enrich(scoped: AdoHttp, { record, ...pr }: Listed): Promise<PrSummary> {
     const workItemIds = await workItemsOf(scoped, record)
     return { ...pr, workItemIds, checks: pr.status === 'active' ? await checksOf(scoped, record) : null }
@@ -172,13 +206,13 @@ export function createPrSource(http: AdoHttp, org: string, now: () => number, ta
       const scoped = withSignal(http, signal)
       const held = await listsOf(scoped, me.id, projects, all, ['mine', 'contributed', 'completed', 'review'], me)
       const mine = await mapLimit(merged(held.map(ownOf)), IN_FLIGHT, pr => enrich(scoped, pr))
-      const review = held.flatMap(entry => entry.review ?? []).map(summaryOf)
+      const review = await reviewWithChecks(scoped, held.flatMap(entry => entry.review ?? []), signal)
       return { mine, review, off: { workItems: now() < offUntil.workItems, checks: now() < offUntil.checks } }
     },
 
     async reviews(me, projects, all, signal) {
       const held = await listsOf(withSignal(http, signal), me, projects, all, ['review'])
-      return held.flatMap(entry => entry.review ?? []).map(summaryOf)
+      return reviewWithChecks(null, held.flatMap(entry => entry.review ?? []))
     },
 
     async active(me, projects, all, signal) {

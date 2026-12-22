@@ -3,7 +3,7 @@ import type { RawThread } from '../ado/pr-review'
 import type { RawPullRequest } from '../ado/pullrequests'
 import { fixture, json, type AdoCall } from '../boards/fake-ado'
 import { isApprovals, isMineRuns } from '../pipelines/fake-pipelines'
-import { isEvaluations, isMineActive, isReviewList, isThreads, PLATFORM, projectOf, threadsPrIdOf } from '../prs/fake-prs'
+import { isMineActive, isReviewList, isThreads, PLATFORM, projectOf, threadsPrIdOf } from '../prs/fake-prs'
 import { approvalFor, buildInPlatform, prInPlatform, simulate, type Sim } from './simulate'
 
 const MINUTE = 60_000
@@ -70,7 +70,6 @@ test('a comment on my new PR in a cold project notifies within about 5 minutes w
     const opened: RawPullRequest[] = []
     let threads: RawThread[] = []
     sim.prs.on(isMineActive, call => json(200, { value: [...mine, ...opened].filter(pr => pr.repository.project.id === projectOf(call)) }))
-    sim.runs.on(isEvaluations, () => json(200, fixture('policy-evaluations')))
     sim.prs.on(isThreads, call => json(200, { value: threadsPrIdOf(call) === 4300 ? threads : [] }))
     await sim.tick(12 * MINUTE)
 

@@ -7,7 +7,7 @@ import { basicAuth } from '../auth/pat'
 import { BOARDS, fixture, json, type AdoCall, type FakeAdo } from '../boards/fake-ado'
 import * as worker from '../main'
 import { fakePipelines, type FakePipelines } from '../pipelines/fake-pipelines'
-import { fakePrs, isOnePr, isPrCommits, isPrList, isPrWorkItems, isReviewList, isScanned, isThreads, ME, PLATFORM, projectOf } from '../prs/fake-prs'
+import { fakePrs, isEvaluations, isOnePr, isPrCommits, isPrList, isPrWorkItems, isReviewList, isScanned, isThreads, ME, PLATFORM, projectOf } from '../prs/fake-prs'
 import { drain, storedLinks } from '../test-support'
 
 export const T0 = Date.parse('2026-11-05T10:00:00Z')
@@ -28,6 +28,7 @@ export interface Sim {
 export async function simulate(settings: Record<string, unknown>, run: (sim: Sim) => Promise<void>): Promise<void> {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: T0 })
   const runs = fakePipelines()
+  runs.on(isEvaluations, () => json(200, fixture('policy-evaluations')))
   const prs = fakePrs()
   const reviews = structuredClone(fixture<{ value: RawPullRequest[] }>('pull-requests-review').value)
   prs.on(isReviewList, call => json(200, { value: reviews.filter(pr => pr.repository.project.id === projectOf(call)) }))

@@ -168,12 +168,12 @@ test('a visible load fans out once per code project and caches the rest', async 
   h.show()
   await h.clock.tick(0)
 
-  assert.deepEqual(tally(h.ado), { repositories: 1, active: 2, completed: 2, review: 2, scanned: 2, commits: 2, workItems: 7, evaluations: 5, all: 23 })
+  assert.deepEqual(tally(h.ado), { repositories: 1, active: 2, completed: 2, review: 2, scanned: 2, commits: 2, workItems: 7, evaluations: 7, all: 25 })
   assert.deepEqual(h.ado.calls.filter(isMineActive).map(projectOf), [PLATFORM, PROJECT])
   assert.deepEqual(h.ado.calls.filter(isMineCompleted).map(projectOf), [PLATFORM, PROJECT])
   assert.deepEqual(h.ado.calls.filter(isReviewList).map(projectOf), [PLATFORM, PROJECT])
   assert.deepEqual(h.ado.calls.filter(isPrWorkItems).map(prIdOf).sort(), [4090, 4091, 4101, 4102, 4103, 4104, 4105])
-  assert.deepEqual(h.ado.calls.filter(isEvaluations).map(prIdOf).sort(), [4101, 4102, 4103, 4104, 4105])
+  assert.deepEqual(h.ado.calls.filter(isEvaluations).map(prIdOf).sort(), [4101, 4102, 4103, 4104, 4105, 4110, 4111])
 
   const [active] = h.ado.calls.filter(isMineActive)
   const [completed] = h.ado.calls.filter(isMineCompleted)
@@ -190,7 +190,7 @@ test('a visible load fans out once per code project and caches the rest', async 
   assert.deepEqual(Object.fromEntries(review.query), { 'searchCriteria.reviewerId': ME, 'searchCriteria.status': 'active', $top: '100', 'api-version': '7.1' })
 
   await h.clock.tick(MINUTE)
-  assert.deepEqual(tally(h.ado), { repositories: 1, active: 3, completed: 2, review: 3, scanned: 3, commits: 2, workItems: 7, evaluations: 5, all: 26 })
+  assert.deepEqual(tally(h.ado), { repositories: 1, active: 3, completed: 2, review: 3, scanned: 3, commits: 2, workItems: 7, evaluations: 7, all: 28 })
   assert.equal(h.posts.length, 2)
 })
 
@@ -241,7 +241,7 @@ test('a code-project list limits the fan-out', async () => {
   h.show()
   await h.clock.tick(0)
 
-  assert.deepEqual(tally(h.ado), { repositories: 0, active: 1, completed: 1, review: 1, scanned: 1, commits: 2, workItems: 7, evaluations: 5, all: 18 })
+  assert.deepEqual(tally(h.ado), { repositories: 0, active: 1, completed: 1, review: 1, scanned: 1, commits: 2, workItems: 7, evaluations: 7, all: 20 })
   assert.ok(h.ado.calls.filter(isPrList).every(call => projectOf(call) === PROJECT))
 })
 

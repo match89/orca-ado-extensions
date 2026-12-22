@@ -62,6 +62,7 @@ export function fakePrs(): FakeAdo {
   ado.on(isPrCommits, () => json(200, commitsBy({ name: 'Sam Fabrikam', email: 'sam@fabrikam.com' })))
   ado.on(isThreads, () => json(200, { value: [], count: 0 }))
   ado.on(isMyTeams, () => json(200, { value: [], count: 0 }))
+  ado.on(isEvaluations, () => json(200, fixture('policy-evaluations')))
   return ado
 }
 

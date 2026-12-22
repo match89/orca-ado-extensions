@@ -67,6 +67,8 @@ Related pull requests often share one source branch. With "delete the source bra
 
 **Reviewed by you** is a group under them. It lists the active pull requests you have voted on: active, not a draft, not created by you, you voted and haven't declined. Each card has your vote above it. It holds up to 50, and it isn't part of the count. The lists refresh after you vote.
 
+Cards in both lists show the build and policies chips, like your own. A full refresh, while the PRs tab is open, reads them for the 100 newest pull requests across both lists; the rest, and the background refresh of the count, show what was last read for the pull request's current commit, or nothing. When the checks of one pull request can't be read, its card shows what was last read and the rest of the list still loads.
+
 ## Sharing
 
 **Share…** on a pull request opens the composer. Tick the pull requests to share (the active ones start ticked; up to 50), add an optional intro (up to 2,000 characters), check the preview, tick where it goes and press **Share**. Your choices are remembered for each organisation, people included. Each destination reports its own result.
