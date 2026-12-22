@@ -1,3 +1,5 @@
+import type { ReviewKey } from './reviews'
+
 /** A folder relative to the repository root; `.` is the root itself. */
 export interface InstallStep {
   folder: string
@@ -33,8 +35,28 @@ export type RunPhase = 'idle' | 'waiting' | 'installing' | 'running' | 'failed'
 
 export interface RunStatus {
   phase: RunPhase
-  /** Terminals the run has open now, the Install one included. */
+  /** The run's command terminals open now. */
   terminals: number
+  /** True while the Install terminal is open. */
+  installOpen: boolean
   /** Why a run was refused or stopped, or how it failed. */
   message?: string
 }
+
+export const IDLE: RunStatus = { phase: 'idle', terminals: 0, installOpen: false }
+
+/** A run that still has something to stop. */
+export function isLive(status: RunStatus): boolean {
+  return status.phase === 'installing' || status.phase === 'running' || status.phase === 'failed'
+}
+
+export interface RunView {
+  plan: RunPlan
+  /** The workspace on the pull request's branch the plan was read from. */
+  workspace: { id: string; name: string } | null
+  status: RunStatus
+  /** The remembered Install dependencies choice. */
+  install: boolean
+}
+
+export type RunChange = Pick<ReviewKey, 'org' | 'repoId' | 'prId'> & { status: RunStatus }

@@ -1,5 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { CheckoutResult, ReviewKey } from '../../src/shared/reviews'
+import type { Runs } from '../run/engine'
 import type { ReviewActions } from './actions'
 import type { Reviews } from './service'
 
@@ -8,9 +9,10 @@ export interface ReviewHandlerDeps {
   actions: ReviewActions
   checkout: (key: ReviewKey) => Promise<CheckoutResult>
   openTab: (input: ReviewKey & { title: string }) => Promise<{ opened: boolean; message?: string }>
+  runs: Runs
 }
 
-export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, checkout, openTab }: ReviewHandlerDeps): void {
+export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, checkout, openTab, runs }: ReviewHandlerDeps): void {
   orca.panels.handle('reviews.open', input => reviews.open(input))
   orca.panels.handle('reviews.diff', input => reviews.diff(input))
   orca.panels.handle('reviews.stats', input => reviews.stats(input))
@@ -22,4 +24,9 @@ export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, 
   orca.panels.handle('reviews.comment', input => actions.comment(input))
   orca.panels.handle('reviews.checkout', input => checkout(input))
   orca.panels.handle('reviews.openTab', input => openTab(input))
+  orca.panels.handle('reviews.runPlan', input => runs.view(input))
+  orca.panels.handle('reviews.run', input => runs.run(input))
+  orca.panels.handle('reviews.stop', input => runs.stop(input))
+  orca.panels.handle('reviews.showRun', input => runs.show(input))
+  orca.panels.handle('reviews.runInstall', input => runs.setInstall(input.install))
 }

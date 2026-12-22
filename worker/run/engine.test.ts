@@ -1,0 +1,236 @@
+import { assert, test } from 'orca/testing'
+import type { RunChange } from '../../src/shared/run'
+import type { CheckoutResult, ReviewKey } from '../../src/shared/reviews'
+import type { StorePort } from '../connections'
+import type { Clock } from '../poll/scheduler'
+import type { WorkspaceEntry } from '../workspace/focused'
+import { createRuns, installCommand, installExit, INSTALL_CAP_MS, POLL_MS, runTerminal, shellQuote, type RunsDeps } from './engine'
+import type { RepoFiles } from './plan'
+
+const KEY: ReviewKey = { org: 'contoso', projectId: 'p1', repoId: 'r1', prId: 4110 }
+const OTHER: ReviewKey = { ...KEY, prId: 4111 }
+const WORKSPACE: WorkspaceEntry = { id: 'ws-1', kind: 'worktree', name: 'web-app', path: "/repos/it's", branch: 'refs/heads/feature/x', hostId: null }
+const RUN_MD = ['## Install', '- web: `npm ci`', '- api: `mvn -q install`', '## Run', '- Api in api: `mvn spring-boot:run`', '- Web in web: `npm start`'].join('\n')
+const OPENED: CheckoutResult = { status: 'opened', message: 'Opened web-app.' }
+
+function repo(files: Record<string, string>, folders: string[] = ['web', 'api']): RepoFiles {
+  return {
+    text: async file => files[file] ?? null,
+    isFile: async file => file in files,
+    isFolder: async folder => folder === '.' || folders.includes(folder),
+    folders: async () => folders
+  }
+}
+
+function fakeClock() {
+  let now = 1_000
+  const timers: { at: number; fn: () => void; id: number }[] = []
+  let ids = 0
+  const clock: Clock = {
+    now: () => now,
+    setTimeout: (fn, ms) => {
+      timers.push({ at: now + ms, fn, id: ++ids })
+      return ids
+    },
+    clearTimeout: handle => {
+      const at = timers.findIndex(timer => timer.id === handle)
+      if (at !== -1) timers.splice(at, 1)
+    }
+  }
+  const advance = async (ms: number) => {
+    now += ms
+    for (const timer of timers.filter(timer => timer.at <= now)) {
+      timers.splice(timers.indexOf(timer), 1)
+      timer.fn()
+    }
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 0))
+  }
+  return { clock, advance, pending: () => timers.length }
+}
+
+function memoryStore(data: Record<string, unknown> = {}): StorePort & { data: Record<string, unknown> } {
+  return {
+    data,
+    get: async <T,>(key: string) => (key in data ? (structuredClone(data[key]) as T) : null),
+    set: async (key, value) => {
+      data[key] = structuredClone(value)
+    }
+  }
+}
+
+interface Desk {
+  files?: Record<string, string>
+  checkout?: { result: CheckoutResult; workspace?: WorkspaceEntry }
+  store?: ReturnType<typeof memoryStore>
+  shell?: string
+}
+
+function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED, workspace: WORKSPACE }, store = memoryStore(), shell = '/bin/zsh' }: Desk = {}) {
+  const calls: { method: string; params: any }[] = []
+  const open = new Set<string>()
+  let lines: string[] = []
+  let next = 0
+  const posts: RunChange[] = []
+  const time = fakeClock()
+  const deps: RunsDeps = {
+    call: async (method, params: any) => {
+      calls.push({ method, params })
+      if (method === 'terminal.create') {
+        const terminalId = `t${++next}`
+        open.add(terminalId)
+        return { terminalId }
+      }
+      if (method === 'terminal.read') return { lines, truncated: false }
+      if (method === 'terminal.list') return { terminals: [...open].map(id => ({ id })), truncated: false }
+      if (method === 'terminal.close') {
+        open.delete(params.terminalId)
+        return { closed: true }
+      }
+      if (method === 'terminal.focus') return { focused: true }
+      throw new Error(`unexpected ${method}`)
+    },
+    store,
+    checkout: async () => checkout,
+    branchWorkspace: async () => checkout.workspace ?? null,
+    files: () => repo(files),
+    shell: { platform: 'darwin', shell },
+    clock: time.clock,
+    post: change => posts.push(change),
+    log: () => {}
+  }
+  const of = (method: string) => calls.filter(call => call.method === method).map(call => call.params)
+  return { deps, runs: createRuns(deps), store, time, posts, open, of, setLines: (value: string[]) => (lines = value) }
+}
+
+test('commands quote the folder, chain the installs and end in an exit marker', () => {
+  assert.equal(shellQuote("it's"), `'it'\\''s'`)
+  assert.equal(
+    installCommand('/r', [{ folder: '.', command: 'npm ci' }, { folder: 'api', command: 'mvn install' }]),
+    `cd '/r' && npm ci && cd '/r/api' && mvn install; echo "__ORCA_RUN_INSTALL_EXIT=$?"`
+  )
+  assert.deepEqual(runTerminal('/r', { name: 'Web', folder: 'web', command: 'npm start' }, 7), { title: 'Web · PR 7', command: `cd '/r/web' && npm start` })
+  assert.equal(installExit(['$ npm ci; echo "__ORCA_RUN_INSTALL_EXIT=$?"', 'added 3 packages']), null, 'the typed command is not the marker')
+  assert.equal(installExit(['__ORCA_RUN_INSTALL_EXIT=1', 'again', '__ORCA_RUN_INSTALL_EXIT=0']), 0)
+})
+
+test('Run installs in one terminal, waits for its marker, then opens a terminal per Run step', async () => {
+  const { runs, time, posts, of, setLines, store } = desk()
+  const status = await runs.run({ ...KEY, install: true })
+  assert.deepEqual(status, { phase: 'installing', terminals: 0, installOpen: true })
+  assert.deepEqual(of('terminal.create'), [
+    { workspaceId: 'ws-1', title: 'Install · PR 4110', command: `cd '/repos/it'\\''s/web' && npm ci && cd '/repos/it'\\''s/api' && mvn -q install; echo "__ORCA_RUN_INSTALL_EXIT=$?"` }
+  ])
+  setLines(['added 3 packages'])
+  await time.advance(POLL_MS)
+  assert.equal(of('terminal.read').length, 1)
+  assert.equal(of('terminal.create').length, 1, 'no marker yet')
+  setLines(['done', '__ORCA_RUN_INSTALL_EXIT=0'])
+  await time.advance(POLL_MS)
+  assert.deepEqual(of('terminal.create').slice(1), [
+    { workspaceId: 'ws-1', title: 'Api · PR 4110', command: `cd '/repos/it'\\''s/api' && mvn spring-boot:run` },
+    { workspaceId: 'ws-1', title: 'Web · PR 4110', command: `cd '/repos/it'\\''s/web' && npm start` }
+  ])
+  assert.deepEqual(posts.map(post => [post.prId, post.status.phase, post.status.terminals]), [[4110, 'installing', 0], [4110, 'running', 2]])
+  assert.equal(time.pending(), 0, 'polling stopped')
+  assert.equal(store.data.runInstall, true)
+  assert.deepEqual((await runs.view(KEY)).status, { phase: 'running', terminals: 2, installOpen: true })
+})
+
+test('a failed install stops there, and Stop closes every terminal the run opened', async () => {
+  const { runs, time, of, setLines, open, posts } = desk()
+  await runs.run({ ...KEY, install: true })
+  setLines(['npm ERR!', '__ORCA_RUN_INSTALL_EXIT=1'])
+  await time.advance(POLL_MS)
+  assert.deepEqual((await runs.view(KEY)).status, { phase: 'failed', terminals: 0, installOpen: true, message: 'Install failed — see the Install terminal.' })
+  assert.equal(of('terminal.create').length, 1)
+  assert.deepEqual(await runs.stop(KEY), { phase: 'idle', terminals: 0, installOpen: false })
+  assert.deepEqual(of('terminal.close'), [{ terminalId: 't1' }])
+  assert.equal(open.size, 0)
+  assert.equal(posts.at(-1)!.status.phase, 'idle')
+})
+
+test('an install that never finishes fails after the cap', async () => {
+  const { runs, time } = desk()
+  await runs.run({ ...KEY, install: true })
+  for (let waited = 0; waited <= INSTALL_CAP_MS; waited += 5 * 60_000) await time.advance(5 * 60_000)
+  const { status } = await runs.view(KEY)
+  assert.deepEqual([status.phase, status.message], ['failed', "Install didn't finish within 30 minutes — see the Install terminal."])
+  assert.equal(time.pending(), 0)
+})
+
+test('with Install off, or nothing to install, the run terminals open at once and the choice is remembered', async () => {
+  const { runs, of, store } = desk()
+  assert.deepEqual(await runs.run({ ...KEY, install: false }), { phase: 'running', terminals: 2, installOpen: false })
+  assert.deepEqual(of('terminal.create').map(params => params.title), ['Api · PR 4110', 'Web · PR 4110'])
+  assert.equal(store.data.runInstall, false)
+  assert.equal((await runs.view(KEY)).install, false)
+
+  const bare = desk({ files: { '.orca/run.md': '## Run\n- App: `make run`' } })
+  assert.equal((await bare.runs.run({ ...KEY, install: true })).phase, 'running')
+  assert.deepEqual(bare.of('terminal.create').map(params => params.title), ['App · PR 4110'])
+})
+
+test('Run is refused while running, for another live run in the workspace, for a broken plan and when checkout does not open', async () => {
+  const { runs, deps } = desk()
+  await runs.run({ ...KEY, install: false })
+  assert.deepEqual(await runs.run({ ...KEY, install: false }), { phase: 'idle', terminals: 0, installOpen: false, message: 'This pull request is already running. Stop it first.' })
+  assert.equal((await runs.run({ ...OTHER, install: false })).message, 'Pull Request 4110 is running in this workspace. Stop it first.')
+  await runs.stop(KEY)
+  assert.equal((await createRuns(deps).run({ ...OTHER, install: false })).phase, 'running', 'free once stopped')
+
+  const broken = desk({ files: { '.orca/run.md': '## Run\n- Web in web: `npm start`\n- Gone in gone: `x`' } })
+  assert.equal((await broken.runs.run({ ...KEY, install: true })).message, 'Fix the problems in .orca/run.md first.')
+  const nothing = desk({ files: {} })
+  assert.equal((await nothing.runs.run({ ...KEY, install: true })).message, 'Nothing to run was found. Add .orca/run.md to choose the commands.')
+  const refused = desk({ checkout: { result: { status: 'refused', message: 'This pull request is no longer active.' } } })
+  assert.equal((await refused.runs.run({ ...KEY, install: true })).message, 'This pull request is no longer active.')
+  const armed = desk({ checkout: { result: { status: 'armed', message: 'Now create a new workspace.', armedUntil: 5 } } })
+  assert.equal((await armed.runs.run({ ...KEY, install: true })).message, 'Now create a new workspace. Create the workspace Orca is offering, then press Run again.')
+  const fish = desk({ shell: '/usr/local/bin/fish' })
+  assert.match((await fish.runs.run({ ...KEY, install: true })).message ?? '', /fish/)
+  for (const each of [broken, nothing, refused, armed, fish]) assert.deepEqual(each.of('terminal.create'), [])
+})
+
+test('a restarted worker can still stop a run, and terminals Orca no longer lists count as stopped', async () => {
+  const first = desk()
+  await first.runs.run({ ...KEY, install: false })
+  first.runs.dispose()
+  const again = createRuns({ ...first.deps })
+  assert.equal((await again.view(KEY)).status.terminals, 2)
+  first.open.delete('t1')
+  assert.deepEqual((await again.view(KEY)).status, { phase: 'running', terminals: 1, installOpen: false })
+  assert.deepEqual(await again.stop(KEY), { phase: 'idle', terminals: 0, installOpen: false })
+  assert.deepEqual(first.of('terminal.close'), [{ terminalId: 't2' }])
+
+  const gone = desk()
+  await gone.runs.run({ ...KEY, install: false })
+  gone.open.clear()
+  assert.deepEqual((await gone.runs.view(KEY)).status, { phase: 'idle', terminals: 0, installOpen: false })
+  assert.deepEqual(gone.store.data.prRuns, {})
+})
+
+test('resume picks up an Install a previous worker was waiting for', async () => {
+  const first = desk()
+  await first.runs.run({ ...KEY, install: true })
+  first.runs.dispose()
+  assert.equal(first.time.pending(), 0)
+  const again = createRuns(first.deps)
+  await again.resume()
+  first.setLines(['__ORCA_RUN_INSTALL_EXIT=0'])
+  await first.time.advance(POLL_MS)
+  assert.equal((await again.view(KEY)).status.phase, 'running')
+})
+
+test('the view names the workspace on the branch, or says Run checks it out; Show focuses the first run terminal', async () => {
+  const { runs, of } = desk()
+  const view = await runs.view(KEY)
+  assert.deepEqual([view.workspace, view.plan.source, view.plan.run.length, view.install], [{ id: 'ws-1', name: 'web-app' }, 'file', 2, true])
+  assert.deepEqual(await runs.show(KEY), { focused: false, message: 'This run has no terminals open.' })
+  await runs.run({ ...KEY, install: false })
+  assert.deepEqual(await runs.show(KEY), { focused: true })
+  assert.deepEqual(of('terminal.focus'), [{ terminalId: 't1' }])
+
+  const none = desk({ checkout: { result: OPENED } })
+  assert.deepEqual((await none.runs.view(KEY)).plan, { source: 'none', install: [], run: [], problems: [], note: 'No workspace is on this branch yet. Run checks it out first.' })
+})

@@ -63,9 +63,12 @@ import { createPrsService } from './prs/service'
 import { watchPrSettings } from './prs/settings'
 import { prShareSource } from './prs/share-source'
 import { createReviewActions } from './reviews/actions'
-import { checkoutPr } from './reviews/checkout'
+import type { ReviewKey } from '../src/shared/reviews'
+import { branchWorkspace, checkoutPr, checkoutPrAt } from './reviews/checkout'
 import { registerReviewHandlers } from './reviews/handlers'
 import { createReviews } from './reviews/service'
+import { createRuns } from './run/engine'
+import { repoFilesAt } from './run/plan'
 import { openPrTab } from './reviews/tab-file'
 import { watchSettings } from './settings-watcher'
 import { createChannelStore } from './share/channels'
@@ -99,11 +102,13 @@ const FLUSH_WITHIN_MS = 1_500
 
 let stopPolling = () => {}
 let stopSignIns = () => {}
+let stopRuns = () => {}
 let flushSaved = () => Promise.resolve()
 
 export async function deactivate(): Promise<void> {
   stopPolling()
   stopSignIns()
+  stopRuns()
   closeAllListeners()
   await Promise.all([flushSaved(), stopAllCommands(SHUTDOWN)])
 }
@@ -450,11 +455,26 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerWorkHandlers(host, { boards, http, call })
   registerSprintHandlers(host, { http, orgs: () => connections.list(), call, swr })
   registerPrHandlers(host, { prs, actions: prActions, clipboard })
+  const checkoutDeps = { call, remotes, arm, pullRequest: (input: ReviewKey) => reviews.pullRequest(input), log }
+  const runs = createRuns({
+    call,
+    store,
+    checkout: key => checkoutPrAt(checkoutDeps, key),
+    branchWorkspace: key => branchWorkspace(checkoutDeps, key),
+    files: root => repoFilesAt(fs, root),
+    shell: { platform: process.platform, shell: process.env.SHELL },
+    clock: realClock,
+    post: change => orca.panels.post('reviews.runChanged', change),
+    log
+  })
+  stopRuns = () => runs.dispose()
+  void runs.resume().catch(error => log(`Run: couldn't resume: ${messageOf(error)}`))
   registerReviewHandlers(host, {
     reviews,
     actions: reviewActions,
-    checkout: key => checkoutPr({ call, remotes, arm, pullRequest: input => reviews.pullRequest(input), log }, key),
-    openTab: input => openPrTab({ call, fs, now: Date.now }, input)
+    checkout: key => checkoutPr(checkoutDeps, key),
+    openTab: input => openPrTab({ call, fs, now: Date.now }, input),
+    runs
   })
   registerHandbackHandlers(host, {
     handbacks,

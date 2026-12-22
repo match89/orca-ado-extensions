@@ -378,6 +378,9 @@
       "kind": "terminal:send"
     },
     {
+      "kind": "terminal:read"
+    },
+    {
       "kind": "notifications:show"
     }
   ]

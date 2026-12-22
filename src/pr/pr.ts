@@ -14,11 +14,13 @@ import { createFilesView, DEFAULT_CONTEXT, orderedFiles, type DiffMode, type Dif
 import { keyAction } from './keys'
 import { parsePrRef } from './ref'
 import { createPrMemory, memoKey, type PrMemo, type Section } from './tab-memory'
+import { runCard, type RunHandlers, type RunModel } from './run-view'
 import { foldersOf } from './tree'
 import { createShareSheet } from './share-sheet'
 import { commentsSection, composer, GENERAL_SLOT, keepingFocus, lineSlot, threadSlot, type CommentTarget, type ThreadHandlers } from './threads-view'
 import { bannerNode, card, el, header, overview, sectionBar, type Tone } from './view'
 import { isViewed, toggleViewed } from './viewed'
+import { IDLE } from '../shared/run'
 
 interface State {
   ref: ReviewKey
@@ -57,6 +59,9 @@ interface State {
   resolvedOpen: boolean | null
   /** Work items whose details the user unfolded. */
   openItems: Set<number>
+  /** The Run card, and the load its plan was read for. */
+  run: RunModel
+  runFor: number | null
   /** The custom actions and the Agent review drafts; each keeps its own state across repaints. */
   actions?: ItemActions
   handback?: PrHandback
@@ -292,7 +297,9 @@ function sectionBody(review: PrReview, section: Exclude<Section, 'files'>): HTML
   const parts = contextHandlers(() => current && retryContext(current, review))
   const agent = current?.handback ? agentReviewCard(current.handback.state(), handbackHandlers, votesOff(review)) : null
   const actions = current?.actions ? actionsCard(current.actions.state(), customActionHandlers) : null
-  const extra = [agent, actions, workItemsCard(context, parts), card('Add a comment', composer(GENERAL_SLOT, 'Comment on the pull request…', {}, handlers))]
+  if (current) fetchRun(current, review)
+  const run = current ? runCard(current.run, runHandlers) : null
+  const extra = [run, agent, actions, workItemsCard(context, parts), card('Add a comment', composer(GENERAL_SLOT, 'Comment on the pull request…', {}, handlers))]
   return overview(review, url => openUrl(url), extra.filter(node => node !== null), [checksCard(context, parts)])
 }
 
@@ -357,6 +364,75 @@ function fetchContext(current: State, review: PrReview): void {
       paint()
     }
   )
+}
+
+/** How the pull request runs is read once per load, and again after Run or Stop. */
+function fetchRun(current: State, review: PrReview): void {
+  if (current.runFor === review.loadedAt) return
+  current.runFor = review.loadedAt
+  orca.plugin.request('reviews.runPlan', current.ref, LONG_WAIT).then(
+    view => {
+      if (state !== current || current.runFor !== review.loadedAt) return
+      current.run = { ...current.run, view, failure: null, install: view.install, status: keptStatus(current.run, view.status) }
+      paint()
+    },
+    error => {
+      if (state !== current || current.runFor !== review.loadedAt) return
+      current.run = { ...current.run, failure: messageOf(error) }
+      paint()
+    }
+  )
+}
+
+/** A refusal stays shown over the idle status of the plan read after it. */
+function keptStatus(run: RunModel, read: RunModel['status']): RunModel['status'] {
+  return run.busy || (read.phase === 'idle' && run.status.phase === 'idle' && run.status.message) ? run.status : read
+}
+
+function refetchRun(current: State): void {
+  current.runFor = null
+  if (current.review) fetchRun(current, current.review)
+}
+
+/** Sends one Run or Stop at a time; the answer is the run's status, and the plan reads again. */
+function runRequest(send: (current: State) => Promise<RunModel['status']>): void {
+  const current = state
+  if (!current || current.run.busy) return
+  current.run = { ...current.run, busy: true, status: { ...current.run.status, message: undefined } }
+  paint()
+  send(current).then(
+    status => {
+      if (state !== current) return
+      current.run = { ...current.run, busy: false, status }
+      refetchRun(current)
+      paint()
+    },
+    error => {
+      if (state !== current) return
+      current.run = { ...current.run, busy: false }
+      tell(messageOf(error), 'danger')
+    }
+  )
+}
+
+const runHandlers: RunHandlers = {
+  run: () => runRequest(current => orca.plugin.request('reviews.run', { ...current.ref, install: current.run.install }, LONG_WAIT)),
+  stop: () => runRequest(current => orca.plugin.request('reviews.stop', current.ref, LONG_WAIT)),
+  show: () => {
+    const current = state
+    if (!current) return
+    orca.plugin.request('reviews.showRun', current.ref, LONG_WAIT).then(
+      result => state === current && result.message && tell(result.message, 'info'),
+      error => state === current && tell(messageOf(error), 'danger')
+    )
+  },
+  install: on => {
+    const current = state
+    if (!current) return
+    current.run = { ...current.run, install: on }
+    paint()
+    orca.plugin.request('reviews.runInstall', { install: on }).catch(error => state === current && tell(messageOf(error), 'danger'))
+  }
 }
 
 function retryContext(current: State, review: PrReview): void {
@@ -662,7 +738,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set() }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false }, runFor: null }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)
@@ -738,6 +814,12 @@ async function start(): Promise<void> {
   applyTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light')
   orca.on('theme', theme => applyTheme(theme.colorScheme))
   orca.plugin.on('actions.handbackChanged', target => state?.handback?.changed(target))
+  orca.plugin.on('reviews.runChanged', change => {
+    const current = state
+    if (!current || current.ref.org !== change.org || current.ref.repoId !== change.repoId || current.ref.prId !== change.prId) return
+    current.run = { ...current.run, status: change.status }
+    paint()
+  })
   orca.plugin.on('workspace.armChanged', arm => {
     const current = state
     if (!current?.armed || sameArm(arm, { org: current.ref.org, prId: current.ref.prId })) return

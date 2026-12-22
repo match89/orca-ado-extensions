@@ -704,3 +704,16 @@ export const RUN_PLAN = {
   emptyRun: 'The Run section has no commands.',
   nothingFound: 'Nothing to run was found. Add .orca/run.md to choose the commands.'
 } as const
+
+export const RUN = {
+  noWorkspace: 'No workspace is on this branch yet. Run checks it out first.',
+  armed: 'Create the workspace Orca is offering, then press Run again.',
+  already: 'This pull request is already running. Stop it first.',
+  busy: (prId: number) => `Pull Request ${prId} is running in this workspace. Stop it first.`,
+  fixPlan: 'Fix the problems in .orca/run.md first.',
+  installFailed: 'Install failed — see the Install terminal.',
+  installTimedOut: (minutes: number) => `Install didn't finish within ${minutes} minutes — see the Install terminal.`,
+  noTerminals: 'This run has no terminals open.',
+  controlCharacter: "The workspace's folder can't hold a control character.",
+  openFailed: (reason: string) => `Couldn't open the run's terminals: ${reason}`
+} as const

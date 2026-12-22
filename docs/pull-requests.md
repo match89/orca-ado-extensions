@@ -205,3 +205,33 @@ The arm works like this:
 - The workspace takes the branch name as its name.
 - **Cancel** disarms it, and never a later arm that replaced it. The box goes away by itself when a new workspace takes the arm, another arm replaces it or the 10 minutes are up. Closing or reloading the tab removes only the box: the arm still serves the next new workspace until it expires.
 - When a local branch of the source's name exists and Orca has never fetched the remote's copy, Orca bases the workspace on that local branch as it is, without fetching. It may be behind, or hold commits you haven't pushed.
+
+### Running a pull request
+
+The **Run** card, first on **Overview**, starts the pull request's app in its workspace. It shows the steps it will run, where they came from and the workspace on the source branch.
+
+The steps come from `.orca/run.md` at the root of the repository, on the pull request's branch:
+
+```markdown
+# Install
+- web: `npm ci`
+- api: `./mvnw -q install -DskipTests`
+
+# Run
+- API in api: `./mvnw spring-boot:run`
+- Web in web: `npm start`
+- Docs: `npx serve docs`
+```
+
+- Under **Install**, each line is `- folder: \`command\``. The steps run one after another, each in its folder.
+- Under **Run**, each line is `- Name in folder: \`command\``, or `- Name: \`command\`` to run at the repository root. Each step gets its own terminal, titled `Name · PR <id>`.
+- Folders are relative to the repository root and must exist in it. Headings can be any level. Lines without a command in backticks, and code blocks, are notes.
+- A line the card can't read shows as a problem with its line number, and **Run** stays off until you fix it.
+
+Without `.orca/run.md`, the card detects what to run at the repository root and in its direct subfolders: an npm project with a `start` script installs with `npm ci` (or `npm install` without a `package-lock.json`) and runs `npm start`; a Maven project installs with `mvn -q install -DskipTests` and runs `mvn spring-boot:run`, using its `mvnw` wrapper, or the root's, when there is one. The card says the steps were detected. When nothing is found, it asks you to add `.orca/run.md`.
+
+**Install dependencies** runs the Install steps first in a terminal titled `Install · PR <id>`. The card says `Installing…` and opens the run terminals once every step succeeded. When a step fails, it says `Install failed — see the Install terminal.` and opens nothing; an install that takes over 30 minutes stops being watched the same way. The plugin remembers the box across pull requests. Untick it to start the run terminals straight away.
+
+**Run** first checks the pull request out (see [Check out in Orca](#check-out-in-orca)). When a workspace is already on the source branch, it runs there. Otherwise it arms Orca's next new workspace and says `Create the workspace Orca is offering, then press Run again.` The card then says `Running 2 terminals`. **Show terminals** brings the run's terminals forward. **Stop** closes the terminals the run opened, Install included, and only those. Closing them yourself stops the run too. The plugin keeps each run, so **Stop** still works after Orca restarts.
+
+One run per workspace: while one pull request runs in a workspace, **Run** on another pull request in the same workspace says so and starts nothing. Stop the first one. Running needs bash or zsh on macOS or Linux.
