@@ -5,7 +5,7 @@ import type { CheckoutResult, ReviewKey } from '../../src/shared/reviews'
 import type { StorePort } from '../connections'
 import type { Clock } from '../poll/scheduler'
 import type { WorkspaceEntry } from '../workspace/focused'
-import { createRuns, installCommand, installExit, INSTALL_CAP_MS, POLL_MS, runTerminal, shellQuote, type RunsDeps } from './engine'
+import { createRuns, CREATING_MS, installCommand, installExit, INSTALL_CAP_MS, POLL_MS, runTerminal, shellQuote, type RunsDeps } from './engine'
 import type { RepoFiles } from './plan'
 
 const KEY: ReviewKey = { org: 'contoso', projectId: 'p1', repoId: 'r1', prId: 4110 }
@@ -13,6 +13,8 @@ const OTHER: ReviewKey = { ...KEY, prId: 4111 }
 const WORKSPACE: WorkspaceEntry = { id: 'ws-1', kind: 'worktree', name: 'web-app', path: "/repos/it's", branch: 'refs/heads/feature/x', hostId: null }
 const RUN_MD = ['## Install', '- web: `npm ci`', '- api: `mvn -q install`', '## Run', '- Api in api: `mvn spring-boot:run`', '- Web in web: `npm start`'].join('\n')
 const OPENED: CheckoutResult = { status: 'opened', message: 'Opened web-app.' }
+const ARMED = { result: { status: 'armed', message: 'Now create a new workspace.', armedUntil: 5 } as CheckoutResult, armed: { org: 'contoso', branch: 'feature/x', base: 'origin/feature/x', prId: 4110 } }
+const NEW_WORKSPACE = { workspaceId: 'raw-9', workspaceListId: 'ws-9', path: '/repos/new', branch: 'refs/heads/feature/x' }
 
 function repo(files: Record<string, string>, folders: string[] = ['web', 'api']): RepoFiles {
   return {
@@ -62,7 +64,7 @@ function memoryStore(data: Record<string, unknown> = {}): StorePort & { data: Re
 
 interface Desk {
   files?: Record<string, string>
-  checkout?: { result: CheckoutResult; workspace?: WorkspaceEntry }
+  checkout?: { result: CheckoutResult; workspace?: WorkspaceEntry; armed?: typeof ARMED.armed }
   store?: ReturnType<typeof memoryStore>
   shell?: string
 }
@@ -73,6 +75,7 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
   let lines: string[] = []
   let next = 0
   const posts: RunChange[] = []
+  const disarmed: unknown[] = []
   const time = fakeClock()
   const deps: RunsDeps = {
     call: async (method, params: any) => {
@@ -93,6 +96,7 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
     },
     store,
     checkout: async () => checkout,
+    disarm: only => disarmed.push(only),
     branchWorkspace: async () => checkout.workspace ?? null,
     files: () => repo(files),
     shell: { platform: 'darwin', shell },
@@ -101,7 +105,7 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
     log: () => {}
   }
   const of = (method: string) => calls.filter(call => call.method === method).map(call => call.params)
-  return { deps, runs: createRuns(deps), store, time, posts, open, of, setLines: (value: string[]) => (lines = value) }
+  return { deps, runs: createRuns(deps), store, time, posts, open, of, disarmed, setLines: (value: string[]) => (lines = value) }
 }
 
 test('commands quote the folder, chain the installs and end in an exit marker', () => {
@@ -195,11 +199,9 @@ test('Run is refused while running, for another live run in the workspace, for a
   assert.equal((await nothing.runs.run({ ...KEY, install: true })).message, 'Nothing to run was found. Add .orca/run.md to choose the commands.')
   const refused = desk({ checkout: { result: { status: 'refused', message: 'This pull request is no longer active.' } } })
   assert.equal((await refused.runs.run({ ...KEY, install: true })).message, 'This pull request is no longer active.')
-  const armed = desk({ checkout: { result: { status: 'armed', message: 'Now create a new workspace.', armedUntil: 5 } } })
-  assert.equal((await armed.runs.run({ ...KEY, install: true })).message, 'Now create a new workspace. Create the workspace Orca is offering, then press Run again.')
   const fish = desk({ shell: '/usr/local/bin/fish' })
   assert.match((await fish.runs.run({ ...KEY, install: true })).message ?? '', /fish/)
-  for (const each of [broken, nothing, refused, armed, fish]) assert.deepEqual(each.of('terminal.create'), [])
+  for (const each of [broken, nothing, refused, fish]) assert.deepEqual(each.of('terminal.create'), [])
 })
 
 test('a restarted worker can still stop a run, and terminals Orca no longer lists count as stopped', async () => {
@@ -253,4 +255,62 @@ test('the view names the workspace on the branch, or says Run checks it out; Sho
 
   const none = desk({ checkout: { result: OPENED } })
   assert.deepEqual((await none.runs.view(KEY)).plan, { source: 'none', install: [], run: [], problems: [], note: 'No workspace is on this branch yet. Run checks it out first.' })
+})
+
+test('an armed checkout waits, then runs in the workspace Orca creates on the branch', async () => {
+  const { runs, of, posts, store } = desk({ checkout: ARMED })
+  assert.deepEqual(await runs.run({ ...KEY, install: false }), { phase: 'waiting', terminals: 0, installOpen: false })
+  assert.equal(store.data.runInstall, false)
+  assert.equal((await runs.view(KEY)).status.phase, 'waiting')
+  runs.armChanged(null, ARMED.armed)
+  await runs.created({ ...NEW_WORKSPACE, branch: 'refs/heads/other' })
+  assert.deepEqual(of('terminal.create'), [], 'another branch')
+  await runs.created(NEW_WORKSPACE)
+  assert.deepEqual(of('terminal.create'), [
+    { workspaceId: 'ws-9', title: 'Api · PR 4110', command: `cd '/repos/new/api' && (\nmvn spring-boot:run\n)` },
+    { workspaceId: 'ws-9', title: 'Web · PR 4110', command: `cd '/repos/new/web' && (\nnpm start\n)` }
+  ])
+  assert.deepEqual(posts.map(post => post.status.phase), ['running'])
+  await runs.created(NEW_WORKSPACE)
+  assert.equal(of('terminal.create').length, 2, 'only once')
+})
+
+test('a waiting run gives up when the arm expires, moves on, or its workspace never comes', async () => {
+  const dropped = desk({ checkout: ARMED })
+  await dropped.runs.run({ ...KEY, install: true })
+  dropped.runs.armChanged({ org: 'contoso', prId: 4110 })
+  assert.equal((await dropped.runs.view(KEY)).status.phase, 'waiting', 'armed again for the same pull request')
+  dropped.runs.armChanged(null)
+  assert.deepEqual(dropped.posts.map(post => [post.status.phase, post.status.message]), [['idle', "The workspace wasn't created, so the run didn't start. Press Run again to retry."]])
+  assert.equal((await dropped.runs.view(KEY)).status.phase, 'idle')
+
+  const replaced = desk({ checkout: ARMED })
+  await replaced.runs.run({ ...KEY, install: true })
+  replaced.runs.armChanged({ org: 'contoso', prId: 999 })
+  assert.equal((await replaced.runs.view(KEY)).status.phase, 'idle')
+
+  const slow = desk({ checkout: ARMED })
+  await slow.runs.run({ ...KEY, install: true })
+  slow.runs.armChanged(null, ARMED.armed)
+  await slow.time.advance(CREATING_MS - 1)
+  assert.equal((await slow.runs.view(KEY)).status.phase, 'waiting')
+  await slow.time.advance(1)
+  assert.equal((await slow.runs.view(KEY)).status.phase, 'idle')
+  await slow.runs.created(NEW_WORKSPACE)
+  assert.deepEqual(slow.of('terminal.create'), [])
+})
+
+test('Cancel while waiting disarms the checkout, and a refusal in the new workspace is posted', async () => {
+  const { runs, posts, disarmed, of } = desk({ checkout: ARMED })
+  await runs.run({ ...KEY, install: true })
+  assert.deepEqual(await runs.stop(KEY), { phase: 'idle', terminals: 0, installOpen: false })
+  assert.deepEqual(disarmed, [{ org: 'contoso', prId: 4110 }])
+  assert.deepEqual(posts.map(post => post.status.phase), ['idle'])
+  await runs.created(NEW_WORKSPACE)
+  assert.deepEqual(of('terminal.create'), [])
+
+  const broken = desk({ checkout: ARMED, files: { '.orca/run.md': '## Run\n- Gone in gone: `x`' } })
+  await broken.runs.run({ ...KEY, install: true })
+  await broken.runs.created(NEW_WORKSPACE)
+  assert.deepEqual(broken.posts.map(post => post.status.message), ['Fix the problems in .orca/run.md first.'])
 })

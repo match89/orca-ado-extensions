@@ -346,6 +346,9 @@
       },
       {
         "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.created"
       }
     ]
   },

@@ -67,7 +67,7 @@ import type { ReviewKey } from '../src/shared/reviews'
 import { branchWorkspace, checkoutPr, checkoutPrAt } from './reviews/checkout'
 import { registerReviewHandlers } from './reviews/handlers'
 import { createReviews } from './reviews/service'
-import { createRuns } from './run/engine'
+import { createRuns, type Runs } from './run/engine'
 import { repoFilesAt } from './run/plan'
 import { openPrTab } from './reviews/tab-file'
 import { watchSettings } from './settings-watcher'
@@ -383,7 +383,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
   links = linkStore
   const linkedAny = async () => bar.setLinked((await linkStore.all()).length > 0)
-  const arm = createArm(Date.now, { scheduler, changed: current => orca.panels.post('workspace.armChanged', current) })
+  let runArmChanged: Runs['armChanged'] = () => {}
+  const arm = createArm(Date.now, {
+    scheduler,
+    changed: (current, taken) => {
+      orca.panels.post('workspace.armChanged', current)
+      runArmChanged(current, taken)
+    }
+  })
   const openFileDeps: OpenFileDeps = {
     call,
     gitAvailable: gitPath !== null,
@@ -460,6 +467,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     call,
     store,
     checkout: key => checkoutPrAt(checkoutDeps, key),
+    disarm: only => arm.disarm(only),
     branchWorkspace: key => branchWorkspace(checkoutDeps, key),
     files: root => repoFilesAt(fs, root),
     shell: { platform: process.platform, shell: process.env.SHELL },
@@ -468,6 +476,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     log
   })
   stopRuns = () => runs.dispose()
+  runArmChanged = (current, taken) => runs.armChanged(current, taken)
+  orca.events.on('workspace.created', event => void runs.created(event).catch(error => log(`Run: couldn't start in the new workspace: ${messageOf(error)}`)))
   void runs.resume().catch(error => log(`Run: couldn't resume: ${messageOf(error)}`))
   registerReviewHandlers(host, {
     reviews,

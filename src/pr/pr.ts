@@ -817,7 +817,10 @@ async function start(): Promise<void> {
   orca.plugin.on('reviews.runChanged', change => {
     const current = state
     if (!current || current.ref.org !== change.org || current.ref.repoId !== change.repoId || current.ref.prId !== change.prId) return
+    const wasWaiting = current.run.status.phase === 'waiting'
     current.run = { ...current.run, status: change.status }
+    // The run left the workspace dialog behind: read the plan from the new workspace.
+    if (wasWaiting && change.status.phase !== 'waiting') refetchRun(current)
     paint()
   })
   orca.plugin.on('workspace.armChanged', arm => {

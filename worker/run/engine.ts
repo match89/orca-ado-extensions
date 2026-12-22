@@ -4,8 +4,11 @@ import type { CheckoutResult, ReviewKey } from '../../src/shared/reviews'
 import type { StorePort } from '../connections'
 import { RUN } from '../messages'
 import { messageOf } from '../../src/shared/messages'
+import { sameArm, type ArmIdentity } from '../../src/shared/work'
+import { branchName } from '../ado/pr-links'
 import type { Clock } from '../poll/scheduler'
 import { PATH_CONTROL } from '../workspace/command'
+import type { ArmedBranch } from '../workspace/arm'
 import type { HostCall, WorkspaceEntry } from '../workspace/focused'
 import { unsupportedShell, type ShellHost } from '../workspace/shell'
 import { planFor, type RepoFiles } from './plan'
@@ -14,6 +17,8 @@ export const RUNS_KEY = 'prRuns'
 export const INSTALL_KEY = 'runInstall'
 export const POLL_MS = 2_000
 export const INSTALL_CAP_MS = 30 * 60_000
+/** How long a run waits for the workspace once Orca has started creating it. */
+export const CREATING_MS = 10 * 60_000
 const READ_LINES = 40
 const EXIT_MARKER = '__ORCA_RUN_INSTALL_EXIT'
 const EXIT_LINE = new RegExp(`${EXIT_MARKER}=(\\d+)`)
@@ -33,10 +38,28 @@ export interface RunRecord {
   message?: string
 }
 
+/** A run waiting for the workspace an armed checkout offers. Kept in memory only, like the arm itself. */
+interface Waiting {
+  key: ReviewKey
+  install: boolean
+  branch: string
+  /** Set once the arm was used to create the workspace; the run waits this long for it. */
+  creatingTimer: unknown
+}
+
+/** A workspace Orca created, as the `workspace.created` event names it. */
+export interface CreatedWorkspace {
+  workspaceId: string
+  workspaceListId?: string
+  path: string
+  branch: string
+}
+
 export interface RunsDeps {
   call: HostCall
   store: StorePort
-  checkout: (key: ReviewKey) => Promise<{ result: CheckoutResult; workspace?: WorkspaceEntry }>
+  checkout: (key: ReviewKey) => Promise<{ result: CheckoutResult; workspace?: WorkspaceEntry; armed?: ArmedBranch }>
+  disarm: (only: ArmIdentity) => void
   branchWorkspace: (key: ReviewKey) => Promise<WorkspaceEntry | null>
   files: (root: string) => RepoFiles
   shell: ShellHost
@@ -51,6 +74,10 @@ export interface Runs {
   stop(key: ReviewKey): Promise<RunStatus>
   show(key: ReviewKey): Promise<{ focused: boolean; message?: string }>
   setInstall(install: boolean): Promise<{ ok: true }>
+  /** The checkout arm changed; a run waiting on a dropped arm stops waiting. */
+  armChanged(current: ArmIdentity | null, taken?: ArmedBranch): void
+  /** Starts the run waiting for a workspace on this branch, if any. */
+  created(workspace: CreatedWorkspace): Promise<void>
   /** Picks up the Install checks of runs a previous worker started. */
   resume(): Promise<void>
   dispose(): void
@@ -90,12 +117,14 @@ export function statusOf(record: RunRecord | undefined): RunStatus {
 }
 
 const refused = (message: string): RunStatus => ({ ...IDLE, message })
+const WAITING: RunStatus = { phase: 'waiting', terminals: 0, installOpen: false }
 
 export function createRuns(deps: RunsDeps): Runs {
   let records: Record<string, RunRecord> | null = null
   const timers = new Map<string, unknown>()
   let queue: Promise<unknown> = Promise.resolve()
   let disposed = false
+  const waiting = new Map<string, Waiting>()
 
   /** Runs one change at a time, so a poll and a Stop never both edit a run. */
   const serial = <T,>(work: () => Promise<T>): Promise<T> => {
@@ -109,6 +138,18 @@ export function createRuns(deps: RunsDeps): Runs {
   const post = (key: ReviewKey, status: RunStatus) => deps.post({ org: key.org, repoId: key.repoId, prId: key.prId, status })
 
   const install = async () => (await deps.store.get<boolean>(INSTALL_KEY)) ?? true
+
+  const unwait = (id: string): Waiting | undefined => {
+    const entry = waiting.get(id)
+    if (entry?.creatingTimer !== undefined) deps.clock.clearTimeout(entry.creatingTimer)
+    waiting.delete(id)
+    return entry
+  }
+
+  const giveUp = (id: string) => {
+    const entry = unwait(id)
+    if (entry) post(entry.key, refused(RUN.notCreated))
+  }
 
   const unpoll = (id: string) => {
     const timer = timers.get(id)
@@ -214,9 +255,20 @@ export function createRuns(deps: RunsDeps): Runs {
     if (await live(id)) return refused(RUN.already)
     const shell = unsupportedShell(deps.shell)
     if (shell) return refused(shell)
-    const { result, workspace } = await deps.checkout(key)
+    const { result, workspace, armed } = await deps.checkout(key)
+    unwait(id)
     if (result.status === 'refused') return refused(result.message)
-    if (result.status === 'armed' || !workspace) return refused(`${result.message} ${RUN.armed}`)
+    if (result.status === 'armed' && armed) {
+      await deps.store.set(INSTALL_KEY, withInstall)
+      waiting.set(id, { key, install: withInstall, branch: armed.branch, creatingTimer: undefined })
+      return WAITING
+    }
+    if (!workspace) return refused(result.message)
+    return startIn(id, key, withInstall, workspace)
+  }
+
+  /** Runs the plan in a workspace already on the pull request's branch. */
+  const startIn = async (id: string, key: ReviewKey, withInstall: boolean, workspace: Pick<WorkspaceEntry, 'id' | 'path'>): Promise<RunStatus> => {
     if (PATH_CONTROL.test(workspace.path)) return refused(RUN.controlCharacter)
     for (const [other, record] of Object.entries(await load())) {
       if (other !== id && record.workspaceId === workspace.id && (await live(other))) return refused(RUN.busy(record.key.prId))
@@ -249,16 +301,22 @@ export function createRuns(deps: RunsDeps): Runs {
       const workspace = await deps.branchWorkspace(key)
       const plan: RunPlan = workspace ? await planFor(deps.files(workspace.path)) : { source: 'none', install: [], run: [], problems: [], note: RUN.noWorkspace }
       const record = await serial(() => reconcile(runId(key)))
-      return { plan, workspace: workspace ? { id: workspace.id, name: workspace.name } : null, status: statusOf(record), install: await install() }
+      const status = waiting.has(runId(key)) ? WAITING : statusOf(record)
+      return { plan, workspace: workspace ? { id: workspace.id, name: workspace.name } : null, status, install: await install() }
     },
     run: input => serial(() => start(input)),
     stop: key =>
       serial(async () => {
         const id = runId(key)
         unpoll(id)
+        const wasWaiting = unwait(id)
+        if (wasWaiting) deps.disarm({ org: key.org, prId: key.prId })
         const all = await load()
         const record = all[id]
-        if (!record) return IDLE
+        if (!record) {
+          if (wasWaiting) post(key, IDLE)
+          return IDLE
+        }
         await closeAll(record)
         delete all[id]
         await save()
@@ -276,6 +334,28 @@ export function createRuns(deps: RunsDeps): Runs {
       await deps.store.set(INSTALL_KEY, value)
       return { ok: true }
     },
+    armChanged(current, taken) {
+      for (const [id, entry] of [...waiting]) {
+        const mine = { org: entry.key.org, prId: entry.key.prId }
+        if (current && sameArm(current, mine)) continue
+        if (taken && sameArm(taken, mine) && taken.branch === entry.branch) {
+          if (entry.creatingTimer === undefined && !disposed) entry.creatingTimer = deps.clock.setTimeout(() => giveUp(id), CREATING_MS)
+          continue
+        }
+        giveUp(id)
+      }
+    },
+    created: workspace =>
+      serial(async () => {
+        const branch = branchName(workspace.branch)
+        const found = [...waiting].find(([, entry]) => entry.branch === branch)
+        if (!found) return
+        const [id, entry] = found
+        unwait(id)
+        const target = { id: workspace.workspaceListId ?? workspace.workspaceId, path: workspace.path }
+        const status = await startIn(id, entry.key, entry.install, target).catch((error: unknown) => refused(RUN.openFailed(messageOf(error))))
+        if (status.phase === 'idle') post(entry.key, status)
+      }),
     resume: () =>
       serial(async () => {
         for (const [id, record] of Object.entries(await load())) if (record.phase === 'installing') poll(id)
@@ -283,6 +363,7 @@ export function createRuns(deps: RunsDeps): Runs {
     dispose() {
       disposed = true
       for (const id of [...timers.keys()]) unpoll(id)
+      for (const id of [...waiting.keys()]) unwait(id)
     }
   }
 }

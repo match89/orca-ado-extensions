@@ -707,7 +707,7 @@ export const RUN_PLAN = {
 
 export const RUN = {
   noWorkspace: 'No workspace is on this branch yet. Run checks it out first.',
-  armed: 'Create the workspace Orca is offering, then press Run again.',
+  notCreated: "The workspace wasn't created, so the run didn't start. Press Run again to retry.",
   already: 'This pull request is already running. Stop it first.',
   busy: (prId: number) => `Pull Request ${prId} is running in this workspace. Stop it first.`,
   fixPlan: 'Fix the problems in .orca/run.md first.',

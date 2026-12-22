@@ -19,7 +19,8 @@ export interface Arm {
 
 export interface ArmWatch {
   scheduler: Pick<Scheduler, 'upsert' | 'remove'>
-  changed(current: ArmIdentity | null): void
+  /** `taken` is the branch a workspace is being created on, when the arm was used rather than dropped. */
+  changed(current: ArmIdentity | null, taken?: ArmedBranch): void
 }
 
 function slugOf(title: string): string {
@@ -108,11 +109,12 @@ export function createArm(now: () => number, watch?: ArmWatch): Arm {
     }
   }
 
-  function change(next: { value: ArmedBranch; until: number } | null): void {
+  function change(next: { value: ArmedBranch; until: number } | null, taken?: ArmedBranch): void {
     armed = next
     watch?.scheduler.remove(EXPIRY_JOB)
     if (next) watch?.scheduler.upsert(expiry)
-    watch?.changed(next && identityOf(next.value))
+    if (taken) watch?.changed(null, taken)
+    else watch?.changed(next && identityOf(next.value))
   }
 
   return {
@@ -124,8 +126,9 @@ export function createArm(now: () => number, watch?: ArmWatch): Arm {
     take() {
       const current = armed
       if (!current) return null
-      change(null)
-      return now() >= current.until ? null : current.value
+      const live = now() < current.until
+      change(null, live ? current.value : undefined)
+      return live ? current.value : null
     },
     disarm(only) {
       if (armed && (only === undefined || sameArm(identityOf(armed.value), only))) change(null)

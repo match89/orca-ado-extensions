@@ -29,7 +29,10 @@ export function unusable(view: RunView | null): boolean {
   return !!view?.workspace && (view.plan.run.length === 0 || view.plan.problems.length > 0)
 }
 
+const WAITING_LINE = "Waiting for the workspace… Create it in Orca's dialog."
+
 export function phaseLine(status: RunStatus, busy: boolean): string | null {
+  if (status.phase === 'waiting') return WAITING_LINE
   if (status.phase === 'installing') return 'Installing…'
   if (status.phase === 'running') return `Running ${status.terminals} terminal${status.terminals === 1 ? '' : 's'}`
   if (status.phase === 'failed') return status.message ?? 'The run failed.'
@@ -38,7 +41,7 @@ export function phaseLine(status: RunStatus, busy: boolean): string | null {
 }
 
 export function runOff(model: RunModel): boolean {
-  return model.busy || model.view === null || model.status.phase === 'installing' || model.status.phase === 'running' || unusable(model.view)
+  return model.busy || model.view === null || model.status.phase === 'waiting' || model.status.phase === 'installing' || model.status.phase === 'running' || unusable(model.view)
 }
 
 function pressable(label: string, onClick: () => void, key: string, off: boolean, className = 'button secondary small'): HTMLButtonElement {
@@ -89,7 +92,7 @@ export function runCard(model: RunModel, handlers: RunHandlers): HTMLElement {
 
   const row = el('div', 'action-row')
   row.append(pressable('Run', handlers.run, 'run-start', runOff(model), 'button small'))
-  if (isLive(status)) row.append(pressable('Stop', handlers.stop, 'run-stop', model.busy))
+  if (isLive(status)) row.append(pressable(status.phase === 'waiting' ? 'Cancel' : 'Stop', handlers.stop, 'run-stop', model.busy))
   if (status.terminals > 0 || status.installOpen) row.append(pressable('Show terminals', handlers.show, 'run-show', false))
 
   const parts: HTMLElement[] = [...planPart(model), check, row]

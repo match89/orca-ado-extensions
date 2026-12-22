@@ -181,3 +181,16 @@ test('disarming with an identity disarms only that arm', () => {
   arm.disarm(PR_ARM)
   assert.deepEqual(changes, [FIRST_ARM, null, PR_ARM, null])
 })
+
+test('a taken arm names its branch to the watcher; an expired one is only dropped', () => {
+  let now = T0
+  const changes: unknown[][] = []
+  const arm = createArm(() => now, { scheduler: createScheduler(fakeClock(T0)), changed: (...args) => changes.push(args) })
+  arm.arm(PR_ARMED)
+  arm.take()
+  assert.deepEqual(changes.at(-1), [null, PR_ARMED])
+  arm.arm(PR_ARMED)
+  now += 10 * MINUTE
+  assert.equal(arm.take(), null)
+  assert.deepEqual(changes.at(-1), [null])
+})

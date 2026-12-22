@@ -11,7 +11,7 @@ import {
   openedCheckout,
   REVIEW_PR_CLOSED
 } from '../messages'
-import type { Arm } from '../workspace/arm'
+import type { Arm, ArmedBranch } from '../workspace/arm'
 import { focusedWorkspace, isLocalWorkspace, listWorkspaces, type HostCall, type WorkspaceEntry } from '../workspace/focused'
 import type { AdoRemote } from '../workspace/remotes'
 import { workspacesOfRepo } from '../workspace/repo-workspaces'
@@ -29,7 +29,7 @@ export async function checkoutPr(deps: CheckoutDeps, key: ReviewKey): Promise<Ch
 }
 
 /** Checks the pull request out as `checkoutPr` does, and names the workspace it opened. */
-export async function checkoutPrAt(deps: CheckoutDeps, key: ReviewKey): Promise<{ result: CheckoutResult; workspace?: WorkspaceEntry }> {
+export async function checkoutPrAt(deps: CheckoutDeps, key: ReviewKey): Promise<{ result: CheckoutResult; workspace?: WorkspaceEntry; armed?: ArmedBranch }> {
   const raw = await deps.pullRequest(key)
   const pr = toPrSummary(raw, key.org)
   if (pr.status !== 'active') return { result: refused(REVIEW_PR_CLOSED) }
@@ -47,9 +47,10 @@ export async function checkoutPrAt(deps: CheckoutDeps, key: ReviewKey): Promise<
   if (workspace.kind !== 'worktree') return { result: refused(CHECKOUT_NEEDS_GIT_PROJECT) }
   if (workspace.id !== focused?.id) await deps.call('workspace.open', { workspaceId: workspace.id })
   const base = `${remote.remote}/${pr.source}`
-  const armedUntil = deps.arm.arm({ org: key.org, branch: pr.source, base, prId: pr.prId })
+  const armed: ArmedBranch = { org: key.org, branch: pr.source, base, prId: pr.prId }
+  const armedUntil = deps.arm.arm(armed)
   const message = `${armedCheckout({ repo: pr.repoName, branch: pr.source, base, prId: pr.prId, target: pr.target })} ${ARM_ANY_PROJECT}`
-  return { result: { status: 'armed', message, armedUntil } }
+  return { result: { status: 'armed', message, armedUntil }, armed }
 }
 
 /** The local workspace already on the pull request's source branch, ranked as Check out ranks them, or null. */

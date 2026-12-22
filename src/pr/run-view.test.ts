@@ -43,6 +43,7 @@ test('the phase line follows the run', () => {
   assert.equal(phaseLine(status({ phase: 'running', terminals: 1 }), false), 'Running 1 terminal')
   assert.equal(phaseLine(status({ phase: 'failed', message: 'Install failed — see the Install terminal.' }), false), 'Install failed — see the Install terminal.')
   assert.equal(phaseLine(status({ message: 'Another run is live.' }), false), 'Another run is live.')
+  assert.equal(phaseLine(status({ phase: 'waiting' }), true), "Waiting for the workspace… Create it in Orca's dialog.")
 })
 
 test('an idle plan lists its steps and offers Run and the Install choice', () =>
@@ -108,4 +109,15 @@ test('a live run offers Stop and Show terminals and blocks Run; a failed one can
     const busy = draw({ busy: true, status: { phase: 'running', terminals: 1, installOpen: false } })
     assert.ok(off(byKey(busy.node, 'run-stop')))
     assert.ok(off(byKey(busy.node, 'run-install')))
+  }))
+
+test('a run waiting for its workspace blocks Run and offers Cancel', () =>
+  withFakeDom(() => {
+    const { node, calls } = draw({ status: { phase: 'waiting', terminals: 0, installOpen: false }, view: viewOf({ workspace: null }) })
+    assert.deepEqual(keysOf(node), ['run-start', 'run-stop'])
+    assert.ok(off(byKey(node, 'run-start')))
+    assert.equal(textOf(byKey(node, 'run-stop')!), 'Cancel')
+    assert.equal(textOf(byKey(node, 'run-phase')!), "Waiting for the workspace… Create it in Orca's dialog.")
+    fire(byKey(node, 'run-stop')!, 'click')
+    assert.deepEqual(calls, ['stop'])
   }))

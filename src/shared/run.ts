@@ -45,9 +45,9 @@ export interface RunStatus {
 
 export const IDLE: RunStatus = { phase: 'idle', terminals: 0, installOpen: false }
 
-/** A run that still has something to stop. */
+/** A run that still has something to stop, or a workspace to wait for. */
 export function isLive(status: RunStatus): boolean {
-  return status.phase === 'installing' || status.phase === 'running' || status.phase === 'failed'
+  return status.phase !== 'idle'
 }
 
 export interface RunView {
