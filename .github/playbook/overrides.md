@@ -47,3 +47,13 @@ orca plugin validate .
 - User docs: `README.md` and `docs/*.md` (one guide per area). Keep them in
   the same plain, user-facing style; update in the same slice.
 - Orca's `ask_user` form shows at most 4 fields at a time.
+- Panel limits (Orca components UI):
+  - A panel renders at most **5,000 nodes**; the PRs tab has a worst-case
+    budget test (`maxNodes` 5000) — run it when adding anything per card.
+  - IconButton labels go through `cutLabel`.
+  - No menu/popover component; `Box` is not pressable.
+  - `Link` centres its text when it wraps — use `Text` for long titles.
+  - `Checkbox` labels are always visible.
+- Worker tests (e.g. `worker/prs/service.test.ts`, `worker/sim/*`) count HTTP
+  calls exactly. A new background read means updating those counts — filter
+  by call kind (e.g. `isThreads`) rather than asserting the extra reads away.
