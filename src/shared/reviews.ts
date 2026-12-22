@@ -39,6 +39,8 @@ export interface ChangedFile {
   path: string
   originalPath: string | null
   kind: ChangeKind
+  /** The file's old and new object ids and its kind, shortened; a viewed tick holds for this revision. */
+  revision?: string
 }
 
 export type ThreadStatus = 'active' | 'pending' | 'fixed' | 'wontFix' | 'closed' | 'byDesign' | 'unknown'

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { createPrMemory, KEEP_MS, MAX_KEPT, memoKey } from './tab-memory'
+import { createPrMemory, fitViewed, KEEP_MS, MAX_KEPT, MAX_MEMO_BYTES, memoKey } from './tab-memory'
 
 const DAY = 24 * 60 * 60_000
 
@@ -54,17 +54,17 @@ test('pr memory: a reopened pull request gets back its section, written once aft
   const key = memoKey('contoso', 4110)
   assert.equal(key, 'prTab:contoso:4110')
   const memory = createPrMemory(store, { now: () => 5, timers: clock.timers })
-  memory.remember(key, { section: 'files' })
-  memory.remember(key, { section: 'comments' })
-  assert.deepEqual(await memory.recall(key), { section: 'comments' }, 'a pending change is recalled before it is written')
+  memory.remember(key, { section: 'files', file: null, viewed: {} })
+  memory.remember(key, { section: 'comments', file: null, viewed: {} })
+  assert.deepEqual(await memory.recall(key), { section: 'comments', file: null, viewed: {} }, 'a pending change is recalled before it is written')
   assert.deepEqual([...clock.pending.values()].map(timer => timer.ms), [400])
   assert.deepEqual(writes, [])
   clock.fire()
   await settle()
   assert.deepEqual(writes, [key])
-  assert.deepEqual(data.get(key), { section: 'comments', at: 5 })
+  assert.deepEqual(data.get(key), { section: 'comments', file: null, viewed: {}, at: 5 })
   const reopened = createPrMemory(store, { now: () => 5, timers: clock.timers })
-  assert.deepEqual(await reopened.recall(key), { section: 'comments' })
+  assert.deepEqual(await reopened.recall(key), { section: 'comments', file: null, viewed: {} })
   assert.equal(await reopened.recall(memoKey('contoso', 4111)), null)
 })
 
@@ -72,7 +72,7 @@ test('pr memory: flush writes now and cancels the pending write', async () => {
   const { store, writes } = storeOf()
   const clock = fakeTimers()
   const memory = createPrMemory(store, { now: () => 5, timers: clock.timers })
-  memory.remember(memoKey('contoso', 1), { section: 'commits' })
+  memory.remember(memoKey('contoso', 1), { section: 'commits', file: null, viewed: {} })
   await memory.flush()
   assert.deepEqual(writes, ['prTab:contoso:1'])
   assert.equal(clock.pending.size, 0)
@@ -87,7 +87,37 @@ test('pr memory: a stored memo that is not a valid one is ignored', async () => 
   })
   const memory = createPrMemory(store, { now: () => 5 })
   for (const id of [1, 2, 3]) assert.equal(await memory.recall(memoKey('contoso', id)), null, String(id))
-  assert.deepEqual(await memory.recall(memoKey('contoso', 4)), { section: 'overview' })
+  assert.deepEqual(await memory.recall(memoKey('contoso', 4)), { section: 'overview', file: null, viewed: {} })
+})
+
+test('pr memory: an older memo with only a section recalls no file and no ticks, and odd ticks are dropped', async () => {
+  const { store } = storeOf({
+    'prTab:contoso:1': { section: 'files', at: 1 },
+    'prTab:contoso:2': { section: 'files', at: 1, file: 7, viewed: { '/a.ts': 'r1', '/b.ts': 2, '/c.ts': null } },
+    'prTab:contoso:3': { section: 'files', at: 1, file: '/a.ts', viewed: ['/a.ts'] }
+  })
+  const memory = createPrMemory(store, { now: () => 5 })
+  assert.deepEqual(await memory.recall(memoKey('contoso', 1)), { section: 'files', file: null, viewed: {} })
+  assert.deepEqual(await memory.recall(memoKey('contoso', 2)), { section: 'files', file: null, viewed: { '/a.ts': 'r1' } })
+  assert.deepEqual(await memory.recall(memoKey('contoso', 3)), { section: 'files', file: '/a.ts', viewed: {} })
+})
+
+test('pr memory: ticks past 64 KB lose the oldest first, and a small set is kept as it is', async () => {
+  const small = { '/a.ts': 'r1' }
+  assert.equal(fitViewed(small), small)
+  const huge: Record<string, string> = {}
+  for (let n = 0; n < 2_000; n += 1) huge[`/src/some/fairly/deep/folder/file-${n}.ts`] = `b10b${n}00000000:c10b${n}00000000:edited`
+  assert.ok(JSON.stringify(huge).length > MAX_MEMO_BYTES)
+  const fitted = fitViewed(huge)
+  const kept = Object.keys(fitted)
+  const bytes = new TextEncoder().encode(JSON.stringify(fitted)).length
+  assert.ok(bytes <= MAX_MEMO_BYTES && bytes > MAX_MEMO_BYTES * 0.95, `${bytes} bytes kept`)
+  assert.deepEqual(kept, Object.keys(huge).slice(-kept.length), 'the newest ticks are kept, in order')
+  const { store, data } = storeOf()
+  const memory = createPrMemory(store, { now: () => 5 })
+  memory.remember(memoKey('contoso', 1), { section: 'files', file: null, viewed: huge })
+  await memory.flush()
+  assert.deepEqual((data.get('prTab:contoso:1') as { viewed: unknown }).viewed, fitted)
 })
 
 test('pr memory: sweep drops old and surplus memos and leaves other keys alone', async () => {

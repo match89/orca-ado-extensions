@@ -154,6 +154,11 @@ class FakeElement implements FakeNode {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
   }
 
+  /** Only tag-name selectors are supported. */
+  querySelector(tag: string): FakeNode | null {
+    return find(this, node => node.tagName === tag) ?? null
+  }
+
   focus(): void {
     if (active) active.activeElement = this
   }

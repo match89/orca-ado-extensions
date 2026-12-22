@@ -250,8 +250,12 @@ async function prGone<T>(read: Promise<T>): Promise<T> {
   }
 }
 
-function changedFile({ path, originalPath, kind }: FileFacts): ChangedFile {
-  return { path, originalPath, kind }
+const REVISION_CHARS = 12
+
+/** Changes when a push changes the file, so a viewed tick resets only for files that changed. */
+function changedFile({ path, originalPath, kind, objectId, originalObjectId }: FileFacts): ChangedFile {
+  const short = (id: string | null) => (id ?? '').slice(0, REVISION_CHARS)
+  return { path, originalPath, kind, revision: `${short(originalObjectId)}:${short(objectId)}:${kind}` }
 }
 
 function lineCount(blob: SideText | null): LineCount {

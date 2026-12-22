@@ -122,11 +122,11 @@ test('open reads the PR, iteration, changes and threads in four calls', async ()
   )
   assert.equal(review.myVote, 0)
   assert.deepEqual(review.files, [
-    { path: REDIRECT, originalPath: null, kind: 'edited' },
-    { path: REDIRECT_TEST, originalPath: null, kind: 'added' },
-    { path: LEGACY, originalPath: null, kind: 'deleted' },
-    { path: AUTH_DOC, originalPath: LOGIN_DOC, kind: 'renamed' },
-    { path: LOCK, originalPath: null, kind: 'added' }
+    { path: REDIRECT, originalPath: null, kind: 'edited', revision: 'b10b00010000:b10b00010000:edited' },
+    { path: REDIRECT_TEST, originalPath: null, kind: 'added', revision: ':b10b00020000:added' },
+    { path: LEGACY, originalPath: null, kind: 'deleted', revision: 'b10b00030000::deleted' },
+    { path: AUTH_DOC, originalPath: LOGIN_DOC, kind: 'renamed', revision: 'b10b00040000:b10b00040000:renamed' },
+    { path: LOCK, originalPath: null, kind: 'added', revision: ':b10b00050000:added' }
   ])
   assert.equal(review.moreFiles, false)
   assert.deepEqual(review.threads.map(thread => thread.id), [101, 103, 102])
@@ -135,6 +135,17 @@ test('open reads the PR, iteration, changes and threads in four calls', async ()
 
   ado.review.pr!.description = undefined
   assert.equal((await reviews.open(KEY)).description, '')
+})
+
+test('a push that changes one file changes only that file\'s revision', async () => {
+  const before = (await harness().reviews.open(KEY)).files
+  const pushed = harness()
+  const changes = fixture<{ changeEntries: Record<string, any>[] }>('pr-changes-4110')
+  changes.changeEntries.find(entry => entry.item.path === REDIRECT)!.item.objectId = 'c0ffee01000000000000000000000000000000a3'
+  pushed.ado.on(isChanges, () => json(200, changes))
+  const after = (await pushed.reviews.open(KEY)).files
+  const changed = after.filter((file, index) => file.revision !== before[index].revision).map(file => [file.path, file.revision])
+  assert.deepEqual(changed, [[REDIRECT, 'b10b00010000:c0ffee010000:edited']])
 })
 
 test('diff reads each side once and reuses it', async () => {

@@ -3,6 +3,10 @@ export type Section = 'overview' | 'files' | 'comments' | 'commits'
 /** What a pull request tab showed, kept per pull request so it opens the same way again. */
 export interface PrMemo {
   section: Section
+  /** The file open in Files. */
+  file: string | null
+  /** Viewed files, each with the revision it was viewed at. */
+  viewed: Record<string, string>
 }
 
 interface Stored extends PrMemo {
@@ -20,6 +24,7 @@ const PREFIX = 'prTab:'
 export const MAX_KEPT = 100
 export const KEEP_MS = 60 * 24 * 60 * 60_000
 const WRITE_AFTER_MS = 400
+export const MAX_MEMO_BYTES = 64 * 1024
 
 export const memoKey = (org: string, prId: number): string => `${PREFIX}${org}:${prId}`
 
@@ -52,10 +57,11 @@ export function createPrMemory(store: MemoStore, deps: { now: () => number; time
   return {
     async recall(key) {
       const memo = pending.get(key) ?? (await store.get(key).catch(() => null))
-      return isStored(memo) ? { section: memo.section } : null
+      if (!isStored(memo)) return null
+      return { section: memo.section, file: typeof memo.file === 'string' ? memo.file : null, viewed: viewedOf(memo.viewed) }
     },
     remember(key, memo) {
-      pending.set(key, { ...memo, at: deps.now() })
+      pending.set(key, { ...memo, viewed: fitViewed(memo.viewed), at: deps.now() })
       if (timer === null) timer = timers.setTimeout(() => void flush(), WRITE_AFTER_MS)
     },
     flush,
@@ -70,4 +76,21 @@ export function createPrMemory(store: MemoStore, deps: { now: () => number; time
       await Promise.all(dropped.map(({ key }) => store.delete(key).catch(() => {})))
     }
   }
+}
+
+function viewedOf(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+}
+
+/** Keeps the newest ticks that fit in 64 KB; a pull request with more files loses its oldest ticks. */
+export function fitViewed(viewed: Record<string, string>): Record<string, string> {
+  const entries = Object.entries(viewed)
+  let bytes = 2
+  let kept = entries.length
+  const sizes = entries.map(([path, revision]) => new TextEncoder().encode(JSON.stringify(path) + JSON.stringify(revision)).length + 2)
+  for (const size of sizes) bytes += size
+  let first = 0
+  while (bytes > MAX_MEMO_BYTES && first < kept) bytes -= sizes[first++]
+  return first === 0 ? viewed : Object.fromEntries(entries.slice(first))
 }
