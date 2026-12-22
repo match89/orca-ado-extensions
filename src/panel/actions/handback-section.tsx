@@ -10,19 +10,15 @@ import {
   unreadableTitle,
   waitingLine
 } from '../../shared/action-flow'
-import type { ActionSource } from '../../shared/actions'
 import { SUMMARY_INDEX, type Handback, type HandbackResult, type HandbackTarget, type PrTarget, type ReviewDraft } from '../../shared/handback'
+import { editsOf, publishCount, publishParts, publishTooLong, type FilesEdit, type HandbackEdit as Edit, type ReviewEdit } from '../../shared/handback-edits'
 import { OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
-import { MAX_REVIEW_COMMENT, VOTE_BUTTON, type VoteChoice } from '../../shared/reviews'
+import { VOTE_BUTTON, type VoteChoice } from '../../shared/reviews'
 import type { ActionFilesDraft, ProjectTarget } from '../../shared/setup'
 import { LONG_WAIT, messageOf } from '../state'
 import { slotKeyOf } from './slot-key'
 
 type Listing = { status: 'loading' } | { status: 'ready'; list: Handback[] } | { status: 'failed'; message: string }
-
-interface ReviewEdit { kind: 'review'; hash: string; summaryOn: boolean; summary: string; on: boolean[]; texts: string[] }
-interface FilesEdit { kind: 'files'; hash: string; files: { name: string; source: ActionSource; text: string }[] }
-type Edit = ReviewEdit | FilesEdit
 
 interface Notice { tone: 'success' | 'warning' | 'danger'; text: string; url?: string }
 
@@ -82,30 +78,6 @@ async function reload(target: HandbackTarget): Promise<void> {
   patch(key, slot => ({ listing, edits: listing.status === 'ready' ? editsOf(listing.list, slot.edits) : slot.edits }))
 }
 
-// What the user typed survives a reload while the draft itself is unchanged.
-function editsOf(list: Handback[], kept: Record<string, Edit>): Record<string, Edit> {
-  const edits: Record<string, Edit> = {}
-  for (const handback of list) {
-    if (handback.state.status !== 'ready') continue
-    const { hash, draft, posted } = handback.state
-    const before = kept[handback.id]
-    if (before?.hash === hash) edits[handback.id] = before
-    else if (draft.kind === 'reviewComments') {
-      edits[handback.id] = {
-        kind: 'review',
-        hash,
-        summaryOn: false,
-        summary: draft.summary ?? '',
-        on: draft.comments.map((_, index) => !posted.includes(index)),
-        texts: draft.comments.map(comment => comment.text)
-      }
-    } else if (draft.kind === 'actionFiles') {
-      edits[handback.id] = { kind: 'files', hash, files: draft.files.map(({ name, source, text }) => ({ name, source, text })) }
-    }
-  }
-  return edits
-}
-
 function edit<E extends Edit>(key: string, id: string, change: (current: E) => E): void {
   patch(key, slot => {
     const current = slot.edits[id] as E | undefined
@@ -139,19 +111,8 @@ function dismiss(target: HandbackTarget, id: string): Promise<void> {
 
 function publish(target: PrTarget, handback: Handback, edited: ReviewEdit, after: (() => void) | undefined): Promise<void> {
   const posted = handback.state.status === 'ready' ? handback.state.posted : []
-  const summaryOn = edited.summaryOn || posted.includes(SUMMARY_INDEX)
   return act(target, async () => {
-    const result = await plugin.request(
-      'actions.publishReview',
-      {
-        target,
-        id: handback.id,
-        hash: edited.hash,
-        summary: summaryOn ? edited.summary : null,
-        comments: edited.texts.flatMap((text, index) => (edited.on[index] || posted.includes(index) ? [{ index, text }] : []))
-      },
-      LONG_WAIT
-    )
+    const result = await plugin.request('actions.publishReview', { target, id: handback.id, hash: edited.hash, ...publishParts(edited, posted) }, LONG_WAIT)
     if (result.status !== 'refused') after?.()
     return result
   })
@@ -188,8 +149,8 @@ function ReviewCard({ target, handback, draft, edited, off, onVote, onPublished 
   const posted = handback.state.status === 'ready' ? handback.state.posted : []
   const change = (next: (current: ReviewEdit) => ReviewEdit) => edit<ReviewEdit>(key, handback.id, next)
   const summaryPosted = posted.includes(SUMMARY_INDEX)
-  const count = (edited.summaryOn && !summaryPosted ? 1 : 0) + edited.on.filter((on, index) => on && !posted.includes(index)).length
-  const tooLong = (edited.summaryOn && edited.summary.length > MAX_REVIEW_COMMENT) || edited.texts.some((text, index) => edited.on[index] && text.length > MAX_REVIEW_COMMENT)
+  const count = publishCount(edited, posted)
+  const tooLong = publishTooLong(edited)
   return (
     <Callout tone="accent" title={reviewTitle(handback.actionTitle)}>
       <Stack gap="sm">

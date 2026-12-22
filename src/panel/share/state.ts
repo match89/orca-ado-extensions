@@ -1,11 +1,14 @@
 import { atom, plugin, read, set, update } from 'orca'
 import { messageOf } from '../../shared/messages'
-import { MAX_SHARE_ITEMS, MAX_SHARE_PEOPLE } from '../../shared/share/limits'
+import { MAX_SHARE_ITEMS } from '../../shared/share/limits'
+import { destinationsOf, everyoneChosen, LINK_KINDS, NO_CHOICES, rememberedChoices, type Choices, type LinkKind } from '../../shared/share/plan'
 import { buildMessage } from '../../shared/share/message'
-import type { Channel, Person, ShareDestination, ShareItem, ShareKind, ShareMessage, SharePrefsView, ShareResult } from '../../shared/share/types'
+import type { Channel, ShareDestination, ShareItem, ShareKind, ShareMessage, SharePrefsView, ShareResult } from '../../shared/share/types'
 import type { Identity } from '../../shared/types'
 import { currentOrg, linkState, orgs } from '../state'
 import { forgetSearches } from './people-search'
+
+export { LINK_KINDS, type Choices, type LinkKind }
 
 export interface ComposerItem {
   key: string
@@ -30,17 +33,6 @@ export interface ComposerInput {
   vars: readonly string[]
 }
 
-export interface Choices {
-  copy: boolean
-  channels: string[]
-  chat: boolean
-  chatPeople: Person[]
-  email: boolean
-  emailPeople: Person[]
-  reviewers: boolean
-  reviewerPeople: Person[]
-}
-
 export interface Plan {
   message: ShareMessage
   warning?: string
@@ -49,10 +41,6 @@ export interface Plan {
   tooMany: boolean
   ready: boolean
 }
-
-export type LinkKind = 'chat' | 'email'
-
-export const LINK_KINDS: readonly LinkKind[] = ['chat', 'email']
 
 export interface LinkResult {
   ok: boolean
@@ -68,7 +56,6 @@ type ShareView = 'none' | 'composer' | 'channels'
 type Load<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status: 'failed'; message: string }
 
 const MAX_CHANNELS_SHOWN = 20
-const NO_CHOICES: Choices = { copy: false, channels: [], chat: false, chatPeople: [], email: false, emailPeople: [], reviewers: false, reviewerPeople: [] }
 
 const view = atom<ShareView>('none')
 const viewHost = atom<ShareHost | null>(null)
@@ -159,7 +146,7 @@ async function loadPrefs(input: ComposerInput, run: number): Promise<void> {
     const value = await plugin.request('share.prefs', { org: input.org, kind: input.kind })
     if (run !== opened) return
     set(channelList, value.channels)
-    set(choices, remembered(value, input))
+    set(choices, rememberedChoices(value, input))
     set(chatHint, !read(chatHintShown))
     set(chatHintShown, true)
     set(prefs, { status: 'ready', value })
@@ -173,39 +160,6 @@ export function retryPrefs(): void {
   if (input) void loadPrefs(input, opened)
 }
 
-const identityOf = ({ id, displayName, uniqueName, kind }: Identity): Identity => ({ id, displayName, uniqueName, kind })
-
-function remembered(stored: SharePrefsView, input: ComposerInput): Choices {
-  const next: Choices = { ...NO_CHOICES }
-  for (const destination of stored.prefs.destinations) {
-    switch (destination.kind) {
-      case 'copy':
-        next.copy = true
-        break
-      case 'channel':
-        if (stored.channels.some(channel => channel.id === destination.id)) next.channels = [...next.channels, destination.id]
-        break
-      case 'chat':
-        next.chat = true
-        next.chatPeople = destination.people.slice(0, MAX_SHARE_PEOPLE).map(person => ({ ...identityOf(person), required: false }))
-        break
-      case 'email':
-        if (!input.email) break
-        next.email = true
-        next.emailPeople = destination.people.slice(0, MAX_SHARE_PEOPLE).map(person => ({ ...identityOf(person), required: false }))
-        break
-      case 'reviewers':
-        if (!input.reviewers) break
-        next.reviewers = true
-        next.reviewerPeople = destination.people.slice(0, MAX_SHARE_PEOPLE).map(person => ({ ...identityOf(person), required: person.required }))
-        break
-      default:
-        destination satisfies never
-    }
-  }
-  return next
-}
-
 export const choose = (patch: Partial<Choices>): void => update(choices, current => ({ ...current, ...patch }))
 
 const toggled = (list: string[], value: string, on: boolean): string[] => [...list.filter(other => other !== value), ...(on ? [value] : [])]
@@ -215,21 +169,6 @@ export const chooseChannel = (id: string, on: boolean): void => update(choices, 
 export const checkItem = (key: string, on: boolean): void => update(checked, keys => toggled(keys, key, on))
 
 export const setIntro = (text: string): void => set(intro, text)
-
-function destinationsOf(input: ComposerInput, chosen: Choices): ShareDestination[] {
-  return [
-    ...(chosen.copy ? [{ kind: 'copy' as const }] : []),
-    ...shownChannels()
-      .filter(channel => chosen.channels.includes(channel.id))
-      .map(channel => ({ kind: 'channel' as const, id: channel.id })),
-    ...(chosen.chat ? [{ kind: 'chat' as const, people: chosen.chatPeople.map(identityOf) }] : []),
-    ...(input.email && chosen.email ? [{ kind: 'email' as const, people: chosen.emailPeople.map(identityOf) }] : []),
-    ...(input.reviewers && chosen.reviewers ? [{ kind: 'reviewers' as const, people: chosen.reviewerPeople }] : [])
-  ]
-}
-
-const everyoneChosen = (destinations: ShareDestination[]): boolean =>
-  destinations.every(destination => destination.kind === 'copy' || destination.kind === 'channel' || destination.people.length > 0)
 
 export function sharePlan(): Plan | null {
   const input = read(composer)
@@ -244,7 +183,7 @@ export function sharePlan(): Plan | null {
     intro: read(intro),
     items: items.map(item => item.item)
   })
-  const destinations = destinationsOf(input, read(choices))
+  const destinations = destinationsOf(read(choices), shownChannels(), input)
   const tooMany = items.length > MAX_SHARE_ITEMS
   const ready = items.length > 0 && !tooMany && destinations.length > 0 && everyoneChosen(destinations)
   return { ...built, keys: items.map(item => item.key), destinations, tooMany, ready }

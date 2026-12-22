@@ -1,51 +1,29 @@
 import { atom, plugin, read, set, shell, update } from 'orca'
 import { messageOf, OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
-import { mailtoUrl } from '../../shared/share/email'
-import { toPlain } from '../../shared/share/message'
-import { teamsChatUrl } from '../../shared/share/teams'
+import { LINK_TEXTS, linkUrls } from '../../shared/share/plan'
 import type { ShareResult } from '../../shared/share/types'
-import type { Identity } from '../../shared/types'
 import { LONG_WAIT } from '../state'
-import { composer, currentRun, intro, LINK_KINDS, linkOpening, links, prefs, sent, sharePlan, type LinkKind, type LinkResult, type Links, type Plan } from './state'
-
-type LinkUrls = Partial<Record<LinkKind, string | null>>
-
-const TEXTS: Record<LinkKind, { opened: string; notOpened: string; tooLong: string }> = {
-  chat: { opened: 'Opened a Teams chat.', notOpened: "Teams chat wasn't opened.", tooLong: 'Too long for a Teams chat link. Use Copy instead.' },
-  email: { opened: 'Opened an email draft.', notOpened: "The email draft wasn't opened.", tooLong: 'Too long for an email link. Use Copy instead.' }
-}
+import { composer, currentRun, intro, LINK_KINDS, linkOpening, links, prefs, sent, sharePlan, type LinkKind, type LinkResult, type Links } from './state'
 
 export const sending = atom(false)
 
-const notOpened = (kind: LinkKind, url: string, reason?: string): LinkResult => ({ ok: false, text: TEXTS[kind].notOpened, retry: url, ...(reason ? { reason } : {}) })
+const notOpened = (kind: LinkKind, url: string, reason?: string): LinkResult => ({ ok: false, text: LINK_TEXTS[kind].notOpened, retry: url, ...(reason ? { reason } : {}) })
 
 function openLink(kind: LinkKind, url: string): Promise<LinkResult> {
   return shell.openExternal(url).then(
-    result => (result.opened ? { ok: true, text: TEXTS[kind].opened } : notOpened(kind, url, result.reason === 'consent-unavailable' ? OPEN_LINK_UNAVAILABLE : undefined)),
+    result => (result.opened ? { ok: true, text: LINK_TEXTS[kind].opened } : notOpened(kind, url, result.reason === 'consent-unavailable' ? OPEN_LINK_UNAVAILABLE : undefined)),
     error => notOpened(kind, url, messageOf(error))
   )
 }
 
-const uniqueNames = (people: Identity[]): string[] => people.map(person => person.uniqueName).filter(name => name !== '')
-
-function linkUrls(plan: Plan, subject: string, tenantId: string | null): LinkUrls {
-  const body = toPlain(plan.message)
-  const urls: LinkUrls = {}
-  for (const destination of plan.destinations) {
-    if (destination.kind === 'chat') urls.chat = teamsChatUrl({ users: uniqueNames(destination.people), text: body, tenantId })
-    if (destination.kind === 'email') urls.email = mailtoUrl({ to: uniqueNames(destination.people), subject, body })
-  }
-  return urls
-}
-
-function startLinks(urls: LinkUrls): { held: Links; opening: Promise<Links> | null } {
+function startLinks(urls: Partial<Record<LinkKind, string | null>>): { held: Links; opening: Promise<Links> | null } {
   const held: Links = {}
   let opening: Promise<Links> | null = null
   let turn = true
   for (const kind of LINK_KINDS) {
     const url = urls[kind]
     if (url === undefined) continue
-    if (url === null) held[kind] = { ok: false, text: TEXTS[kind].tooLong }
+    if (url === null) held[kind] = { ok: false, text: LINK_TEXTS[kind].tooLong }
     else if (turn) {
       opening = openLink(kind, url).then(result => ({ [kind]: result }))
       turn = false
@@ -59,7 +37,7 @@ export function share(): void {
   const loaded = read(prefs)
   const plan = sharePlan()
   if (!input || loaded.status !== 'ready' || !plan?.ready || read(sending)) return
-  const { held, opening } = startLinks(linkUrls(plan, input.subject, loaded.value.tenantId))
+  const { held, opening } = startLinks(linkUrls(plan.destinations, plan.message, input.subject, loaded.value.tenantId))
   const request = plugin.request(
     'share.send',
     { org: input.org, kind: input.kind, keys: plan.keys, intro: read(intro), destinations: plan.destinations },

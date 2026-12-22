@@ -19,6 +19,7 @@ export interface ActionsHandlers {
   autoComplete(): void
   checkout(): void
   cancelCheckout(): void
+  share(): void
 }
 
 const VOTES: readonly { choice: VoteChoice; label: string; value: number }[] = [
@@ -98,6 +99,10 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
     checkout.append(document.createTextNode(checking ? 'Checking out…' : 'Check out in Orca'))
     more.append(checkout)
   }
+  const share = button('Share…', handlers.share, 'button secondary small')
+  share.dataset.key = 'share'
+  share.title = 'Send this pull request to a Teams chat or channel, or add reviewers'
+  more.append(share)
   bar.append(more)
   return bar
 }

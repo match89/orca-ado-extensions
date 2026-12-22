@@ -2,13 +2,20 @@ import type { EditorDocument } from 'orca/frame'
 import { sameArm } from '../shared/work'
 import { messageOf, OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import type { ChangedFile, DiffFocus, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, ReviewThread, VoteChoice } from '../shared/reviews'
-import { actionsBar, type ActionKind } from './actions-bar'
+import { actionHandlersOf, createItemActions, type ItemActions } from '../board/item-actions'
+import { itemRequests } from '../board/item-requests'
+import type { PrTarget, PublishReviewInput } from '../shared/handback'
+import { LONG_WAIT as ACTION_WAIT } from '../shared/start-flow'
+import { actionsBar, votesOff, type ActionKind } from './actions-bar'
+import { actionsCard } from './actions-view'
+import { agentReviewCard, createPrHandback, type HandbackHandlers, type PrHandback, type ReviewChange } from './handback-view'
 import { checksCard, checksChip, commitsSection, workItemsCard, type ContextHandlers, type Loaded } from './context-view'
 import { createFilesView, DEFAULT_CONTEXT, orderedFiles, type DiffMode, type DiffState } from './files-view'
 import { keyAction } from './keys'
 import { parsePrRef } from './ref'
 import { createPrMemory, memoKey, type PrMemo, type Section } from './tab-memory'
 import { foldersOf } from './tree'
+import { createShareSheet } from './share-sheet'
 import { commentsSection, composer, GENERAL_SLOT, keepingFocus, lineSlot, threadSlot, type CommentTarget, type ThreadHandlers } from './threads-view'
 import { bannerNode, card, el, header, overview, sectionBar, type Tone } from './view'
 import { isViewed, toggleViewed } from './viewed'
@@ -50,6 +57,9 @@ interface State {
   resolvedOpen: boolean | null
   /** Work items whose details the user unfolded. */
   openItems: Set<number>
+  /** The custom actions and the Agent review drafts; each keeps its own state across repaints. */
+  actions?: ItemActions
+  handback?: PrHandback
 }
 
 const READ_FAILED = "Couldn't read this pull request file."
@@ -124,7 +134,19 @@ let loads = 0
 let bannerTimer: ReturnType<typeof setTimeout> | null = null
 let armTimer: ReturnType<typeof setTimeout> | null = null
 
+const shareSheet = createShareSheet({
+  prefs: org => orca.plugin.request('share.prefs', { org, kind: 'pr' }),
+  people: (org, query, groups) => orca.plugin.request('share.people', { org, query, groups }),
+  send: request => orca.plugin.request('share.send', request, LONG_WAIT),
+  openExternal: url => (orca.shell ? orca.shell.openExternal(url) : Promise.resolve({ opened: false })),
+  openUrl: url => openUrl(url)
+})
+
 const actionHandlers = {
+  share: () => {
+    const current = state
+    if (current?.review) shareSheet.open(current.ref.org, current.review)
+  },
   vote: (choice: VoteChoice) => {
     const current = state
     if (!current) return
@@ -268,7 +290,38 @@ function sectionBody(review: PrReview, section: Exclude<Section, 'files'>): HTML
   }
   const context = current?.context ?? { status: 'loading' }
   const parts = contextHandlers(() => current && retryContext(current, review))
-  return overview(review, url => openUrl(url), [workItemsCard(context, parts), card('Add a comment', composer(GENERAL_SLOT, 'Comment on the pull request…', {}, handlers))], [checksCard(context, parts)])
+  const agent = current?.handback ? agentReviewCard(current.handback.state(), handbackHandlers, votesOff(review)) : null
+  const actions = current?.actions ? actionsCard(current.actions.state(), customActionHandlers) : null
+  const extra = [agent, actions, workItemsCard(context, parts), card('Add a comment', composer(GENERAL_SLOT, 'Comment on the pull request…', {}, handlers))]
+  return overview(review, url => openUrl(url), extra.filter(node => node !== null), [checksCard(context, parts)])
+}
+
+const customActionHandlers = actionHandlersOf(() => state?.actions ?? null)
+
+const handbackHandlers: HandbackHandlers = {
+  reload: () => void state?.handback?.reload(),
+  edit: (id: string, change: ReviewChange) => state?.handback?.edit(id, change),
+  publish: (id: string) => void state?.handback?.publish(id),
+  dismiss: (id: string) => void state?.handback?.dismiss(id),
+  vote: (choice: VoteChoice) => (choice === 'reject' ? actionHandlers.askReject() : actionHandlers.vote(choice)),
+  open: (url: string) => openUrl(url)
+}
+
+/** Custom actions and Agent review drafts for the tab's pull request; a run may hand a draft back. */
+function attachActions(next: State): void {
+  const { org, projectId, repoId, prId } = next.ref
+  const target: PrTarget = { kind: 'pullRequest', org, projectId, repoId, prId }
+  const requests = { ...itemRequests(), publishReview: (input: PublishReviewInput) => orca.plugin.request('actions.publishReview', input, ACTION_WAIT) }
+  const changed = () => {
+    if (state === next) paint()
+  }
+  const published = () => {
+    if (state === next) void load()
+  }
+  next.handback = createPrHandback({ target, requests, changed, published })
+  next.actions = createItemActions({ requests, changed, ran: () => void next.handback?.reload() })
+  next.actions.follow(target)
+  void next.handback.reload()
 }
 
 function contextHandlers(retry: () => void): ContextHandlers {
@@ -607,10 +660,14 @@ async function load(): Promise<void> {
 }
 
 function openRef(ref: ReviewKey): void {
+  state?.actions?.dispose()
+  state?.handback?.dispose()
   const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set() }
   state = next
+  shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)
   armTimer = null
+  attachActions(next)
   diffs.clear()
   diffFailures.clear()
   diffsLoading.clear()
@@ -647,6 +704,13 @@ function applyTheme(colorScheme: 'light' | 'dark'): void {
 }
 
 function onKey(event: KeyboardEvent): void {
+  if (shareSheet.isOpen()) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      shareSheet.close()
+    }
+    return
+  }
   const target = event.target as HTMLElement | null
   const typing = target?.closest?.('input, textarea, select, [contenteditable="true"]') != null
   const action = keyAction({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, typing })
@@ -673,6 +737,7 @@ function onKey(event: KeyboardEvent): void {
 async function start(): Promise<void> {
   applyTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light')
   orca.on('theme', theme => applyTheme(theme.colorScheme))
+  orca.plugin.on('actions.handbackChanged', target => state?.handback?.changed(target))
   orca.plugin.on('workspace.armChanged', arm => {
     const current = state
     if (!current?.armed || sameArm(arm, { org: current.ref.org, prId: current.ref.prId })) return
@@ -683,6 +748,7 @@ async function start(): Promise<void> {
   })
   window.addEventListener('pagehide', () => void memory.flush())
   document.addEventListener('keydown', onKey)
+  document.body.append(shareSheet.node)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') void memory.flush()
     const current = state
