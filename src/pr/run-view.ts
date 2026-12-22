@@ -38,7 +38,7 @@ export function phaseLine(status: RunStatus, busy: boolean): string | null {
 }
 
 export function runOff(model: RunModel): boolean {
-  return model.busy || model.status.phase === 'installing' || model.status.phase === 'running' || unusable(model.view)
+  return model.busy || model.view === null || model.status.phase === 'installing' || model.status.phase === 'running' || unusable(model.view)
 }
 
 function pressable(label: string, onClick: () => void, key: string, off: boolean, className = 'button secondary small'): HTMLButtonElement {
@@ -79,7 +79,8 @@ export function runCard(model: RunModel, handlers: RunHandlers): HTMLElement {
   box.type = 'checkbox'
   box.dataset.key = 'run-install'
   box.checked = model.install
-  if (model.busy) box.setAttribute('aria-disabled', 'true')
+  // Before the plan loads, the saved Install choice isn't known yet.
+  if (model.busy || !model.view) box.setAttribute('aria-disabled', 'true')
   box.addEventListener('change', () => {
     if (box.getAttribute('aria-disabled') === 'true') box.checked = model.install
     else handlers.install(box.checked)

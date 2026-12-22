@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { assert, test } from 'orca/testing'
 import type { RunChange } from '../../src/shared/run'
 import type { CheckoutResult, ReviewKey } from '../../src/shared/reviews'
@@ -107,11 +108,20 @@ test('commands quote the folder, chain the installs and end in an exit marker', 
   assert.equal(shellQuote("it's"), `'it'\\''s'`)
   assert.equal(
     installCommand('/r', [{ folder: '.', command: 'npm ci' }, { folder: 'api', command: 'mvn install' }]),
-    `cd '/r' && npm ci && cd '/r/api' && mvn install; echo "__ORCA_RUN_INSTALL_EXIT=$?"`
+    `(cd '/r' &&\nnpm ci\n) &&\n(cd '/r/api' &&\nmvn install\n)\necho "__ORCA_RUN_INSTALL_EXIT=$?"`
   )
-  assert.deepEqual(runTerminal('/r', { name: 'Web', folder: 'web', command: 'npm start' }, 7), { title: 'Web · PR 7', command: `cd '/r/web' && npm start` })
+  assert.deepEqual(runTerminal('/r', { name: 'Web', folder: 'web', command: 'npm start' }, 7), { title: 'Web · PR 7', command: `cd '/r/web' && (\nnpm start\n)` })
   assert.equal(installExit(['$ npm ci; echo "__ORCA_RUN_INSTALL_EXIT=$?"', 'added 3 packages']), null, 'the typed command is not the marker')
   assert.equal(installExit(['__ORCA_RUN_INSTALL_EXIT=1', 'again', '__ORCA_RUN_INSTALL_EXIT=0']), 0)
+})
+
+test('a step\'s own ;, & or # can\'t hide a failure or the marker from a real shell', () => {
+  const marker = (steps: { folder: string; command: string }[]) =>
+    installExit(execFileSync('bash', ['-c', installCommand('/', steps)], { encoding: 'utf8' }).split('\n'))
+  assert.equal(marker([{ folder: '.', command: 'true # uses the lockfile' }]), 0)
+  assert.equal(marker([{ folder: '.', command: 'false; true' }, { folder: '.', command: 'true' }]), 0, 'a step answers with its last command, as typed')
+  assert.equal(marker([{ folder: '.', command: 'true' }, { folder: '.', command: 'false # broken' }, { folder: '.', command: 'true' }]), 1)
+  assert.equal(marker([{ folder: 'no-such-folder', command: 'true' }]), 1)
 })
 
 test('Run installs in one terminal, waits for its marker, then opens a terminal per Run step', async () => {
@@ -119,7 +129,7 @@ test('Run installs in one terminal, waits for its marker, then opens a terminal 
   const status = await runs.run({ ...KEY, install: true })
   assert.deepEqual(status, { phase: 'installing', terminals: 0, installOpen: true })
   assert.deepEqual(of('terminal.create'), [
-    { workspaceId: 'ws-1', title: 'Install · PR 4110', command: `cd '/repos/it'\\''s/web' && npm ci && cd '/repos/it'\\''s/api' && mvn -q install; echo "__ORCA_RUN_INSTALL_EXIT=$?"` }
+    { workspaceId: 'ws-1', title: 'Install · PR 4110', command: `(cd '/repos/it'\\''s/web' &&\nnpm ci\n) &&\n(cd '/repos/it'\\''s/api' &&\nmvn -q install\n)\necho "__ORCA_RUN_INSTALL_EXIT=$?"` }
   ])
   setLines(['added 3 packages'])
   await time.advance(POLL_MS)
@@ -128,8 +138,8 @@ test('Run installs in one terminal, waits for its marker, then opens a terminal 
   setLines(['done', '__ORCA_RUN_INSTALL_EXIT=0'])
   await time.advance(POLL_MS)
   assert.deepEqual(of('terminal.create').slice(1), [
-    { workspaceId: 'ws-1', title: 'Api · PR 4110', command: `cd '/repos/it'\\''s/api' && mvn spring-boot:run` },
-    { workspaceId: 'ws-1', title: 'Web · PR 4110', command: `cd '/repos/it'\\''s/web' && npm start` }
+    { workspaceId: 'ws-1', title: 'Api · PR 4110', command: `cd '/repos/it'\\''s/api' && (\nmvn spring-boot:run\n)` },
+    { workspaceId: 'ws-1', title: 'Web · PR 4110', command: `cd '/repos/it'\\''s/web' && (\nnpm start\n)` }
   ])
   assert.deepEqual(posts.map(post => [post.prId, post.status.phase, post.status.terminals]), [[4110, 'installing', 0], [4110, 'running', 2]])
   assert.equal(time.pending(), 0, 'polling stopped')
@@ -202,6 +212,16 @@ test('a restarted worker can still stop a run, and terminals Orca no longer list
   assert.deepEqual((await again.view(KEY)).status, { phase: 'running', terminals: 1, installOpen: false })
   assert.deepEqual(await again.stop(KEY), { phase: 'idle', terminals: 0, installOpen: false })
   assert.deepEqual(first.of('terminal.close'), [{ terminalId: 't2' }])
+
+  const flaky = desk()
+  await flaky.runs.run({ ...KEY, install: false })
+  const call = flaky.deps.call
+  const failing = createRuns({ ...flaky.deps, call: async (method, params: any) => {
+    if (method === 'terminal.list') throw new Error('timeout')
+    return call(method, params)
+  } })
+  assert.equal((await failing.view(KEY)).status.terminals, 2, 'a failed list keeps the run')
+  assert.equal(Object.keys(flaky.store.data.prRuns as object).length, 1)
 
   const gone = desk()
   await gone.runs.run({ ...KEY, install: false })

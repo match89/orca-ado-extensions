@@ -62,6 +62,20 @@ test('an idle plan lists its steps and offers Run and the Install choice', () =>
     assert.deepEqual(calls, ['run', 'install false'])
   }))
 
+test('before the plan loads, Run and the Install choice stay off', () =>
+  withFakeDom(() => {
+    const { node, calls } = draw({ view: null })
+    assert.ok(textOf(node).includes('Reading how this pull request runs…'))
+    assert.ok(off(byKey(node, 'run-start')))
+    fire(byKey(node, 'run-start')!, 'click')
+    const box = byKey(node, 'run-install')!
+    assert.ok(off(box))
+    box.checked = false
+    fire(box, 'change')
+    assert.equal(box.checked, true)
+    assert.deepEqual(calls, [])
+  }))
+
 test('problems show their line, and a broken plan in the workspace can\'t run', () =>
   withFakeDom(() => {
     const plan: RunPlan = { ...PLAN, problems: [{ line: 4, message: 'No command.' }, { message: 'No Run section.' }] }

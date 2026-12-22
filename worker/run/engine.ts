@@ -61,12 +61,13 @@ export function shellQuote(text: string): string {
 }
 
 export function installCommand(root: string, steps: readonly InstallStep[]): string {
-  const chain = steps.map(step => `cd ${shellQuote(path.join(root, step.folder))} && ${step.command}`).join(' && ')
-  return `${chain}; echo "${EXIT_MARKER}=$?"`
+  // Each step sits on its own lines in a subshell, so its `;`, `&` or `#` can't reach the chain or the marker.
+  const chain = steps.map(step => `(cd ${shellQuote(path.join(root, step.folder))} &&\n${step.command}\n)`).join(' &&\n')
+  return `${chain}\necho "${EXIT_MARKER}=$?"`
 }
 
 export function runTerminal(root: string, step: RunStep, prId: number): Terminal {
-  return { title: `${step.name} · PR ${prId}`, command: `cd ${shellQuote(path.join(root, step.folder))} && ${step.command}` }
+  return { title: `${step.name} · PR ${prId}`, command: `cd ${shellQuote(path.join(root, step.folder))} && (\n${step.command}\n)` }
 }
 
 /** The Install chain's exit code once its marker shows, newest first. */
@@ -126,8 +127,9 @@ export function createRuns(deps: RunsDeps): Runs {
     const all = await load()
     const record = all[id]
     if (!record) return undefined
-    const listed = await deps.call('terminal.list', { workspaceId: record.workspaceId }).catch(() => ({ terminals: [], truncated: false }))
-    if (listed.truncated) return record
+    // Only a successful, complete list proves a terminal gone; a failed read keeps the run stoppable.
+    const listed = await deps.call('terminal.list', { workspaceId: record.workspaceId }).catch(() => null)
+    if (!listed || listed.truncated) return record
     const open = new Set<string>(listed.terminals.map((terminal: { id: string }) => terminal.id))
     const installTerminal = record.installTerminal !== null && open.has(record.installTerminal) ? record.installTerminal : null
     const terminals = record.terminals.filter(terminal => open.has(terminal))
