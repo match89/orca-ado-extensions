@@ -57,3 +57,14 @@ orca plugin validate .
 - Worker tests (e.g. `worker/prs/service.test.ts`, `worker/sim/*`) count HTTP
   calls exactly. A new background read means updating those counts — filter
   by call kind (e.g. `isThreads`) rather than asserting the extra reads away.
+- PR tab frame (`src/pr/`, vanilla DOM):
+  - `paint()` rebuilds Overview and Comments, so every bit of UI state (open
+    `<details>`, drafts, selections, busy flags) lives in `State`.
+  - Controls carry `data-key` so `keepingFocus` can restore focus; busy
+    controls use `aria-disabled`, not `disabled` (keeps focus).
+  - Worker posts arrive via `orca.plugin.on(event, cb)`; overlays live
+    outside `root` (e.g. appended to `document.body`).
+  - `src/board/fake-dom.ts` lacks `contains`/`closest`/`querySelectorAll`.
+- Before porting panel React UI to a frame, look for a vanilla equivalent in
+  `src/board/` (e.g. `createItemActions`), and move pure helpers to
+  `src/shared/` so both use them.
