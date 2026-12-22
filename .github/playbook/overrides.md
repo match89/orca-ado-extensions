@@ -1,0 +1,49 @@
+# Playbook overrides: orca-ado-extensions
+
+Repo-specific rules for the `playbook` skill (`~/.copilot/skills/playbook`).
+These beat the generic skill.
+
+## Delivery
+
+- Branch: commit directly on `main`.
+- After the user approves a slice: commit, then `git push origin main`
+  (origin = `match89/orca-ado-extensions`). Never push to `upstream`
+  (`kloppers-labs/orca-azure-devops`).
+- Commit trailer: `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`.
+- **No `AI-Compliance:` block.** That convention belongs to teamplay Fleet
+  development only, not to this Orca plugin.
+
+## Validation
+
+Fast (during Develop):
+
+```bash
+npm run typecheck
+orca plugin test .          # or a narrower selector for the touched files
+```
+
+Full (review gate):
+
+```bash
+npm run typecheck
+orca plugin test .
+orca plugin check .
+orca plugin validate .
+```
+
+## Codebase facts
+
+- Orca plugin, `manifestVersion 2`, `trusted-worker` execution.
+  - `src/panel/` — sidebar panel, `ui: "components"` (JSX from `'orca'`:
+    `Stack`, `Row`, `Box`, `Button`, `Badge`, `List`, …). State via `read()`.
+  - `src/board`, `src/sprint`, `src/run` — full-tab custom editors (isolated
+    HTML frames).
+  - `worker/` — background worker; Azure DevOps calls in `worker/ado/`,
+    message handlers wired in `worker/main.ts` / `worker/messages.ts`.
+  - `src/protocol.ts`, `src/shared/` — types shared by panel and worker.
+- Tests sit next to the code as `*.test.ts(x)`.
+- Starring/reordering pattern exists in `src/panel/overview/starred.tsx`
+  and `src/panel/overview/state.ts` — reuse it.
+- User docs: `README.md` and `docs/*.md` (one guide per area). Keep them in
+  the same plain, user-facing style; update in the same slice.
+- Orca's `ask_user` form shows at most 4 fields at a time.
