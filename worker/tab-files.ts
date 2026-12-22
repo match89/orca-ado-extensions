@@ -27,10 +27,17 @@ export async function ensureTabFolder(fs: TabFileFs, workspacePath: string): Pro
   return folder
 }
 
-export async function openTabFile(deps: { call: HostCall; fs: TabFileFs }, name: string, text: string, noWorkspace: string): Promise<TabFileOpened> {
+/** `name` may be chosen from the tab folder, as a pull request tab reuses its earlier file. */
+export async function openTabFile(
+  deps: { call: HostCall; fs: TabFileFs },
+  name: string | ((folder: string) => Promise<string>),
+  text: string,
+  noWorkspace: string
+): Promise<TabFileOpened> {
   const workspace = await focusedWorkspace(deps.call)
   if (!workspace || !isLocalWorkspace(workspace)) return { opened: false, message: noWorkspace }
-  const file = await writeTabFile(deps.fs, workspace.path, name, text)
-  await deps.call('editor.open', { workspaceId: workspace.id, path: `${TAB_FOLDER}/${name}` })
+  const chosen = typeof name === 'string' ? name : await name(await ensureTabFolder(deps.fs, workspace.path))
+  const file = await writeTabFile(deps.fs, workspace.path, chosen, text)
+  await deps.call('editor.open', { workspaceId: workspace.id, path: `${TAB_FOLDER}/${chosen}` })
   return { opened: true, file }
 }

@@ -38,6 +38,7 @@ const PROJECT_REQUESTS = new Set([
   'releases.artifacts',
   'releases.download',
   'reviews.open',
+  'reviews.openTab',
   'wiki.pages',
   'wiki.page',
   'wiki.search',

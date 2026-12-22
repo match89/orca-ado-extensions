@@ -137,7 +137,8 @@ const badgesOf = (prId: number) => inside(cardOf(prId), { type: 'Badge' }).map(b
 
 const actionsOf = (prId: number) => inside(cardOf(prId), { type: 'Button' }).filter(button => button.text !== 'Open').map(button => button.text)
 
-const moreOf = (prId: number) => inside(cardOf(prId), { type: 'IconButton' })[0]
+const isMore = (button: { label?: string }) => button.label === 'More actions' || button.label === 'Hide actions'
+const moreOf = (prId: number) => inside(cardOf(prId), { type: 'IconButton' }).filter(isMore)[0]
 
 async function showActions(...prIds: number[]): Promise<void> {
   for (const prId of prIds) await panel.press(moreOf(prId))
@@ -308,7 +309,10 @@ test('a pull request card shows its title, id, branches and age, then one chip p
   )
   assert.deepEqual(
     inside(card, { type: 'IconButton' }).map(button => [button.label, button.props.icon, button.props.variant]),
-    [['More actions', 'more', 'ghost']]
+    [
+      ['Open in tab', 'expand', 'ghost'],
+      ['More actions', 'more', 'ghost']
+    ]
   )
   const meta = metaOf(55)
   assert.match(meta.text, /^feature\/login → develop · /)
@@ -797,6 +801,27 @@ test('a failed action shows the message and frees the buttons', async () => {
   assert.equal(panel.find({ type: 'Button', text: 'Approve' })?.disabled, false)
 })
 
+test('Open in tab asks for a tab for that pull request; a refusal or failure shows on its card, success shows nothing', async () => {
+  let answer: () => { opened: boolean; message?: string } = () => ({ opened: false, message: 'Open a local workspace first; pull requests open in a tab there.' })
+  const host = await open(mine(prOf(55, { title: 'Fix the sign-in redirect' }), prOf(56)), { 'reviews.openTab': () => answer() })
+  const openInTab = () => panel.press(inside(cardOf(55), { type: 'IconButton', label: 'Open in tab' })[0])
+  const cardCallouts = (prId: number) => inside(cardOf(prId), { type: 'Callout' }).map(callout => [callout.props.tone, callout.text])
+  await openInTab()
+  assert.deepEqual(inputsTo(host, 'reviews.openTab'), [{ org: 'contoso', projectId: 'proj-web', repoId: 'repo-web', prId: 55, title: 'Fix the sign-in redirect' }])
+  assert.deepEqual(cardCallouts(55), [['danger', 'Open a local workspace first; pull requests open in a tab there.']])
+  assert.deepEqual(cardCallouts(56), [])
+
+  answer = () => {
+    throw hostError('action_failed', 'Orca could not open the editor.')
+  }
+  await openInTab()
+  assert.deepEqual(cardCallouts(55), [['danger', 'Orca could not open the editor.']], 'the earlier refusal is replaced')
+
+  answer = () => ({ opened: true })
+  await openInTab()
+  assert.equal(panel.find({ type: 'Callout' }), null)
+})
+
 test("a card's Approve and Auto-complete are disabled while its action runs, and other cards stay free", async () => {
   let release: (value: { results: RowResult[] }) => void = () => {}
   const held = new Promise<{ results: RowResult[] }>(resolve => {
@@ -1225,7 +1250,7 @@ test('cards are capped so the render stays within the node limit, with every chi
   for (const link of panel.findAll({ type: 'Link', text: /^\+ \d+ merged · show$/ })) await panel.press(link)
   const openAndTick = async () => {
     for (const card of cards()) {
-      await panel.press(inside(card, { type: 'IconButton' })[0])
+      await panel.press(inside(card, { type: 'IconButton' }).filter(isMore)[0])
       await panel.toggle(tickOf(card))
     }
   }

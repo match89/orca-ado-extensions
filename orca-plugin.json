@@ -85,6 +85,16 @@
         "entry": "src/run/run.html",
         "priority": "default",
         "frame": "isolated"
+      },
+      {
+        "id": "pr",
+        "title": "Azure DevOps pull request",
+        "extensions": [
+          ".adopr"
+        ],
+        "entry": "src/pr/pr.html",
+        "priority": "default",
+        "frame": "isolated"
       }
     ],
     "newFiles": [

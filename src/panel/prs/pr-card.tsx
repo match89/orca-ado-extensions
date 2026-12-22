@@ -9,7 +9,7 @@ import { cutLabel } from '../label'
 import { openComposer } from '../share/state'
 import { showReview } from './review/state'
 import { commentChips, needsApprove, needsAttention, needsAutoComplete, prKeyOf, statusChips, voteChips, waitingOn } from './rows'
-import { act, copyFor, isActing, isExpanded, isSelected, outcomeOf, toggleExpanded, toggleSelected, type Outcome } from './state'
+import { act, copyFor, isActing, openInTab, isExpanded, isSelected, outcomeOf, toggleExpanded, toggleSelected, type Outcome } from './state'
 
 export const optionsLine = (options: AutoCompleteOptions): string =>
   `Auto-complete uses ${MERGE_STRATEGY_LABELS[options.mergeStrategy]}, ${options.deleteSourceBranch ? 'deletes' : 'keeps'} the source branch, ${options.transitionWorkItems ? 'completes linked work items' : 'leaves work items alone'}. Change this in Settings → Azure DevOps.`
@@ -104,6 +104,7 @@ export function PrCard({ org, pr, snapshot }: PrCardProps): OrcaNode {
           <Button size="xs" variant="solid" tooltip="Open the pull request, with its diff, comments and actions" onPress={() => showReview(org, pr)}>
             Open
           </Button>
+          <IconButton icon="expand" label="Open in tab" tooltip="Open the pull request in its own tab" size="xs" variant="ghost" onPress={() => void openInTab(org, pr)} />
           <IconButton icon="more" label={open ? 'Hide actions' : 'More actions'} size="xs" variant={open ? 'solid' : 'ghost'} onPress={() => toggleExpanded(key)} />
         </Box>
       </Row>

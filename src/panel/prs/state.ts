@@ -174,6 +174,25 @@ export async function copyFor(pr: PrSummary, text: string, what: string): Promis
   update(outcomes, list => [...list, outcome])
 }
 
+/** Opens a pull request in its own tab; the refusal, such as no local workspace, or null. */
+export async function requestTab(org: string, pr: PrSummary): Promise<string | null> {
+  const { projectId, repoId, prId, title } = pr
+  try {
+    const result = await plugin.request('reviews.openTab', { org, projectId, repoId, prId, title }, LONG_WAIT)
+    return result.opened ? null : (result.message ?? "Couldn't open the pull request.")
+  } catch (error) {
+    return messageOf(error)
+  }
+}
+
+/** Opens a pull request in its own tab from its card; a refusal shows on the card. */
+export async function openInTab(org: string, pr: PrSummary): Promise<void> {
+  const ids = [pr.prId]
+  forget(ids)
+  const error = await requestTab(org, pr)
+  if (error !== null && read(source) === org) update(outcomes, list => [...list, { prIds: ids, error }])
+}
+
 export function openPr(url: string): void {
   const org = read(source)
   const opening = shell.openExternal(url)

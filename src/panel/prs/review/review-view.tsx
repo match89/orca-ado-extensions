@@ -27,7 +27,7 @@ import { OPEN_IN_ADO } from '../../copy'
 import { cutLabel } from '../../label'
 import { SubviewHeader } from '../../subview'
 import { LoadFailure, SnapshotMessage } from '../../snapshot-parts'
-import { openPr, reviewNotice } from '../state'
+import { openPr, requestTab, reviewNotice } from '../state'
 import { FilesSection } from './files'
 import {
   armedMessage,
@@ -65,6 +65,12 @@ const isSection = (value: string): value is ReviewSection => value === 'overview
 
 const voteTone = (vote: number): Tone => (vote >= APPROVING_VOTE ? 'success' : vote > REJECTED_VOTE ? 'warning' : 'danger')
 
+async function openReviewInTab(review: PrReview): Promise<void> {
+  set(reviewNotice, null)
+  const refused = await requestTab(review.key.org, review.pr)
+  if (refused !== null) set(reviewNotice, refused)
+}
+
 function Header({ review }: { review: PrReview }): OrcaNode {
   const { pr } = review
   const notice = read(reviewNotice)
@@ -75,6 +81,7 @@ function Header({ review }: { review: PrReview }): OrcaNode {
       onBack={closeReview}
       actions={[
         { icon: 'refresh', label: 'Refresh', disabled: reload.status === 'loading', onPress: refreshReview },
+        { icon: 'expand', label: 'Open in tab', onPress: () => void openReviewInTab(review) },
         { icon: 'open-external', label: OPEN_IN_ADO, onPress: () => openPr(pr.url) }
       ]}
     >

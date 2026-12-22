@@ -66,6 +66,7 @@ import { createReviewActions } from './reviews/actions'
 import { checkoutPr } from './reviews/checkout'
 import { registerReviewHandlers } from './reviews/handlers'
 import { createReviews } from './reviews/service'
+import { openPrTab } from './reviews/tab-file'
 import { watchSettings } from './settings-watcher'
 import { createChannelStore } from './share/channels'
 import { channelDestination, copyDestination, reviewersDestination } from './share/destinations'
@@ -452,7 +453,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerReviewHandlers(host, {
     reviews,
     actions: reviewActions,
-    checkout: key => checkoutPr({ call, remotes, arm, pullRequest: input => reviews.pullRequest(input), log }, key)
+    checkout: key => checkoutPr({ call, remotes, arm, pullRequest: input => reviews.pullRequest(input), log }, key),
+    openTab: input => openPrTab({ call, fs, now: Date.now }, input)
   })
   registerHandbackHandlers(host, {
     handbacks,

@@ -112,6 +112,7 @@ declare module 'orca' {
     'reviews.setStatus': { input: ReviewKey & { threadId: number; status: 'fixed' | 'active' }; output: ReviewResult }
     'reviews.comment': { input: ReviewKey & { text: string; path?: string; line?: number }; output: ReviewResult }
     'reviews.checkout': { input: ReviewKey; output: CheckoutResult }
+    'reviews.openTab': { input: ReviewKey & { title: string }; output: { opened: boolean; message?: string } }
     'wiki.list': { input: { org: string }; output: WikiRef[] }
     'wiki.pages': { input: WikiPageRef; output: WikiLevel }
     'wiki.page': { input: WikiPageRef; output: WikiPage }

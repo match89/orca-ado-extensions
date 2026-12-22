@@ -37,6 +37,8 @@ Within a section, pull requests that need you come first, then the newest. A car
 
 Merged pull requests fold into `+ N merged · show` at the end of their section. Press it to see them, and **Hide merged** to fold them again. When an abandoned one is among them, they read `+ N closed · show` and **Hide closed**.
 
+**Open in tab** (the expand icon beside **Open**) opens the pull request in its own tab (see The pull request tab).
+
 **More actions** opens a row of buttons on the card: **Approve** and **Auto-complete** when the pull request still needs them, **Share…**, **Copy link**, **Copy branch** (the source branch) and **Open in Azure DevOps**. Each reports its result on the card.
 
 **Mine** shows up to 100 pull requests and says when it leaves some out.
@@ -121,6 +123,14 @@ On Linux you need `wl-clipboard` (Wayland) or `xclip` (X11). A Wayland session n
 4. **Test** posts a test message. **Replace URL** swaps in a new webhook when the workflow changes. **Remove** asks you to confirm.
 
 Channels are shared by all your organisations. Which ones you post to is remembered per organisation.
+
+## The pull request tab
+
+**Open in tab** on a card, or in the header of a review, opens the pull request in its own editor tab, a custom editor for `.adopr` files. It writes `<workspace>/.orca-ado/!<id> <title> · <org>.adopr` in your focused workspace and opens it, so the tab reads like `!4101 Fix login · fabrikam`. The title is cut at 50 characters, and characters a file name can't hold become spaces. The file holds only the organisation, the project, the repository and the pull request id. Opening the same pull request again reuses its file, even after the title changes, so it doesn't open a second tab. Opening one also deletes `.adopr` files there that haven't been opened for 7 days. This needs a local workspace; without one, the card or review says so.
+
+The header shows `!id` and the title, the repository with the source and target branches, who opened it and when, and when it was loaded. Chips show `Draft`, `Merge conflicts`, `Auto-complete set`, your own vote, and `Completed` or `Abandoned` once it is closed. At the right are **Refresh** (or press `r`), **Copy link**, **Copy branch** (the source branch) and **Open in Azure DevOps**. A copy says it worked in a short note under the header; a failure stays until you dismiss it. The tab reads the pull request again when you come back to it after a minute away.
+
+Under the header are four sections: **Overview**, **Files**, **Comments** and **Commits**, with the number of files and comment threads. **Overview** shows the description and the reviewers: required reviewers first, then those who voted, each with their vote. Files, Comments and Commits come to the tab in later versions; until then, review from the panel. The tab remembers which section was open for each pull request for 60 days.
 
 ## Reviewing a pull request
 

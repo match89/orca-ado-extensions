@@ -124,7 +124,7 @@ test('the header shows Back, Refresh and Open in Azure DevOps, the title, both l
   assert.deepEqual([back?.props.variant, back?.props.size], ['ghost', 'xs'])
   const shape = (node: TreeSnapshot | string): unknown =>
     typeof node === 'string' ? node : node.type === 'IconButton' ? labelOf(node) : node.type === 'Button' ? '‹ Back' : [node.type, ...(node.children ?? []).map(shape)]
-  assert.deepEqual(shape(top), ['Row', '‹ Back', ['Row', 'Refresh', 'Open in Azure DevOps']])
+  assert.deepEqual(shape(top), ['Row', '‹ Back', ['Row', 'Refresh', 'Open in tab', 'Open in Azure DevOps']])
   assert.deepEqual(
     ['Refresh', 'Open in Azure DevOps'].map(label => panel.find({ type: 'IconButton', label })).map(item => [item?.props.icon, item?.props.variant, item?.props.size]),
     [
@@ -427,6 +427,18 @@ test('the armed instructions show only while the posted arm is this pull request
   await reopen(REVIEW_TITLE)
   assert.equal(shown(), false, 'reopened after the arm ended')
   assert.equal(button('Cancel'), null)
+})
+
+test('Open in tab asks for a tab for the open review; only a refusal shows, in the notice', async () => {
+  let answer: () => { opened: boolean; message?: string } = () => ({ opened: false, message: 'Open a local workspace first; pull requests open in a tab there.' })
+  const host = await open({ 'reviews.openTab': () => answer() })
+  await panel.press({ type: 'IconButton', label: 'Open in tab' })
+  assert.deepEqual(inputsTo(host, 'reviews.openTab'), [{ ...REVIEW_KEY, title: REVIEW_TITLE }])
+  assert.deepEqual(callouts(), [['danger', 'Open a local workspace first; pull requests open in a tab there.']])
+
+  answer = () => ({ opened: true })
+  await panel.press({ type: 'IconButton', label: 'Open in tab' })
+  assert.deepEqual(callouts(), [])
 })
 
 test('an opened or refused checkout shows its message', async () => {

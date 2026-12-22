@@ -24,7 +24,7 @@ export function releaseFileName(org: string, releaseId: number): string {
   return `${org}.r${releaseId}${RELEASE_FILE_EXTENSION}`
 }
 
-type OpenDeps = { call: HostCall; fs: RunFileFs; now: () => number }
+export type OpenDeps = { call: HostCall; fs: RunFileFs; now: () => number }
 
 export async function openRun(deps: OpenDeps, input: { org: string; projectId: string; buildId: number }): Promise<{ opened: boolean; message?: string }> {
   const text = `${JSON.stringify({ org: input.org, projectId: input.projectId, buildId: input.buildId }, null, 2)}\n`
@@ -36,12 +36,19 @@ export async function openRelease(deps: OpenDeps, input: { org: string; projectI
   return openFile(deps, releaseFileName(input.org, input.releaseId), RELEASE_FILE_EXTENSION, text, NO_LOCAL_WORKSPACE_RELEASE)
 }
 
-async function openFile(deps: OpenDeps, name: string, extension: string, text: string, noWorkspace: string): Promise<{ opened: boolean; message?: string }> {
+/** Opens a tab file and deletes files of the same kind not opened for a week. */
+export async function openFile(
+  deps: OpenDeps,
+  name: string | ((folder: string) => Promise<string>),
+  extension: string,
+  text: string,
+  noWorkspace: string
+): Promise<{ opened: boolean; message?: string }> {
   const opened = await openTabFile(deps, name, text, noWorkspace)
   if (!opened.opened) return opened
   const openedAt = new Date(deps.now())
   await deps.fs.utimes(opened.file, openedAt, openedAt).catch(() => {})
-  await prune(deps.fs, path.dirname(opened.file), name, extension, deps.now() - RUN_FILE_MAX_AGE_MS)
+  await prune(deps.fs, path.dirname(opened.file), path.basename(opened.file), extension, deps.now() - RUN_FILE_MAX_AGE_MS)
   return { opened: true }
 }
 
