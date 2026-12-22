@@ -1,0 +1,103 @@
+import type { PrReview, VoteChoice } from '../shared/reviews'
+import { button, el } from './view'
+
+export type ActionKind = 'vote' | 'autoComplete' | 'checkout'
+
+export interface ActionsModel {
+  review: PrReview
+  busy: ReadonlySet<ActionKind>
+  /** True while Reject waits for its confirm. */
+  confirmingReject: boolean
+  /** Set while Check out waits for a workspace to open the pull request in. */
+  armed: { message: string } | null
+}
+
+export interface ActionsHandlers {
+  vote(choice: VoteChoice): void
+  askReject(): void
+  cancelReject(): void
+  autoComplete(): void
+  checkout(): void
+  cancelCheckout(): void
+}
+
+const VOTES: readonly { choice: VoteChoice; label: string; value: number }[] = [
+  { choice: 'approve', label: 'Approve', value: 10 },
+  { choice: 'suggestions', label: 'Approve with suggestions', value: 5 },
+  { choice: 'waitForAuthor', label: 'Wait for author', value: -5 },
+  { choice: 'reject', label: 'Reject', value: -10 }
+]
+
+/** Why votes are off, or null when they can be cast. */
+export function votesOff(review: PrReview): string | null {
+  if (review.pr.status !== 'active') return 'Votes are off once a pull request is closed.'
+  if (review.pr.isDraft) return 'Votes are off while a pull request is a draft.'
+  return null
+}
+
+export function canAutoComplete(review: PrReview): boolean {
+  return review.pr.status === 'active' && !review.pr.isDraft && !review.pr.autoComplete
+}
+
+export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTMLElement {
+  const { review } = model
+  const bar = el('div', 'actions-bar')
+  const off = votesOff(review)
+  const voting = model.busy.has('vote')
+  const votes = el('div', 'votes')
+  votes.setAttribute('role', 'group')
+  votes.setAttribute('aria-label', 'Your vote')
+  if (model.confirmingReject) {
+    const confirm = el('div', 'confirm')
+    confirm.setAttribute('role', 'alertdialog')
+    confirm.setAttribute('aria-label', 'Confirm reject')
+    const yes = button(voting ? 'Rejecting…' : 'Reject', () => handlers.vote('reject'), 'button danger small')
+    yes.dataset.key = 'reject-confirm'
+    yes.disabled = voting
+    const no = button('Cancel', handlers.cancelReject, 'button secondary small')
+    no.dataset.key = 'reject-cancel'
+    confirm.append(el('span', '', 'Reject this pull request?'), yes, no)
+    votes.append(confirm)
+  } else {
+    for (const vote of VOTES) {
+      const mine = review.myVote === vote.value
+      const node = button('', () => (vote.choice === 'reject' ? handlers.askReject() : handlers.vote(vote.choice)), `vote-button ${vote.choice}${mine ? ' mine' : ''}`)
+      node.dataset.key = `vote:${vote.choice}`
+      node.setAttribute('aria-pressed', String(mine))
+      if (mine) node.append(el('span', 'vote-check', '✓'))
+      node.append(document.createTextNode(vote.label))
+      node.disabled = voting || off !== null
+      if (off) node.title = off
+      else if (mine) node.title = 'Your current vote'
+      votes.append(node)
+    }
+  }
+  bar.append(votes)
+  const more = el('div', 'more-actions')
+  if (canAutoComplete(review)) {
+    const auto = button(model.busy.has('autoComplete') ? 'Setting…' : 'Auto-complete', handlers.autoComplete, 'button secondary small')
+    auto.dataset.key = 'auto-complete'
+    auto.title = 'Complete the pull request once its policies pass'
+    auto.disabled = model.busy.has('autoComplete')
+    more.append(auto)
+  }
+  const checking = model.busy.has('checkout')
+  if (model.armed) {
+    const armed = el('div', 'armed')
+    armed.setAttribute('role', 'status')
+    const cancel = button('Cancel', handlers.cancelCheckout, 'button secondary small')
+    cancel.dataset.key = 'checkout-cancel'
+    cancel.disabled = checking
+    armed.append(el('span', 'muted small', model.armed.message), cancel)
+    more.append(armed)
+  } else {
+    const checkout = button('', handlers.checkout, 'button small')
+    checkout.dataset.key = 'checkout'
+    checkout.title = 'Open the source branch in an Orca workspace'
+    checkout.disabled = checking
+    checkout.append(document.createTextNode(checking ? 'Checking out…' : 'Check out in Orca'))
+    more.append(checkout)
+  }
+  bar.append(more)
+  return bar
+}

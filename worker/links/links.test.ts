@@ -128,6 +128,18 @@ test('requests for an unlinked project are refused, and only linked projects lis
       assert.equal(error.message, NOT_LINKED)
       return true
     })
+    await assert.rejects(w.request('reviews.stats', { org: 'contoso', projectId: OTHER, repoId: 'repo-other', prId: 7 }), (error: unknown) => {
+      assert.ok(error instanceof AdoError)
+      assert.equal(error.message, NOT_LINKED)
+      return true
+    })
+    for (const kind of ['reviews.context', 'reviews.commits'] as const) {
+      await assert.rejects(w.request(kind, { org: 'contoso', projectId: OTHER, repoId: 'repo-other', prId: 7 }), (error: unknown) => {
+        assert.ok(error instanceof AdoError)
+        assert.equal(error.message, NOT_LINKED, kind)
+        return true
+      })
+    }
     const [first] = ado.wikis
     first.projectId = OTHER
     const wikis = await w.request('wiki.list', { org: 'contoso' })

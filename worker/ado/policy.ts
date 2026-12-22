@@ -12,8 +12,9 @@ export interface RawEvaluation {
     isBlocking?: boolean
     isEnabled?: boolean
     type?: { displayName?: string }
-    settings?: { buildDefinitionId?: unknown }
+    settings?: { buildDefinitionId?: unknown; displayName?: unknown }
   }
+  context?: { buildId?: unknown }
 }
 
 type BuildState = PrChecks['build']
@@ -67,12 +68,12 @@ function worstOf<S extends string>(states: S[], severity: Record<S, number>, non
   return states.reduce((worst, state) => (severity[state] > severity[worst] ? state : worst), none)
 }
 
-function isBuildPolicy({ configuration }: RawEvaluation): boolean {
+export function isBuildPolicy({ configuration }: RawEvaluation): boolean {
   const definitionId = configuration?.settings?.buildDefinitionId
   return configuration?.type?.displayName === BUILD_POLICY_TYPE || (definitionId !== undefined && definitionId !== null)
 }
 
-function isBlockingAndEnabled({ configuration }: RawEvaluation): boolean {
+export function isBlockingAndEnabled({ configuration }: RawEvaluation): boolean {
   return configuration?.isBlocking !== false && configuration?.isEnabled !== false
 }
 

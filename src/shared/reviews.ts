@@ -99,6 +99,29 @@ export interface PrReview {
 
 export type LineCount = number | null | 'unknown'
 
+/** A line to keep in view when an expanded diff is too large to send whole. */
+export interface DiffFocus {
+  side: 'old' | 'new'
+  line: number
+}
+
+export interface DiffRequest extends ReviewKey {
+  path: string
+  /** Unchanged lines around each change, 3 by default; the worker keeps it within the file. */
+  context?: number
+  focus?: DiffFocus
+}
+
+/** Added and removed lines; null when unknown (binary, too large, too many changes, or unread). */
+export type LineStat = { added: number; removed: number } | null
+
+export interface PrStats {
+  /** By path, for the first files of the pull request. */
+  counts: Record<string, LineStat>
+  /** True when the pull request has more files than were counted. */
+  more: boolean
+}
+
 export interface FileDiff extends DiffText {
   path: string
   lines: { old: LineCount; new: LineCount }
@@ -113,3 +136,55 @@ export interface ReviewResult {
 export type CheckoutResult =
   | { status: 'opened' | 'refused'; message: string }
   | { status: 'armed'; message: string; armedUntil: number }
+
+/** One part of an answer that can fail on its own, so the rest still shows. */
+export type Part<T> = { value: T } | { error: string }
+
+export interface PrWorkItemRef {
+  id: number
+  type: string
+  title: string
+  state: string
+  url: string
+  /** Markdown, cut to about 2,000 characters. */
+  description: string
+}
+
+export interface PrWorkItem extends PrWorkItemRef {
+  /** Markdown, cut to about 2,000 characters. */
+  acceptance: string
+  /** The item one level up, as the PBI or feature a task belongs to. */
+  parent: PrWorkItemRef | null
+}
+
+export type CheckStatus = 'approved' | 'rejected' | 'running' | 'queued' | 'notApplicable'
+
+export interface PrCheck {
+  name: string
+  kind: 'build' | 'policy'
+  status: CheckStatus
+  /** False for optional checks, which don't hold the merge. */
+  blocking: boolean
+  /** The build run, for build checks whose run can be read. */
+  url: string | null
+}
+
+export interface PrContext {
+  workItems: Part<PrWorkItem[]>
+  checks: Part<PrCheck[]>
+}
+
+export interface PrCommit {
+  id: string
+  /** The first line of the message. */
+  message: string
+  author: string
+  /** When it was authored, in ms; null when Azure DevOps didn't say. */
+  date: number | null
+}
+
+export interface PrCommits {
+  commits: PrCommit[]
+  /** True when the pull request has more commits than were read. */
+  more: boolean
+}

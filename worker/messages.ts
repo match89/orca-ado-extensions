@@ -192,6 +192,8 @@ export const DIFF_NO_BASE =
   "Azure DevOps hasn't worked out this pull request's base yet, so the diff can't be shown. Refresh in a moment, or check the branch out in Orca."
 export const REVIEW_FILES_CAPPED = 'More than 1,000 files changed. Open the pull request in Azure DevOps, or check it out in Orca, to see them all.'
 export const FILE_NOT_IN_PR = "That file isn't changed in this pull request any more."
+export const PR_WORK_ITEMS_FAILED = "Couldn't read the work items linked to this pull request."
+export const PR_CHECKS_FAILED = "Couldn't read the checks on this pull request."
 export const REVIEW_PR_CLOSED = 'This pull request is no longer active.'
 export const REVIEW_DRAFT_NO_VOTES = 'Votes are off while a pull request is a draft.'
 export const REVIEW_COMMENT_TOO_LONG = 'Keep the comment to 10,000 characters or fewer.'
@@ -306,6 +308,10 @@ export const NETWORK = {
   caUnsupported: "This version of Orca can't apply the certificate settings, so they're ignored.",
   applyFailed: "Couldn't apply the network settings."
 } as const
+
+export function diffWindow(lines: number): string {
+  return `Showing ${lines.toLocaleString('en-US')} lines around the part you expanded; the whole diff is too large. Check out the branch in Orca for the rest.`
+}
 
 export function diffCut(lines: number): string {
   return `Showing the first ${lines.toLocaleString('en-US')} lines of this diff. Check out the branch in Orca for the rest.`

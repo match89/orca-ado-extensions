@@ -102,6 +102,38 @@ test('the overview shows the description or that there is none, and reviewers re
     assert.ok(findAll(capped, item => textOf(item) === 'Showing 100 of 101 reviewers.').length > 0)
   }))
 
+test('the overview puts extra cards under the description, beside the reviewers', () =>
+  withFakeDom(() => {
+    const extra = document.createElement('section')
+    extra.className = 'card extra'
+    const node = fake(overview(reviewOf(), () => {}, [extra]))
+    const main = find(node, item => item.className === 'overview-main')!
+    assert.deepEqual(main.children.map(child => child.className), ['card', 'card extra'])
+    assert.equal(textOf(main.children[0].children[0]), 'Description')
+  }))
+
+test('the overview puts aside cards under the reviewers', () =>
+  withFakeDom(() => {
+    const aside = document.createElement('section')
+    aside.className = 'card aside'
+    const node = fake(overview(reviewOf(), () => {}, [], [aside as HTMLElement]))
+    const side = find(node, item => item.className === 'overview-side')!
+    assert.deepEqual(side.children.map(child => child.className), ['card', 'card aside'])
+    assert.equal(textOf(side.children[0].children[0]), 'Reviewers')
+  }))
+
+test('the header adds the given chips after its own', () =>
+  withFakeDom(() => {
+    const chipsOf = (node: FakeNode) => find(node, item => item.className === 'chips')?.children.map(chip => [textOf(chip), chip.className])
+    const { node } = drawHeader({ review: reviewOf({ myVote: 10 }), chips: [{ text: '1 check failed', tone: 'rejected' }] })
+    assert.deepEqual(chipsOf(node), [
+      ['You: Approved', 'chip approved'],
+      ['1 check failed', 'chip rejected']
+    ])
+    assert.deepEqual(chipsOf(drawHeader({ chips: [{ text: 'Checks passed', tone: 'approved' }] }).node), [['Checks passed', 'chip approved']])
+    assert.equal(chipsOf(drawHeader({ chips: [] }).node), undefined)
+  }))
+
 test('initials skip bracketed prefixes and fall back to a question mark', () => {
   assert.equal(initialsOf('Grace Hopper'), 'GH')
   assert.equal(initialsOf('[contoso]\\Web Team Leads'), 'WT')

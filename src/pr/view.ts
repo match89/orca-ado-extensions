@@ -24,6 +24,8 @@ export interface HeaderModel {
   openable: boolean
   now: number
   locale: string
+  /** Chips worked out apart from the pull request, such as the checks. */
+  chips?: readonly { text: string; tone: string }[]
 }
 
 const APPROVING_VOTE = 5
@@ -77,7 +79,7 @@ export function header(model: HeaderModel, actions: HeaderActions): HTMLElement 
       el('span', '', `${pr.createdBy.name} · opened ${ageText(pr.createdAt, model.now, model.locale)} · loaded ${ageText(review.loadedAt, model.now, model.locale)}`)
     )
     main.append(where, who)
-    const chips = headerChips(review)
+    const chips = [...headerChips(review), ...(model.chips ?? []).map(extra => chip(extra.text, extra.tone))]
     if (chips.length > 0) {
       const row = el('div', 'chips')
       row.append(...chips)
@@ -146,13 +148,14 @@ function reviewerRow(reviewer: PrReviewer): HTMLElement {
   return row
 }
 
-function card(title: string, ...children: (Node | string)[]): HTMLElement {
+export function card(title: string, ...children: (Node | string)[]): HTMLElement {
   const node = el('section', 'card')
   node.append(el('h2', 'card-title', title), ...children)
   return node
 }
 
-export function overview(review: PrReview, open: (url: string) => void): HTMLElement {
+/** The description and reviewers, with `extra` cards under the description and `aside` cards under the reviewers. */
+export function overview(review: PrReview, open: (url: string) => void, extra: readonly HTMLElement[] = [], aside: readonly HTMLElement[] = []): HTMLElement {
   const node = el('div', 'overview')
   const description = el('div', 'rich')
   if (review.description.trim() === '') description.append(el('p', 'muted', 'No description.'))
@@ -162,12 +165,12 @@ export function overview(review: PrReview, open: (url: string) => void): HTMLEle
   list.append(...reviewers.slice(0, MAX_REVIEWERS).map(reviewerRow))
   const side = card('Reviewers', reviewers.length === 0 ? el('p', 'muted', 'No reviewers yet.') : list)
   if (reviewers.length > MAX_REVIEWERS) side.append(el('p', 'muted small', `Showing ${MAX_REVIEWERS} of ${reviewers.length} reviewers.`))
-  node.append(card('Description', description), side)
+  const main = el('div', 'overview-main')
+  main.append(card('Description', description), ...extra)
+  const column = el('div', 'overview-side')
+  column.append(side, ...aside)
+  node.append(main, column)
   return node
-}
-
-export function placeholder(text: string): HTMLElement {
-  return el('p', 'muted pad', text)
 }
 
 export function bannerNode(text: string, tone: Tone, dismiss: () => void): HTMLElement {

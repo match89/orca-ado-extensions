@@ -7,7 +7,7 @@ import type { ReleasesSnapshot } from './shared/releases'
 import type { PipelinesOverview, ReleasesOverview } from './shared/overview'
 import type { ChangesView } from './shared/changes'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
-import type { CheckoutResult, FileDiff, PrReview, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
+import type { CheckoutResult, DiffRequest, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
 import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates, WorkChange } from './shared/sprints'
 import type { ConnectFailure, ConnectionMethod, Identity, OrgStatus } from './shared/types'
@@ -106,7 +106,10 @@ declare module 'orca' {
     'prs.autoComplete': { input: { org: string; prs: PrKey[] }; output: { results: RowResult[] } }
     'prs.copy': { input: { text: string }; output: { copied: true } }
     'reviews.open': { input: ReviewKey; output: PrReview }
-    'reviews.diff': { input: ReviewKey & { path: string }; output: FileDiff }
+    'reviews.diff': { input: DiffRequest; output: FileDiff }
+    'reviews.stats': { input: ReviewKey; output: PrStats }
+    'reviews.context': { input: ReviewKey; output: PrContext }
+    'reviews.commits': { input: ReviewKey; output: PrCommits }
     'reviews.vote': { input: ReviewKey & { vote: VoteChoice }; output: ReviewResult }
     'reviews.reply': { input: ReviewKey & { threadId: number; text: string }; output: ReviewResult }
     'reviews.setStatus': { input: ReviewKey & { threadId: number; status: 'fixed' | 'active' }; output: ReviewResult }

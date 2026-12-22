@@ -1,8 +1,19 @@
 import { assert, test } from 'orca/testing'
 import { MAX_DIFF_BYTES } from '../../src/shared/diff'
 import { byteLength } from '../budget'
-import { DIFF_NO_TEXT_CHANGES, DIFF_TOO_LARGE, DIFF_TOO_MANY, diffCut } from '../messages'
-import { CONTEXT_LINES, MAX_DIFF_LINE_CHARS, MAX_SIDE_LINES, diffLines, diffText, formatHunks, splitLines, type Hunk } from './diff'
+import { DIFF_NO_TEXT_CHANGES, DIFF_TOO_LARGE, DIFF_TOO_MANY, diffCut, diffWindow } from '../messages'
+import {
+  CONTEXT_LINES,
+  MAX_DIFF_LINE_CHARS,
+  MAX_SIDE_LINES,
+  changeCounts,
+  clampContext,
+  diffLines,
+  diffText,
+  formatHunks,
+  splitLines,
+  type Hunk
+} from './diff'
 
 function numbered(count: number, name = 'line'): string[] {
   return Array.from({ length: count }, (_, i) => `${name} ${i + 1}`)
@@ -176,4 +187,77 @@ test('identical texts say there are no text changes', () => {
   assert.deepEqual(diffText('a\r\nb', 'a\nb\n'), none)
   assert.deepEqual(diffText(null, ''), { text: null, message: DIFF_NO_TEXT_CHANGES, lines: { old: null, new: 0 } })
   assert.deepEqual(diffText('a\n', 'b\n'), { text: '@@ -1,1 +1,1 @@\n-1   │ a\n+  1 │ b', lines: { old: 1, new: 1 } })
+})
+
+test('the context option widens each hunk and merges hunks it brings together', () => {
+  const old = numbered(40)
+  const changed = old.map((line, i) => (i === 10 || i === 25 ? `${line} changed` : line))
+  assert.deepEqual(hunksOf(diffLines(old, changed)).map(rangeOf), [
+    { oldStart: 8, oldLines: 7, newStart: 8, newLines: 7 },
+    { oldStart: 23, oldLines: 7, newStart: 23, newLines: 7 }
+  ])
+  assert.deepEqual(hunksOf(diffLines(old, changed, { context: 5 })).map(rangeOf), [
+    { oldStart: 6, oldLines: 11, newStart: 6, newLines: 11 },
+    { oldStart: 21, oldLines: 11, newStart: 21, newLines: 11 }
+  ])
+  assert.deepEqual(hunksOf(diffLines(old, changed, { context: 8 })).map(rangeOf), [{ oldStart: 3, oldLines: 32, newStart: 3, newLines: 32 }])
+  const whole = diffText(fileOf(old), fileOf(changed), { context: 1_000 })
+  assert.match(whole.text ?? '', /^@@ -1,40 \+1,40 @@\n/)
+})
+
+test('clampContext keeps the asked context between the default and the longer side', () => {
+  const lines = { old: 20, new: 30 }
+  assert.equal(clampContext(undefined, lines), CONTEXT_LINES)
+  assert.equal(clampContext(Number.NaN, lines), CONTEXT_LINES)
+  assert.equal(clampContext(Number.POSITIVE_INFINITY, lines), CONTEXT_LINES)
+  assert.equal(clampContext(0, lines), CONTEXT_LINES)
+  assert.equal(clampContext(10.7, lines), 10)
+  assert.equal(clampContext(50_000, lines), 30)
+  assert.equal(clampContext(50_000, { old: null, new: 2 }), CONTEXT_LINES)
+})
+
+/** 3,000 long lines with every tenth changed and 50 lines added on top: a diff well past the byte cap. */
+function largeEdit() {
+  const pad = 'with enough padding text to make the diff large'
+  const before = Array.from({ length: 3_000 }, (_, i) => `line ${i + 1} ${pad}`)
+  const after = [...numbered(50, 'inserted'), ...before.map((line, i) => (i % 10 === 0 ? line.replace(pad, `changed ${pad}`) : line))]
+  return { before: fileOf(before), after: fileOf(after) }
+}
+
+test('diffText with a focus shows the lines around it when the diff is too large, and without one keeps the start', () => {
+  const { before, after } = largeEdit()
+  const shownRows = (text: string) => text.split('\n').filter(row => !row.startsWith('@@'))
+
+  const start = diffText(before, after)
+  const startText = start.text ?? ''
+  assert.equal(start.message, diffCut(shownRows(startText).length))
+  assert.ok(startText.startsWith('@@ -1,'), startText.slice(0, 40))
+  assert.ok(startText.includes('line 1 with'))
+  assert.ok(!startText.includes('line 2501 '))
+
+  for (const focus of [{ side: 'old', line: 2501 }, { side: 'new', line: 2551 }] as const) {
+    const around = diffText(before, after, { focus })
+    const text = around.text ?? ''
+    assert.ok(byteLength(text) <= MAX_DIFF_BYTES, `${byteLength(text)}`)
+    assert.equal(around.message, diffWindow(shownRows(text).length), focus.side)
+    assert.ok(text.startsWith('@@ '), focus.side)
+    assert.ok(text.includes('-2501 ') && text.includes(' 2551 │ line 2501 changed'), `${focus.side}: the focused line is shown on both sides`)
+    assert.ok(text.includes('line 2301 ') && text.includes('line 2701 '), `${focus.side}: lines before and after the focus are shown`)
+    assert.ok(!text.includes('line 1 with') && !text.includes('inserted 1\n'), `${focus.side}: the start is left out`)
+    assert.deepEqual(around.lines, { old: 3_000, new: 3_050 })
+  }
+
+  const small = diffText('a\nb\n', 'a\nc\n', { focus: { side: 'new', line: 2 } })
+  assert.deepEqual(small, diffText('a\nb\n', 'a\nc\n'), 'a diff that fits ignores the focus')
+})
+
+test('changeCounts counts every added and removed line, even past the byte cap', () => {
+  const { before, after } = largeEdit()
+  assert.ok(diffText(before, after).message !== undefined, 'the shown diff is cut')
+  assert.deepEqual(changeCounts(before, after), { added: 350, removed: 300 })
+  assert.deepEqual(changeCounts(null, 'a\nb\n'), { added: 2, removed: 0 })
+  assert.deepEqual(changeCounts('a\nb\n', null), { added: 0, removed: 2 })
+  assert.deepEqual(changeCounts('a\n', 'a\n'), { added: 0, removed: 0 })
+  assert.equal(changeCounts(fileOf(numbered(3_000, 'old')), fileOf(numbered(3_000, 'new'))), null, 'too many changes')
+  assert.equal(changeCounts(null, fileOf(numbered(MAX_SIDE_LINES + 1))), null, 'too large')
 })

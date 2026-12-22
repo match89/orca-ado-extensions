@@ -24,6 +24,8 @@ export interface FakeNode {
   readOnly: boolean
   tabIndex: number
   inert: boolean
+  /** How many times scrollIntoView was called. */
+  scrolledIntoView: number
   listeners: Map<string, ((event: FakeEvent) => void)[]>
 }
 
@@ -72,6 +74,7 @@ class FakeElement implements FakeNode {
   readOnly = false
   tabIndex = -1
   inert = false
+  scrolledIntoView = 0
   listeners = new Map<string, ((event: FakeEvent) => void)[]>()
 
   constructor(readonly tagName: string) {}
@@ -154,9 +157,17 @@ class FakeElement implements FakeNode {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
   }
 
-  /** Only tag-name selectors are supported. */
-  querySelector(tag: string): FakeNode | null {
-    return find(this, node => node.tagName === tag) ?? null
+  /** Only `tag`, `tag[data-name="value"]` and `[data-name="value"]` selectors are supported. */
+  querySelector(selector: string): FakeNode | null {
+    const parsed = /^([\w-]*)(?:\[data-([\w-]+)="([^"]*)"\])?$/.exec(selector)
+    if (!parsed) return null
+    const [, tag, name, value] = parsed
+    const key = name?.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())
+    return find(this, node => (!tag || node.tagName === tag) && (key === undefined || node.dataset[key] === value)) ?? null
+  }
+
+  scrollIntoView(): void {
+    this.scrolledIntoView += 1
   }
 
   focus(): void {

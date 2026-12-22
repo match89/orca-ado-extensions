@@ -1,12 +1,16 @@
 import type { EditorDocument } from 'orca/frame'
+import { sameArm } from '../shared/work'
 import { messageOf, OPEN_LINK_UNAVAILABLE } from '../shared/messages'
-import type { ChangedFile, FileDiff, PrReview, ReviewKey } from '../shared/reviews'
-import { createFilesView, orderedFiles, type DiffState } from './files-view'
+import type { ChangedFile, DiffFocus, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, ReviewThread, VoteChoice } from '../shared/reviews'
+import { actionsBar, type ActionKind } from './actions-bar'
+import { checksCard, checksChip, commitsSection, workItemsCard, type ContextHandlers, type Loaded } from './context-view'
+import { createFilesView, DEFAULT_CONTEXT, orderedFiles, type DiffMode, type DiffState } from './files-view'
 import { keyAction } from './keys'
 import { parsePrRef } from './ref'
 import { createPrMemory, memoKey, type PrMemo, type Section } from './tab-memory'
 import { foldersOf } from './tree'
-import { bannerNode, el, header, overview, placeholder, sectionBar, type Tone } from './view'
+import { commentsSection, composer, GENERAL_SLOT, keepingFocus, lineSlot, threadSlot, type CommentTarget, type ThreadHandlers } from './threads-view'
+import { bannerNode, card, el, header, overview, sectionBar, type Tone } from './view'
 import { isViewed, toggleViewed } from './viewed'
 
 interface State {
@@ -23,6 +27,29 @@ interface State {
   file: string | null
   collapsed: Set<string>
   viewed: Record<string, string>
+  mode: DiffMode
+  /** Files shown with more unchanged lines, until the tab is reopened. */
+  expanded: Map<string, { context: number; focus: DiffFocus | null }>
+  stats: PrStats | null
+  /** The load the stats were asked for, so each load asks once. */
+  statsFor: number | null
+  drafts: Map<string, string>
+  /** Comment writes by box: running, or how the last one went when it failed. */
+  writes: Map<string, { busy: boolean; result: ReviewResult | null }>
+  composer: { path: string; line: number | null } | null
+  reveal: { path: string; threadId: number } | null
+  commentsVersion: number
+  /** Work items and checks, and the load they were read for. */
+  context: Loaded<PrContext> | null
+  contextFor: number | null
+  commits: Loaded<PrCommits> | null
+  commitsFor: number | null
+  busy: Set<ActionKind>
+  confirmingReject: boolean
+  armed: { message: string } | null
+  resolvedOpen: boolean | null
+  /** Work items whose details the user unfolded. */
+  openItems: Set<number>
 }
 
 const READ_FAILED = "Couldn't read this pull request file."
@@ -31,10 +58,6 @@ const EDITOR_ONLY = 'This view opens only as the Azure DevOps pull request edito
 const LONG_WAIT = { timeoutMs: 60_000 }
 const STALE_MS = 60_000
 const BANNER_MS = 4_000
-const SOON: Record<Exclude<Section, 'overview' | 'files'>, string> = {
-  comments: 'Comments come to this tab soon. Until then, read and reply from the pull request in the Azure DevOps panel.',
-  commits: 'Commits come to this tab soon.'
-}
 
 const root = document.getElementById('app') as HTMLElement
 const chrome = el('div', 'chrome')
@@ -63,6 +86,35 @@ const filesView = createFilesView({
     if (!file) return
     diffFailures.delete(diffKey(file))
     paint()
+  },
+  setMode: mode => {
+    if (!state || state.mode === mode) return
+    state.mode = mode
+    rememberMemo(state)
+    paint()
+  },
+  threads: threadHandlers(),
+  openComposer: (path, line) => {
+    if (!state) return
+    state.composer = { path, line }
+    state.commentsVersion += 1
+    paint()
+    body.querySelector<HTMLElement>('.composer textarea')?.focus()
+  },
+  closeComposer: () => {
+    if (!state?.composer) return
+    state.composer = null
+    state.commentsVersion += 1
+    paint()
+  },
+  revealed: () => {
+    if (state) state.reveal = null
+  },
+  expand: (path, context, focus) => {
+    if (!state) return
+    if (context <= DEFAULT_CONTEXT) state.expanded.delete(path)
+    else state.expanded.set(path, { context, focus })
+    paint()
   }
 })
 
@@ -70,16 +122,111 @@ let state: State | null = null
 let shownText: string | null = null
 let loads = 0
 let bannerTimer: ReturnType<typeof setTimeout> | null = null
+let armTimer: ReturnType<typeof setTimeout> | null = null
+
+const actionHandlers = {
+  vote: (choice: VoteChoice) => {
+    const current = state
+    if (!current) return
+    current.confirmingReject = false
+    void act(current, 'vote', async ref => {
+      const result = await orca.plugin.request('reviews.vote', { ...ref, vote: choice }, LONG_WAIT)
+      return result
+    })
+  },
+  askReject: () => {
+    if (!state) return
+    state.confirmingReject = true
+    paint()
+    chrome.querySelector<HTMLElement>('[data-key="reject-cancel"]')?.focus()
+  },
+  cancelReject: () => {
+    if (!state) return
+    state.confirmingReject = false
+    paint()
+    chrome.querySelector<HTMLElement>('[data-key="vote:reject"]')?.focus()
+  },
+  autoComplete: () => {
+    const current = state
+    if (!current) return
+    void act(current, 'autoComplete', async ({ org, projectId, repoId, prId }) => {
+      const { results } = await orca.plugin.request('prs.autoComplete', { org, prs: [{ projectId, repoId, prId }] }, LONG_WAIT)
+      return results.find(result => result.prId === prId) ?? { ok: false, message: "Azure DevOps didn't answer for this pull request." }
+    })
+  },
+  checkout: () => {
+    const current = state
+    if (!current || current.busy.has('checkout')) return
+    current.busy.add('checkout')
+    paint()
+    orca.plugin
+      .request('reviews.checkout', current.ref, LONG_WAIT)
+      .then(
+        result => {
+          if (state !== current) return
+          if (result.status === 'armed') {
+            current.armed = { message: result.message }
+            if (armTimer !== null) clearTimeout(armTimer)
+            armTimer = setTimeout(() => {
+              armTimer = null
+              if (state !== current) return
+              current.armed = null
+              paint()
+            }, Math.max(0, result.armedUntil - Date.now()))
+          } else tell(result.message, result.status === 'opened' ? 'success' : 'danger')
+        },
+        error => state === current && tell(messageOf(error), 'danger')
+      )
+      .finally(() => {
+        current.busy.delete('checkout')
+        if (state === current) paint()
+      })
+  },
+  cancelCheckout: () => {
+    const current = state
+    if (!current || current.busy.has('checkout')) return
+    current.busy.add('checkout')
+    paint()
+    orca.plugin
+      .request('work.cancelWorkspace', { org: current.ref.org, prId: current.ref.prId }, LONG_WAIT)
+      .then(
+        () => {
+          if (state !== current) return
+          current.armed = null
+          if (armTimer !== null) clearTimeout(armTimer)
+          armTimer = null
+        },
+        error => state === current && tell(messageOf(error), 'danger')
+      )
+      .finally(() => {
+        current.busy.delete('checkout')
+        if (state === current) paint()
+      })
+  }
+}
+
+/** Runs one header action at a time per kind; its result shows as a note, and the pull request reads again. */
+async function act(current: State, kind: ActionKind, send: (ref: ReviewKey) => Promise<ReviewResult>): Promise<void> {
+  if (current.busy.has(kind)) return
+  current.busy.add(kind)
+  paint()
+  const result = await send(current.ref).catch((error): ReviewResult => ({ ok: false, message: messageOf(error) }))
+  current.busy.delete(kind)
+  if (state !== current) return
+  tell(result.message, !result.ok ? 'danger' : result.warn ? 'info' : 'success')
+  void load()
+}
 
 function paint(): void {
   const current = state
   if (!current) return
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.key ?? null
   const head = header(
-    { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language },
+    { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language, chips: [checksChip(current.context)].filter(chip => chip !== null) },
     { refresh: () => (current.loading ? undefined : void load()), copyLink, copyBranch, openInAdo: () => openUrl(current.review?.pr.url) }
   )
   const parts: HTMLElement[] = [head]
+  if (current.review) parts.push(actionsBar({ review: current.review, busy: current.busy, confirmingReject: current.confirmingReject, armed: current.armed }, actionHandlers))
   if (current.banner) parts.push(bannerNode(current.banner.text, current.banner.tone, dismissBanner))
   if (current.review?.message) parts.push(el('p', 'note muted', current.review.message))
   parts.push(sectionBar(current.section, current.review, choose))
@@ -88,29 +235,207 @@ function paint(): void {
   body.classList.toggle('files-body', current.review !== null && current.section === 'files')
   const section = current.section
   if (current.review && section === 'files') {
-    filesView.update(filesModel(current, current.review))
     if (body.firstChild !== filesView.node || body.childNodes.length !== 1) body.replaceChildren(filesView.node)
-  } else if (current.review && section !== 'files') body.replaceChildren(sectionBody(current.review, section))
+    filesView.update(filesModel(current, current.review))
+  } else if (current.review && section !== 'files') {
+    const review = current.review
+    keepingFocus(body, () => body.replaceChildren(sectionBody(review, section)))
+  }
   else if (current.failure) body.replaceChildren(failureNode(current.failure))
   else body.replaceChildren(el('p', 'muted pad', 'Loading the pull request…'))
   if (focused && (document.activeElement === null || document.activeElement === document.body)) chrome.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus()
 }
 
 function sectionBody(review: PrReview, section: Exclude<Section, 'files'>): HTMLElement {
-  if (section === 'overview') return overview(review, url => openUrl(url))
-  return placeholder(SOON[section])
+  const handlers = threadHandlers()
+  const current = state
+  if (section === 'comments')
+    return commentsSection(
+      {
+        threads: review.threads,
+        threadCount: review.threadCount,
+        resolvedOpen: current?.resolvedOpen ?? null,
+        setResolvedOpen: open => {
+          if (current) current.resolvedOpen = open
+        }
+      },
+      handlers,
+      revealThread
+    )
+  if (section === 'commits') {
+    if (current) fetchCommits(current, review)
+    return commitsSection(current?.commits ?? { status: 'loading' }, contextHandlers(() => current && retryCommits(current, review)))
+  }
+  const context = current?.context ?? { status: 'loading' }
+  const parts = contextHandlers(() => current && retryContext(current, review))
+  return overview(review, url => openUrl(url), [workItemsCard(context, parts), card('Add a comment', composer(GENERAL_SLOT, 'Comment on the pull request…', {}, handlers))], [checksCard(context, parts)])
 }
 
-const diffKey = (file: ChangedFile): string => `${file.path}\u0000${file.revision ?? ''}`
+function contextHandlers(retry: () => void): ContextHandlers {
+  return {
+    open: url => openUrl(url),
+    copy: (text, what) => void copy(text, what),
+    retry,
+    now: () => Date.now(),
+    locale: navigator.language,
+    isOpen: id => state?.openItems.has(id) ?? false,
+    setOpen: (id, open) => {
+      if (open) state?.openItems.add(id)
+      else state?.openItems.delete(id)
+    }
+  }
+}
+
+/** Work items and checks are read once per load, for the header's checks chip and for Overview. */
+function fetchContext(current: State, review: PrReview): void {
+  if (current.contextFor === review.loadedAt) return
+  current.contextFor = review.loadedAt
+  // A refresh keeps showing the last answer until the new one comes.
+  if (current.context?.status !== 'ready') current.context = { status: 'loading' }
+  orca.plugin.request('reviews.context', current.ref, LONG_WAIT).then(
+    value => {
+      if (state !== current || current.contextFor !== review.loadedAt) return
+      current.context = { status: 'ready', value }
+      paint()
+    },
+    error => {
+      if (state !== current || current.contextFor !== review.loadedAt) return
+      current.context = { status: 'failed', message: messageOf(error) }
+      paint()
+    }
+  )
+}
+
+function retryContext(current: State, review: PrReview): void {
+  current.contextFor = null
+  current.context = { status: 'loading' }
+  fetchContext(current, review)
+  paint()
+}
+
+function fetchCommits(current: State, review: PrReview): void {
+  if (current.commitsFor === review.loadedAt) return
+  current.commitsFor = review.loadedAt
+  if (current.commits?.status !== 'ready') current.commits = { status: 'loading' }
+  orca.plugin.request('reviews.commits', current.ref, LONG_WAIT).then(
+    value => {
+      if (state !== current || current.commitsFor !== review.loadedAt) return
+      current.commits = { status: 'ready', value }
+      paint()
+    },
+    error => {
+      if (state !== current || current.commitsFor !== review.loadedAt) return
+      current.commits = { status: 'failed', message: messageOf(error) }
+      paint()
+    }
+  )
+}
+
+function retryCommits(current: State, review: PrReview): void {
+  current.commitsFor = null
+  current.commits = { status: 'loading' }
+  paint()
+}
+
+function threadHandlers(): ThreadHandlers {
+  return {
+    draft: slot => state?.drafts.get(slot) ?? '',
+    setDraft: (slot, text) => {
+      if (!state) return
+      if (text === '') state.drafts.delete(slot)
+      else state.drafts.set(slot, text)
+    },
+    busy: slot => state?.writes.get(slot)?.busy ?? false,
+    result: slot => state?.writes.get(slot)?.result ?? null,
+    reply: threadId => {
+      const slot = threadSlot(threadId)
+      void write(slot, ref => orca.plugin.request('reviews.reply', { ...ref, threadId, text: state?.drafts.get(slot) ?? '' }, LONG_WAIT), true)
+    },
+    setStatus: (threadId, status) => void write(threadSlot(threadId), ref => orca.plugin.request('reviews.setStatus', { ...ref, threadId, status }, LONG_WAIT), false),
+    comment: (slot, target: CommentTarget) =>
+      void write(slot, ref => orca.plugin.request('reviews.comment', { ...ref, text: state?.drafts.get(slot) ?? '', ...target }, LONG_WAIT), true),
+    open: url => openUrl(url),
+    now: () => Date.now(),
+    locale: navigator.language
+  }
+}
+
+/** Runs one comment write per box; on success the box empties and the pull request reads again. */
+async function write(slot: string, send: (ref: ReviewKey) => Promise<ReviewResult>, clearsDraft: boolean): Promise<void> {
+  const current = state
+  if (!current || current.writes.get(slot)?.busy) return
+  const mark = (busy: boolean, result: ReviewResult | null) => {
+    current.writes.set(slot, { busy, result })
+    current.commentsVersion += 1
+    if (state === current) paint()
+  }
+  mark(true, null)
+  const result = await send(current.ref).catch((error): ReviewResult => ({ ok: false, message: messageOf(error) }))
+  if (state !== current) return
+  const shown = current.composer !== null && lineSlot(current.composer.path, current.composer.line) === slot
+  const lineBox = slot !== GENERAL_SLOT && !slot.startsWith('thread:')
+  if (!result.ok) {
+    mark(false, result)
+    // A line box closed while it sent can't show its failure, so the banner does.
+    if (lineBox && !shown) tell(result.message, 'danger')
+    return
+  }
+  current.writes.delete(slot)
+  if (clearsDraft) current.drafts.delete(slot)
+  if (shown) current.composer = null
+  current.commentsVersion += 1
+  tell(result.message, result.warn ? 'info' : 'success')
+  void load()
+}
+
+function revealThread(thread: ReviewThread): void {
+  const current = state
+  const anchor = thread.anchor
+  const file = current?.review?.files.find(item => item.path === anchor?.path || item.originalPath === anchor?.path)
+  if (!current || !file) {
+    tell("That comment's file isn't in this pull request's changes any more.", 'info')
+    return
+  }
+  current.section = 'files'
+  current.file = file.path
+  for (const folder of foldersOf(file.path)) current.collapsed.delete(folder)
+  current.reveal = { path: file.path, threadId: thread.id }
+  rememberMemo(current)
+  paint()
+}
+
+function expansionOf(path: string): { context: number; focus: DiffFocus | null } {
+  return state?.expanded.get(path) ?? { context: DEFAULT_CONTEXT, focus: null }
+}
+
+const diffKey = (file: ChangedFile): string => {
+  const { context, focus } = expansionOf(file.path)
+  return [file.path, file.revision ?? '', context, focus ? `${focus.side}${focus.line}` : ''].join('\u0000')
+}
 
 function selectedFile(current: State, review: PrReview): ChangedFile | null {
   const files = orderedFiles(review.files, '')
   return files.find(file => file.path === current.file) ?? files[0] ?? null
 }
 
+/** Line counts cost a read of every file, so they are asked for only once Files is opened, once per load. */
+function fetchStats(current: State, review: PrReview): void {
+  if (current.statsFor === review.loadedAt || review.files.length === 0) return
+  current.statsFor = review.loadedAt
+  orca.plugin.request('reviews.stats', current.ref, LONG_WAIT).then(
+    stats => {
+      if (state !== current || current.statsFor !== review.loadedAt) return
+      current.stats = stats
+      paint()
+    },
+    () => undefined
+  )
+}
+
 function filesModel(current: State, review: PrReview) {
   const selected = selectedFile(current, review)
   if (selected) fetchDiff(current, selected)
+  fetchStats(current, review)
   return {
     files: review.files,
     moreFiles: review.moreFiles,
@@ -118,7 +443,14 @@ function filesModel(current: State, review: PrReview) {
     selected,
     collapsed: current.collapsed,
     viewed: current.viewed,
-    diff: selected ? diffStateOf(selected) : null
+    diff: selected ? diffStateOf(selected) : null,
+    mode: current.mode,
+    context: selected ? expansionOf(selected.path).context : DEFAULT_CONTEXT,
+    stats: current.stats,
+    threads: review.threads,
+    composer: current.composer,
+    reveal: current.reveal,
+    commentsVersion: current.commentsVersion
   }
 }
 
@@ -140,7 +472,9 @@ function fetchDiff(current: State, file: ChangedFile): void {
   const key = diffKey(file)
   if (diffs.has(key) || diffFailures.has(key) || diffsLoading.has(key)) return
   diffsLoading.add(key)
-  orca.plugin.request('reviews.diff', { ...current.ref, path: file.path }, LONG_WAIT).then(
+  const { context, focus } = expansionOf(file.path)
+  const request = context === DEFAULT_CONTEXT ? { ...current.ref, path: file.path } : { ...current.ref, path: file.path, context, ...(focus ? { focus } : {}) }
+  orca.plugin.request('reviews.diff', request, LONG_WAIT).then(
     diff => {
       if (state !== current) return
       diffsLoading.delete(key)
@@ -157,7 +491,7 @@ function fetchDiff(current: State, file: ChangedFile): void {
 }
 
 function rememberMemo(current: State): void {
-  const memo: PrMemo = { section: current.section, file: current.file, viewed: current.viewed }
+  const memo: PrMemo = { section: current.section, file: current.file, viewed: current.viewed, mode: current.mode }
   memory.remember(memoKey(current.ref.org, current.ref.prId), memo)
 }
 
@@ -261,6 +595,8 @@ async function load(): Promise<void> {
     if (mine !== loads || state !== current) return
     current.review = review
     current.failure = null
+    current.commentsVersion += 1
+    fetchContext(current, review)
   } catch (error) {
     if (mine !== loads || state !== current) return
     current.failure = messageOf(error)
@@ -271,8 +607,10 @@ async function load(): Promise<void> {
 }
 
 function openRef(ref: ReviewKey): void {
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {} }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set() }
   state = next
+  if (armTimer !== null) clearTimeout(armTimer)
+  armTimer = null
   diffs.clear()
   diffFailures.clear()
   diffsLoading.clear()
@@ -284,6 +622,7 @@ function openRef(ref: ReviewKey): void {
     next.file ??= memo.file
     for (const folder of next.file ? foldersOf(next.file) : []) next.collapsed.delete(folder)
     next.viewed = { ...memo.viewed, ...next.viewed }
+    next.mode = memo.mode
     paint()
   })
   void load()
@@ -304,6 +643,7 @@ function textOf(doc: EditorDocument): string {
 
 function applyTheme(colorScheme: 'light' | 'dark'): void {
   document.documentElement.style.colorScheme = colorScheme
+  document.documentElement.classList.toggle('dark', colorScheme === 'dark')
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -333,6 +673,14 @@ function onKey(event: KeyboardEvent): void {
 async function start(): Promise<void> {
   applyTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light')
   orca.on('theme', theme => applyTheme(theme.colorScheme))
+  orca.plugin.on('workspace.armChanged', arm => {
+    const current = state
+    if (!current?.armed || sameArm(arm, { org: current.ref.org, prId: current.ref.prId })) return
+    current.armed = null
+    if (armTimer !== null) clearTimeout(armTimer)
+    armTimer = null
+    paint()
+  })
   window.addEventListener('pagehide', () => void memory.flush())
   document.addEventListener('keydown', onKey)
   document.addEventListener('visibilitychange', () => {

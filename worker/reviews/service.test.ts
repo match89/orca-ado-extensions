@@ -8,7 +8,7 @@ import { byteLength } from '../budget'
 import { isOnePr, ME } from '../prs/fake-prs'
 import { diffText, splitLines } from './diff'
 import { fakeReviews, isBlob, isChanges, isItem, isIterations, isThreads } from './fake-reviews'
-import { createReviews } from './service'
+import { createReviews, MAX_STATS_FILES } from './service'
 
 const T0 = Date.parse('2026-11-06T10:00:00Z')
 const KEY: ReviewKey = { org: ORG, projectId: PROJECT, repoId: REPO, prId: 4110 }
@@ -171,15 +171,15 @@ test('diff reads each side once and reuses it', async () => {
   assert.deepEqual(added.lines, { old: null, new: 16 })
   assert.deepEqual(itemsRead(since(count)), [`${COMMON}:${LEGACY}`, `${SOURCE}:${REDIRECT_TEST}`])
 
-  for (const prId of [9001, 9002, 9003, 9004, 9005]) await diff(REDIRECT, { ...KEY, prId })
+  for (let prId = 9001; prId <= 9010; prId += 1) await diff(REDIRECT, { ...KEY, prId })
   count = ado.calls.length
-  await diff(REDIRECT, { ...KEY, prId: 9005 })
+  await diff(REDIRECT, { ...KEY, prId: 9010 })
   assert.equal(since(count).length, 0, 'a recent pull request keeps its facts')
   await diff(REDIRECT)
   assert.deepEqual(
     since(count).map(call => (isIterations(call) ? 'iterations' : isChanges(call) ? 'changes' : call.path)),
     ['iterations', 'changes'],
-    'the sixth pull request pushed out the first one, and the text stayed cached'
+    'the eleventh pull request pushed out the first one, and the text stayed cached'
   )
 
   const fresh = harness()
@@ -469,4 +469,128 @@ test('a review of 2,000 files and 300 long comments fits the answer budget and s
   assert.deepEqual(await diff(generated), { path: generated, text: null, message: TOO_LARGE, lines: { old: 'unknown', new: 'unknown' } })
   assert.equal(ado.count(isItem), 0)
   assert.equal(ado.count(isBlob), 2)
+})
+
+test('diff passes a context and a focus through, and ignores ones that are not well formed', async () => {
+  const { diff, reviews, content } = harness()
+  const before = content(COMMON, REDIRECT)
+  const after = content(SOURCE, REDIRECT)
+  const wide = await reviews.diff({ ...KEY, path: REDIRECT, context: 10 })
+  assert.equal(wide.text, diffText(before, after, { context: 10 }).text)
+  assert.notEqual(wide.text, (await diff(REDIRECT)).text)
+  for (const context of ['10', null, Number.NaN] as unknown[]) {
+    const odd = await reviews.diff({ ...KEY, path: REDIRECT, context } as never)
+    assert.equal(odd.text, diffText(before, after).text, String(context))
+  }
+
+  const pad = 'with enough padding text to make the diff large'
+  const oldLines = Array.from({ length: 3_000 }, (_, i) => `line ${i + 1} ${pad}`)
+  const large = {
+    old: oldLines.map(line => `${line}\n`).join(''),
+    new: oldLines.map((line, i) => `${i % 10 === 0 ? line.replace(pad, `changed ${pad}`) : line}\n`).join('')
+  }
+  const big = harness()
+  big.ado.review.files[`${COMMON}:${REDIRECT}`].content = large.old
+  big.ado.review.files[`${SOURCE}:${REDIRECT}`].content = large.new
+  const focus = { side: 'new', line: 2_501 } as const
+  const around = await big.reviews.diff({ ...KEY, path: REDIRECT, focus })
+  const expected = diffText(large.old, large.new, { focus })
+  assert.deepEqual([around.text, around.message], [expected.text, expected.message])
+  assert.ok((around.text ?? '').includes('line 2501 changed'))
+  for (const odd of [{ side: 'middle', line: 2_501 }, { side: 'new', line: 0 }, { side: 'new', line: 1.5 }, { side: 'new' }, 'new:2501'] as unknown[]) {
+    const start = await big.reviews.diff({ ...KEY, path: REDIRECT, focus: odd } as never)
+    assert.equal(start.message, diffText(large.old, large.new).message, JSON.stringify(odd))
+    assert.ok(!(start.text ?? '').includes('line 2501 changed'), JSON.stringify(odd))
+  }
+})
+
+test('stats counts each file once, reads nothing for an unchanged rename, and says null for a binary file', async () => {
+  const { ado, reviews, content, since } = harness()
+  const stats = await reviews.stats(KEY)
+  assert.deepEqual(stats, {
+    counts: {
+      [REDIRECT]: { added: 6, removed: 2 },
+      [REDIRECT_TEST]: { added: 16, removed: 0 },
+      [LEGACY]: { added: 0, removed: 10 },
+      [AUTH_DOC]: { added: 0, removed: 0 },
+      [LOCK]: null
+    },
+    more: false
+  })
+  assert.deepEqual(itemsRead(ado.calls).sort(), [`${COMMON}:${REDIRECT}`, `${COMMON}:${LEGACY}`, `${SOURCE}:${REDIRECT}`, `${SOURCE}:${REDIRECT_TEST}`, `${SOURCE}:${LOCK}`].sort())
+  assert.equal(ado.calls.filter(call => isIterations(call) || isChanges(call)).length, 2)
+
+  let count = ado.calls.length
+  assert.deepEqual(await reviews.stats(KEY), stats)
+  assert.equal(since(count).length, 0, 'a second call makes no calls')
+
+  const changes = fixture<{ changeEntries: Record<string, any>[] }>('pr-changes-4110')
+  changes.changeEntries.find(entry => entry.item.path === REDIRECT)!.item.objectId = 'c0ffee01000000000000000000000000000000a3'
+  ado.on(isChanges, () => json(200, changes))
+  ado.review.files[`${SOURCE}:${REDIRECT}`] = { objectId: 'c0ffee01000000000000000000000000000000a3', content: `${content(COMMON, REDIRECT)}// one more\n`, isBinary: false }
+  await reviews.open(KEY)
+  count = ado.calls.length
+  const pushed = await reviews.stats(KEY)
+  assert.deepEqual(pushed.counts[REDIRECT], { added: 1, removed: 0 })
+  assert.deepEqual({ ...pushed.counts, [REDIRECT]: null }, { ...stats.counts, [REDIRECT]: null })
+  assert.deepEqual(itemsRead(since(count)), [`${SOURCE}:${REDIRECT}`], 'only the pushed file is read again')
+  assert.equal(since(count).length, 2, 'its blob size and its text')
+})
+
+test('stats for one pull request asked twice at once share one run', async () => {
+  const { ado, reviews } = harness()
+  const held = ado.hold(isChanges)
+  const first = reviews.stats(KEY)
+  const second = reviews.stats(KEY)
+  await until(() => ado.count(isChanges) === 1)
+  held.release()
+  const [a, b] = await Promise.all([first, second])
+  assert.deepEqual(a, b)
+  assert.deepEqual([ado.count(isIterations), ado.count(isChanges), ado.count(isItem)], [1, 1, 5])
+
+  const count = ado.calls.length
+  await reviews.stats(KEY)
+  assert.equal(ado.calls.length, count, 'the finished run is not kept as a pending one')
+})
+
+test('stats counts the first 200 files and says there are more', async () => {
+  const { ado, reviews } = harness()
+  const entries = Array.from({ length: MAX_STATS_FILES + 1 }, (_, i) => ({
+    changeTrackingId: i + 1,
+    item: { objectId: `same${i}`, originalObjectId: `same${i}`, gitObjectType: 'blob', path: `/src/moved/f${String(i).padStart(3, '0')}.ts` },
+    originalPath: `/src/old/f${String(i).padStart(3, '0')}.ts`,
+    changeType: 'rename'
+  }))
+  ado.on(isChanges, () => json(200, { changeEntries: entries, nextSkip: 0, nextTop: 0 }))
+  const stats = await reviews.stats(KEY)
+  assert.equal(stats.more, true)
+  assert.equal(Object.keys(stats.counts).length, MAX_STATS_FILES)
+  assert.deepEqual(stats.counts['/src/moved/f199.ts'], { added: 0, removed: 0 })
+  assert.equal('/src/moved/f200.ts' in stats.counts, false)
+  assert.equal(ado.count(isItem) + ado.count(isBlob), 0, 'unchanged renames are counted without reading them')
+})
+
+test('a refresh while stats run starts a new count from the new files, and the old run finishing keeps it', async () => {
+  const { ado, reviews, content } = harness()
+  const PUSHED = 'c0ffee01000000000000000000000000000000a3'
+  const first = ado.hold(isItem)
+  const stale = reviews.stats(KEY)
+  await until(() => ado.count(isItem) > 0)
+  assert.equal(reviews.stats(KEY), stale, 'while nothing changed, an ask joins the running count')
+
+  const changes = fixture<{ changeEntries: Record<string, any>[] }>('pr-changes-4110')
+  changes.changeEntries.find(entry => entry.item.path === REDIRECT)!.item.objectId = PUSHED
+  ado.on(isChanges, () => json(200, changes))
+  ado.review.files[`${SOURCE}:${REDIRECT}`] = { objectId: PUSHED, content: `${content(COMMON, REDIRECT)}// one more\n`, isBinary: false }
+  const second = ado.hold(call => isBlob(call) && call.path.endsWith(`/blobs/${PUSHED}`))
+  await reviews.open(KEY)
+
+  const fresh = reviews.stats(KEY)
+  assert.notEqual(fresh, stale, 'the refresh started a new count')
+  await until(() => ado.calls.some(call => isBlob(call) && call.path.endsWith(`/blobs/${PUSHED}`)))
+  first.release()
+  assert.deepEqual((await stale).counts[REDIRECT], { added: 6, removed: 2 })
+  assert.equal(reviews.stats(KEY), fresh, 'the old run finishing did not drop the new one')
+  second.release()
+  assert.deepEqual((await fresh).counts[REDIRECT], { added: 1, removed: 0 })
 })

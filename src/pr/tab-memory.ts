@@ -7,6 +7,7 @@ export interface PrMemo {
   file: string | null
   /** Viewed files, each with the revision it was viewed at. */
   viewed: Record<string, string>
+  mode: 'unified' | 'split'
 }
 
 interface Stored extends PrMemo {
@@ -58,7 +59,7 @@ export function createPrMemory(store: MemoStore, deps: { now: () => number; time
     async recall(key) {
       const memo = pending.get(key) ?? (await store.get(key).catch(() => null))
       if (!isStored(memo)) return null
-      return { section: memo.section, file: typeof memo.file === 'string' ? memo.file : null, viewed: viewedOf(memo.viewed) }
+      return { section: memo.section, file: typeof memo.file === 'string' ? memo.file : null, viewed: viewedOf(memo.viewed), mode: memo.mode === 'split' ? 'split' : 'unified' }
     },
     remember(key, memo) {
       pending.set(key, { ...memo, viewed: fitViewed(memo.viewed), at: deps.now() })
