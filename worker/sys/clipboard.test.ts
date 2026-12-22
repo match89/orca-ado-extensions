@@ -191,6 +191,23 @@ test('Linux falls back to xclip on :0 with XAUTHORITY', async () => {
   assert.ok(!('WAYLAND_DISPLAY' in call.env))
 })
 
+test('writePlain copies plain text: as text on Wayland and X11, and with escaped HTML beside it on macOS', async () => {
+  const text = 'feature/a<b>&c'
+  const wayland = recorder()
+  await createClipboard(depsFor(wayland.spawn, { platform: 'linux', find: findOnly('wl-copy'), list: () => ['wayland-0'] })).writePlain(text)
+  assert.deepEqual(wayland.calls[0].args, ['--type', 'text/plain;charset=utf-8'])
+  assert.equal(wayland.calls[0].input, text)
+
+  const x11 = recorder()
+  await createClipboard(depsFor(x11.spawn, { platform: 'linux', find: findOnly('xclip'), exists: path => path === '/tmp/.X11-unix/X0' })).writePlain(text)
+  assert.deepEqual(x11.calls[0].args, ['-selection', 'clipboard', '-t', 'UTF8_STRING'])
+  assert.equal(x11.calls[0].input, text)
+
+  const mac = recorder()
+  await createClipboard(depsFor(mac.spawn)).writePlain(text)
+  assert.deepEqual(JSON.parse(mac.calls[0].input), { html: 'feature/a&lt;b&gt;&amp;c', plain: text })
+})
+
 test('Linux without either tool gives the install message', async () => {
   const { calls, spawn } = recorder()
   const clipboard = createClipboard(depsFor(spawn, { platform: 'linux', list: () => ['wayland-0'] }))

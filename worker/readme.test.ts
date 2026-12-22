@@ -2,7 +2,6 @@ import * as fs from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import manifest from '../orca-plugin.json' with { type: 'json' }
 import { MAX_COMMENTS_SHOWN, MAX_FILE_ROWS, MAX_THREAD_CARDS } from '../src/panel/prs/review/fit'
-import { MERGED_SHOWN } from '../src/panel/prs/rows'
 import { MAX_DIFF_BYTES } from '../src/shared/diff'
 import { MAX_STAGE_CHIPS } from '../src/shared/pipelines'
 import { MAX_REVIEW_COMMENT } from '../src/shared/reviews'
@@ -313,7 +312,7 @@ test('the pending Microsoft checks name the sign-in details, Reconnect and the c
 test('the README describes the grouped tabs and Open in tab', async () => {
   const text = await readme()
   const expected: Record<string, string[]> = {
-    'The PRs tab': ['Across repos', 'Across projects', '**Mine**', '**To review**', '`To review · 12`', '`+ N merged · show`', '\n### Approve\n', '\n### Auto-complete\n'],
+    'The PRs tab': ['**More actions**', '**Copy link**', '**Copy branch**', '**Mine**', '**To review**', '`To review · 12`', '`+ N merged · show`', '\n### Approve\n', '\n### Auto-complete\n'],
     'The Pipelines tab': ['**All repos**'],
     'Opening the sprint and the board': ['**Open sprint**', '**+ → Azure DevOps board**'],
     'The sprint': ['### Suggest moves', '`Move to <column>`', '**Dismiss**'],
@@ -324,14 +323,15 @@ test('the README describes the grouped tabs and Open in tab', async () => {
     return phrases.filter(phrase => !body.includes(phrase)).map(phrase => `${title}: ${phrase}`)
   })
   assert.deepEqual(missing, [])
+  for (const stale of ['release set', 'Across repos', 'Across projects']) assert.ok(!section(text, 'The PRs tab').toLowerCase().includes(stale.toLowerCase()), `${stale} no longer describes the PRs tab`)
   for (const stale of ['**Open board**', 'Approve all', 'Auto-complete all', '**Other**', '**To review (N)**', 'Waiting for approval** box']) {
     assert.ok(!text.includes(stale), `${stale} no longer describes the panel`)
   }
 })
 
-test('the README states the merged row, wide table and reader limits the code enforces', async () => {
+test('the README states the merged fold, wide table and reader limits the code enforces', async () => {
   const text = await readme()
-  assert.ok(section(text, 'The PRs tab').includes(`the first ${MERGED_SHOWN} merged pull requests`), 'the merged rows kept in view are stated')
+  assert.ok(section(text, 'The PRs tab').includes('Merged pull requests fold into `+ N merged · show` at the end of their section.'), 'the merged fold is stated')
   const wiki = section(text, 'The Wiki tab')
   assert.ok(wiki.includes(`${WIDE_TABLE_COLUMNS} or more columns`), 'the wide table column count is stated')
   assert.ok(wiki.includes(`more than ${WIDE_TABLE_CHARS} characters`), 'the wide table width is stated')
@@ -419,12 +419,7 @@ test('each toolbar is two rows, the controls then Updated and the icon buttons, 
 test('a group header carries its count and only the hint sits under it', async () => {
   const text = await readme()
   const prs = section(text, 'The PRs tab')
-  for (const phrase of [
-    "Its header line has the project's name and a count such as `3 sets`.",
-    'a hint such as `1 needs you` sits under the header when something does',
-    '`Fabrikam · fabrikam-web · 3 sets`',
-    '`Fabrikam · 2 repos · 3 sets`'
-  ]) {
+  for (const phrase of ["the repository's name and a count such as `web-app · 3 pull requests`", 'When some need you, `1 needs you` shows at its right in red']) {
     assert.ok(prs.includes(phrase), `The PRs tab: ${phrase}`)
   }
   const pipelines = section(text, 'The Pipelines tab')

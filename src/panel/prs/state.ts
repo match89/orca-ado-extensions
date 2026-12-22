@@ -17,6 +17,7 @@ export const reviewNotice = atom<string | null>(null)
 export const refreshing = atom(false)
 const outcomes = atom<Outcome[]>([])
 const mergedShown = atom<string[]>([])
+const expanded = atom<string[]>([])
 const acting = atom<number[]>([])
 const source = atom<string | null>(null)
 const visibility = surfaceVisibility('prs')
@@ -55,6 +56,7 @@ const surface: SyncedSurface = {
     set(outcomes, [])
     set(acting, [])
     set(mergedShown, [])
+    set(expanded, [])
     set(notice, null)
     set(reviewNotice, null)
     set(refreshing, false)
@@ -88,10 +90,32 @@ export async function refresh(org: string): Promise<void> {
   if (read(source) === org) set(refreshing, false)
 }
 
-export const isMergedShown = (setKey: string): boolean => read(mergedShown).includes(setKey)
+const toggled = (keys: readonly string[], key: string): string[] => (keys.includes(key) ? keys.filter(each => each !== key) : [...keys, key])
 
-export const toggleMerged = (setKey: string): void =>
-  update(mergedShown, keys => (keys.includes(setKey) ? keys.filter(key => key !== setKey) : [...keys, setKey]))
+export const isMergedShown = (sectionKey: string): boolean => read(mergedShown).includes(sectionKey)
+
+export const toggleMerged = (sectionKey: string): void => update(mergedShown, keys => toggled(keys, sectionKey))
+
+/** Whether a card shows its row of actions. */
+export const isExpanded = (cardKey: string): boolean => read(expanded).includes(cardKey)
+
+export const toggleExpanded = (cardKey: string): void => update(expanded, keys => toggled(keys, cardKey))
+
+/** Copies plain text for a pull request; the card shows that it was copied, or why not. */
+export async function copyFor(pr: PrSummary, text: string, what: string): Promise<void> {
+  const org = read(source)
+  const ids = [pr.prId]
+  update(outcomes, list => list.filter(outcome => !sharesPr(outcome.prIds, ids)))
+  let outcome: Outcome
+  try {
+    await plugin.request('prs.copy', { text })
+    outcome = { prIds: ids, results: [{ prId: pr.prId, ok: true, message: `Copied ${what}.` }] }
+  } catch (error) {
+    outcome = { prIds: ids, error: messageOf(error) }
+  }
+  if (read(source) !== org) return
+  update(outcomes, list => [...list, outcome])
+}
 
 export function openPr(url: string): void {
   const org = read(source)

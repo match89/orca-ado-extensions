@@ -1,50 +1,74 @@
 import { assert, test } from 'orca/testing'
 import type { PrChecks, PrSummary } from '../../shared/prs'
 import { NOW, prOf, reviewerOf, setOf } from './fixtures'
-import { branchPattern, MERGED_SHOWN, MIN_BRANCH_PREFIX, needsApprove, needsAutoComplete, needsYou, placeChip, prPlace, setPlaces, statusChip, waitingOn } from './rows'
+import { attentionThenNewest, needsApprove, needsAttention, needsAutoComplete, prKeyOf, prPlace, prsOfSets, statusChips, voteChips, waitingOn } from './rows'
 
 const checks = (build: PrChecks['build'], policies: PrChecks['policies']): PrChecks => ({ build, policies })
 
 const voted = (...votes: number[]) => votes.map((vote, index) => reviewerOf(`Reviewer ${index}`, vote))
 
-const statusOf = (over: Partial<PrSummary>) => statusChip(prOf(1, over))
+const textsOf = (over: Partial<PrSummary>) => statusChips(prOf(1, over)).map(chip => `${chip.tone}:${chip.text}`)
 
-test('statusChip gives one chip: merged alone, else draft, the worst check and auto-complete in one text with the check\'s tone', () => {
+test('statusChips gives merged or abandoned alone, else one chip per fact in draft, conflicts, build, policies, auto-complete order', () => {
   const everything: Partial<PrSummary> = { isDraft: true, autoComplete: true, mergeStatus: 'conflicts', checks: checks('failed', 'rejected'), reviewers: voted(-10, -5) }
-  assert.deepEqual(statusOf({ ...everything, status: 'completed', closedAt: NOW }), { tone: 'success', text: 'merged' })
-  assert.deepEqual(statusOf({ ...everything, status: 'abandoned', closedAt: NOW }), { tone: 'neutral', text: 'abandoned' })
-
-  const worst: [Partial<PrSummary>, string, string][] = [
-    [{ mergeStatus: 'conflicts', checks: checks('failed', 'rejected'), reviewers: voted(-10, -5) }, 'danger', 'conflicts'],
-    [{ checks: checks('failed', 'rejected'), reviewers: voted(-10, -5) }, 'danger', '✗ build'],
-    [{ checks: checks('running', 'rejected'), reviewers: voted(-10, -5) }, 'danger', '✗ policies'],
-    [{ checks: checks('running', 'pending'), reviewers: voted(-5, -10) }, 'danger', 'rejected'],
-    [{ checks: checks('running', 'pending'), reviewers: voted(10, -5) }, 'warning', 'waiting for author'],
-    [{ checks: checks('running', 'approved'), reviewers: voted(10, 5) }, 'warning', 'building'],
-    [{ checks: checks('succeeded', 'pending') }, 'neutral', '· policies'],
-    [{ checks: checks('succeeded', 'none') }, 'success', '✓ build'],
-    [{ checks: checks('none', 'approved') }, 'success', '✓ build']
-  ]
-  for (const [over, tone, text] of worst) assert.deepEqual(statusOf(over), { tone, text }, text)
-
-  assert.deepEqual(statusOf({ isDraft: true, checks: checks('running', 'pending') }), { tone: 'warning', text: 'draft · building' })
-  assert.deepEqual(statusOf({ autoComplete: true, checks: checks('succeeded', 'approved') }), { tone: 'success', text: '✓ build · auto-complete' })
-  assert.deepEqual(statusOf({ isDraft: true, autoComplete: true, mergeStatus: 'conflicts' }), { tone: 'danger', text: 'draft · conflicts · auto-complete' })
-  assert.deepEqual(statusOf({ autoComplete: true }), { tone: 'accent', text: 'auto-complete' })
-  assert.deepEqual(statusOf({ isDraft: true, autoComplete: true, checks: checks('none', 'none') }), { tone: 'accent', text: 'draft · auto-complete' })
-  assert.deepEqual(statusOf({ isDraft: true }), { tone: 'neutral', text: 'draft' })
-  assert.equal(statusOf({}), null)
-  assert.equal(statusOf({ checks: checks('none', 'none'), reviewers: voted(10, 5, 0) }), null)
+  assert.deepEqual(textsOf({ ...everything, status: 'completed', closedAt: NOW }), ['success:merged'])
+  assert.deepEqual(textsOf({ ...everything, status: 'abandoned', closedAt: NOW }), ['neutral:abandoned'])
+  assert.deepEqual(textsOf(everything), ['neutral:draft', 'danger:conflicts', 'danger:✗ build', 'danger:✗ policies', 'accent:auto-complete'])
+  assert.deepEqual(textsOf({ checks: checks('running', 'pending') }), ['warning:building', 'neutral:policies pending'])
+  assert.deepEqual(textsOf({ checks: checks('succeeded', 'approved') }), ['success:✓ build', 'success:✓ policies'])
+  assert.deepEqual(textsOf({ checks: checks('none', 'none') }), [])
+  assert.deepEqual(textsOf({ reviewers: voted(-10, -5, 10) }), [], 'votes have their own chips')
+  assert.deepEqual(textsOf({}), [])
 })
 
-test('placeChip names the repository in Across repos and the project / repository in Across projects, and nothing elsewhere', () => {
-  const api = prOf(2, { repoId: 'repo-api', repoName: 'fabrikam-api', checks: checks('failed', 'none') })
-  assert.deepEqual(placeChip(api, 'repo'), { tone: 'neutral', text: 'fabrikam-api' })
-  assert.deepEqual(placeChip(api, 'project'), { tone: 'neutral', text: 'Fabrikam Web / fabrikam-api' })
-  assert.equal(placeChip(api, null), null)
-  assert.deepEqual(placeChip(prOf(3), 'project'), { tone: 'neutral', text: 'Fabrikam Web / web-app' })
-  assert.deepEqual(placeChip(prOf(4, { status: 'completed', closedAt: NOW }), 'repo'), { tone: 'neutral', text: 'web-app' })
-  assert.deepEqual(statusChip(api), { tone: 'danger', text: '✗ build' })
+test('voteChips counts approvals and rejections, flags waiting for the author, skips closed pull requests and approvals from declined reviewers', () => {
+  const texts = (over: Partial<PrSummary>) => voteChips(prOf(1, over)).map(chip => `${chip.tone}:${chip.text}`)
+  assert.deepEqual(texts({ reviewers: voted(10, 5, -10, -5, -5, 0) }), ['success:✓ 2 approved', 'danger:✗ 1 rejected', 'warning:waiting for author'])
+  assert.deepEqual(texts({ reviewers: voted(10) }), ['success:✓ 1 approved'])
+  assert.deepEqual(texts({ reviewers: [reviewerOf('Declined', 10, { hasDeclined: true }), ...voted(0)] }), [])
+  assert.deepEqual(texts({ reviewers: voted(10, -10), status: 'completed', closedAt: NOW }), [])
+  assert.deepEqual(texts({}), [])
+})
+
+test('a declined reviewer\'s rejection or wait still gives a chip, so a danger border always has one', () => {
+  const declined = (vote: number) => prOf(1, { reviewers: [reviewerOf('Declined', vote, { hasDeclined: true })] })
+  assert.deepEqual(voteChips(declined(-10)).map(chip => `${chip.tone}:${chip.text}`), ['danger:✗ 1 rejected'])
+  assert.deepEqual(voteChips(declined(-5)).map(chip => `${chip.tone}:${chip.text}`), ['warning:waiting for author'])
+  assert.equal(needsAttention(declined(-10)), true)
+})
+
+test('needsAttention looks for conflicts, a failed build, rejected policies or a rejecting or waiting vote on an active pull request', () => {
+  const needing: Partial<PrSummary>[] = [
+    { mergeStatus: 'conflicts' },
+    { checks: checks('failed', 'none') },
+    { checks: checks('none', 'rejected') },
+    { reviewers: voted(-10) },
+    { reviewers: voted(-5) }
+  ]
+  for (const over of needing) assert.equal(needsAttention(prOf(1, over)), true, JSON.stringify(over))
+  assert.equal(needsAttention(prOf(1, { isDraft: true, checks: checks('running', 'pending'), reviewers: voted(0, 5, 10) })), false)
+  assert.equal(needsAttention(prOf(1, { status: 'completed', closedAt: NOW, mergeStatus: 'conflicts', reviewers: voted(-10) })), false)
+})
+
+test('attentionThenNewest puts pull requests needing attention first, then active before closed, then newest, then highest id', () => {
+  const prs = [
+    prOf(1, { createdAt: NOW + 50, status: 'completed', closedAt: NOW }),
+    prOf(2, { createdAt: NOW }),
+    prOf(3, { createdAt: NOW + 10 }),
+    prOf(4, { createdAt: NOW - 100, mergeStatus: 'conflicts' }),
+    prOf(5, { createdAt: NOW }),
+    prOf(6, { createdAt: NOW + 99, status: 'completed', closedAt: NOW, mergeStatus: 'conflicts' })
+  ]
+  assert.deepEqual([...prs].sort(attentionThenNewest).map(pr => pr.prId), [4, 3, 5, 2, 6, 1])
+})
+
+test('prsOfSets lists every pull request once, keyed by project, repository and id', () => {
+  const shared = prOf(1)
+  const sameIdElsewhere = prOf(1, { repoId: 'repo-api', repoName: 'fabrikam-api' })
+  const prs = prsOfSets([setOf([shared, prOf(2)]), setOf([prOf(1, { title: 'Later copy' }), sameIdElsewhere])])
+  assert.deepEqual(prs.map(prKeyOf), ['proj-web/repo-web/1', 'proj-web/repo-web/2', 'proj-web/repo-api/1'])
+  assert.equal(prs[0].title, 'Change 1', 'the first copy wins')
+  assert.deepEqual(prsOfSets([]), [])
 })
 
 test('waitingOn names required reviewers who have not voted or declined', () => {
@@ -62,18 +86,6 @@ test('waitingOn names required reviewers who have not voted or declined', () => 
   assert.equal(waitingOn(prOf(1)), null)
   assert.equal(waitingOn(prOf(1, { reviewers, status: 'completed', closedAt: NOW })), null, 'a merged pull request waits for nobody')
   assert.equal(waitingOn(prOf(1, { reviewers, status: 'abandoned', closedAt: NOW })), null)
-})
-
-test('branchPattern turns a shared prefix into * and counts unrelated branches', () => {
-  assert.equal(MIN_BRANCH_PREFIX, 4)
-  assert.equal(branchPattern(['feature/login']), 'feature/login')
-  assert.equal(branchPattern(['feature/login', 'feature/logout']), 'feature/log*')
-  assert.equal(branchPattern(['release/2026.11', 'release/2026.12', 'release/2026.12-hotfix']), 'release/2026.1*')
-  assert.equal(branchPattern(['feat/a', 'feat/b']), 'feat/*')
-  assert.equal(branchPattern(['abcd1', 'abcd2']), 'abcd*')
-  assert.equal(branchPattern(['abc1', 'abc2']), '2 branches')
-  assert.equal(branchPattern(['feature/login', 'hotfix/login', 'main']), '3 branches')
-  assert.equal(branchPattern(['feature/login', 'feature/login']), 'feature/login')
 })
 
 test('needsApprove and needsAutoComplete skip drafts, finished pull requests and ones already done', () => {
@@ -95,25 +107,7 @@ test('needsApprove and needsAutoComplete skip drafts, finished pull requests and
   assert.equal(needsAutoComplete(prOf(1, { status: 'abandoned', closedAt: NOW })), false)
 })
 
-test('needsYou looks for conflicts, a failed build, rejected policies or a rejecting or waiting vote on an active pull request', () => {
-  const needing: Partial<PrSummary>[] = [
-    { mergeStatus: 'conflicts' },
-    { checks: checks('failed', 'none') },
-    { checks: checks('none', 'rejected') },
-    { reviewers: voted(-10) },
-    { reviewers: voted(-5) }
-  ]
-  for (const over of needing) assert.equal(needsYou(setOf([prOf(1), prOf(2, over)])), true, JSON.stringify(over))
-  assert.equal(needsYou(setOf([prOf(1, { isDraft: true, checks: checks('running', 'pending'), reviewers: voted(0, 5, 10) })])), false)
-  assert.equal(needsYou(setOf([prOf(1, { status: 'completed', closedAt: NOW, mergeStatus: 'conflicts', reviewers: voted(-10) })])), false)
-})
-
-test('a pull request\'s place is its project and repository, and a set has one per pull request', () => {
+test('a pull request\'s place is its project and repository', () => {
   const api = prOf(2, { projectId: 'proj-tools', projectName: 'Contoso Tools', repoId: 'repo-tools-app', repoName: 'web-app' })
   assert.deepEqual(prPlace(api), { projectId: 'proj-tools', projectName: 'Contoso Tools', repoId: 'repo-tools-app', repoName: 'web-app' })
-  assert.deepEqual(setPlaces(setOf([prOf(1), api])), [
-    { projectId: 'proj-web', projectName: 'Fabrikam Web', repoId: 'repo-web', repoName: 'web-app' },
-    { projectId: 'proj-tools', projectName: 'Contoso Tools', repoId: 'repo-tools-app', repoName: 'web-app' }
-  ])
-  assert.equal(MERGED_SHOWN, 2)
 })

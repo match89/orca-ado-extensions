@@ -1,4 +1,4 @@
-import { afterEach, assert, hostError, test, type MockRequests, type TestPanel } from 'orca/testing'
+import { afterEach, assert, hostError, test, type MockRequests, type TestPanel, type TestQuery } from 'orca/testing'
 import type { ReleaseSet } from '../../shared/prs'
 import type { Approver } from '../../shared/pipelines'
 import { APPROVAL_TEMPLATE } from '../../shared/share/approval-items'
@@ -43,7 +43,6 @@ const prefsOf = (over: Partial<SharePrefsView> = {}): SharePrefsView => ({
 const defaultSet = (): ReleaseSet =>
   setOf([
     prOf(55, { target: 'develop', reviewers: [reviewerOf('Grace Hopper', 0), reviewerOf('Release Approvers', 0, { isGroup: true })] }),
-    prOf(56, { target: 'qa', reviewers: [reviewerOf('Grace Hopper', 10)] }),
     prOf(57, { target: 'main', status: 'completed', closedAt: NOW })
   ])
 
@@ -55,8 +54,18 @@ async function share(more: MockRequests = {}, options: { sets?: ReleaseSet[]; or
     { persisted: { workspace: { tab: 'prs' } } }
   )
   panel = mounted.panel
-  await panel.press({ type: 'Button', text: 'Share…' })
+  await shareFrom(55)
   return mounted.host
+}
+
+/** Presses Share… in the More actions row of the pull request's card, opening the row first. */
+async function shareFrom(prId: number): Promise<void> {
+  const meta = panel.find({ type: 'Text', text: new RegExp(`^!${prId} · `) })
+  assert.ok(meta, `!${prId} is drawn`)
+  const card = meta.path.replace(/\/[^/]+$/, '')
+  const within = (query: TestQuery) => panel.findAll(query).filter(item => item.path.startsWith(`${card}/`))
+  if (within({ type: 'Button', text: 'Share…' }).length === 0) await panel.press(within({ type: 'IconButton', label: 'More actions' })[0])
+  await panel.press(within({ type: 'Button', text: 'Share…' })[0])
 }
 
 const preview = () => panel.find({ type: 'Markdown' })?.props.content
@@ -89,17 +98,13 @@ async function chooseChat(person = 'Grace Hopper'): Promise<void> {
   await panel.press({ type: 'ListItem', label: person })
 }
 
-test("Share opens the composer with the set's active PRs checked and the reference preview", async () => {
+test("Share… on a card opens the composer with that PR checked and the reference preview; a merged one opens unchecked", async () => {
   const host = await share()
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull request')
   assert.equal(panel.find({ type: 'Button', text: 'Share…' }), null)
   assert.deepEqual(requestsTo(host, 'share.prefs').map(call => call.input), [{ org: 'contoso', kind: 'pr' }])
-  assert.deepEqual(itemBoxes(), [
-    ['Pull Request 55 → develop', true],
-    ['Pull Request 56 → qa', true],
-    ['Pull Request 57 → main', false]
-  ])
-  assert.equal(preview(), `${lineOf(55)}\n\n${lineOf(56)}`)
+  assert.deepEqual(itemBoxes(), [['Pull Request 55 → develop', true]])
+  assert.equal(preview(), lineOf(55))
   assert.equal(panel.find({ type: 'Textarea' })?.label, 'Intro (optional)')
   assert.equal(panel.find({ type: 'Textarea' })?.props.maxLength, MAX_INTRO)
   assert.equal(isChecked('Copy as rich text'), true)
@@ -108,11 +113,18 @@ test("Share opens the composer with the set's active PRs checked and the referen
   assert.ok(panel.find({ type: 'Button', text: 'Manage channels' }))
   assert.equal(shareButton()?.disabled, false)
   assert.equal(panel.find({ type: 'Button', text: '‹ Back' })?.props.variant, 'ghost')
+
+  await panel.press({ type: 'Button', text: '‹ Back' })
+  await panel.press({ type: 'Link', text: '+ 1 merged · show' })
+  await shareFrom(57)
+  assert.deepEqual(itemBoxes(), [['Pull Request 57 → main', false]])
+  assert.equal(preview(), '')
+  assert.equal(shareButton()?.disabled, true)
 })
 
 test('suggestions leave out the person sharing, whatever the case of their id', async () => {
   const mine = reviewerOf('Ada Lovelace', 10, { id: 'U-CONTOSO' })
-  await share({}, { sets: [setOf([prOf(55, { reviewers: [mine, reviewerOf('Grace Hopper', 0)] }), prOf(56, { reviewers: [mine] })])] })
+  await share({}, { sets: [setOf([prOf(55, { reviewers: [mine, reviewerOf('Grace Hopper', 0)] })])] })
   const offered = () => panel.findAll({ type: 'ListItem' }).map(item => item.label)
   await panel.toggle({ type: 'Checkbox', label: 'Message in Teams' })
   assert.deepEqual(offered(), ['Grace Hopper'])
@@ -121,11 +133,13 @@ test('suggestions leave out the person sharing, whatever the case of their id', 
   assert.deepEqual(offered(), ['Grace Hopper'])
 })
 
-test('unchecking a PR removes it from the preview and from share.send keys', async () => {
+test('unchecking the PR removes it from the preview, and the checked PR goes in share.send keys', async () => {
   const host = await share({ 'share.send': { results: [COPIED] } })
-  await panel.toggle({ type: 'Checkbox', label: 'Pull Request 56 → qa' })
-  assert.equal(preview(), lineOf(55))
   await panel.type({ label: 'Intro (optional)' }, 'Ready for QA')
+  assert.equal(preview(), `Ready for QA\n\n${lineOf(55)}`)
+  await panel.toggle({ type: 'Checkbox', label: 'Pull Request 55 → develop' })
+  assert.equal(preview(), 'Ready for QA')
+  await panel.toggle({ type: 'Checkbox', label: 'Pull Request 55 → develop' })
   assert.equal(preview(), `Ready for QA\n\n${lineOf(55)}`)
   await panel.press({ type: 'Button', text: 'Share' })
   assert.deepEqual(sends(host), [{ org: 'contoso', kind: 'pr', keys: [keyOf(55)], intro: 'Ready for QA', destinations: [{ kind: 'copy' }] }])
@@ -138,7 +152,7 @@ test('with chat chosen, the Teams link opens before share.send', async () => {
   await chooseChat()
   assert.equal(panel.find({ type: 'Text', text: HINT })?.props.muted, true)
   await panel.press({ type: 'Button', text: 'Share' })
-  const url = teamsChatUrl({ users: ['grace.hopper@contoso.com'], text: `${plainOf(55)}\n${plainOf(56)}`, tenantId: 'tenant-1' })
+  const url = teamsChatUrl({ users: ['grace.hopper@contoso.com'], text: plainOf(55), tenantId: 'tenant-1' })
   assert.deepEqual(opens(host), [{ url }])
   assert.match(opens(host)[0].url, /&tenantId=tenant-1$/)
   const order = host.calls
@@ -169,11 +183,11 @@ test('Share sends copy, channels and reviewers and shows each result', async () 
     COPIED,
     { destination: 'channel:c-releases', ok: true, text: 'Sent to Releases (accepted).' },
     { destination: 'channel:c-qa', ok: false, text: "Teams didn't accept the post (HTTP 404). If the workflow changed, replace its URL." },
-    { destination: 'reviewers', ok: true, text: 'Added Release Approvers to 2 pull requests.' }
+    { destination: 'reviewers', ok: true, text: 'Added Release Approvers to 1 pull request.' }
   ]
   const host = await share(
     { 'share.prefs': prefsOf({ channels: [RELEASES, QA] }), 'share.people': [APPROVERS], 'share.send': { results: answer } },
-    { sets: [setOf([prOf(55), prOf(56)])] }
+    { sets: [setOf([prOf(55)])] }
   )
   assert.equal(isChecked('Post to Releases'), false)
   assert.equal(isChecked('Post to QA'), false)
@@ -187,7 +201,7 @@ test('Share sends copy, channels and reviewers and shows each result', async () 
     {
       org: 'contoso',
       kind: 'pr',
-      keys: [keyOf(55), keyOf(56)],
+      keys: [keyOf(55)],
       intro: '',
       destinations: [
         { kind: 'copy' },
@@ -201,14 +215,14 @@ test('Share sends copy, channels and reviewers and shows each result', async () 
     ['Copy as rich text', 'success', 'Copied as rich text.'],
     ['Post to Releases', 'success', 'Sent to Releases (accepted).'],
     ['Post to QA', 'danger', "Teams didn't accept the post (HTTP 404). If the workflow changed, replace its URL."],
-    ['Add as reviewers', 'success', 'Added Release Approvers to 2 pull requests.']
+    ['Add as reviewers', 'success', 'Added Release Approvers to 1 pull request.']
   ])
   assert.equal(shareButton()?.disabled, false)
   assert.deepEqual(panel.persisted, { plugin: {}, workspace: { tab: 'prs' }, storage: {} })
 })
 
 test('a failed copy shows the plain text to copy by hand', async () => {
-  const plain = `${plainOf(55)}\n${plainOf(56)}`
+  const plain = plainOf(55)
   await share({ 'share.send': { results: [{ destination: 'copy', ok: false, text: "Couldn't copy to the clipboard.", plain }] } })
   await panel.press({ type: 'Button', text: 'Share' })
   const callout = panel.find({ type: 'Callout' })
@@ -305,7 +319,7 @@ test('a template warning shows above the preview', async () => {
   const callout = panel.find({ type: 'Callout', text: warning })
   const markdown = panel.find({ type: 'Markdown' })
   assert.equal(callout?.props.tone, 'warning')
-  assert.equal(preview(), `${lineOf(55)}\n\n${lineOf(56)}`)
+  assert.equal(preview(), lineOf(55))
   const parent = (path: string) => path.slice(0, path.lastIndexOf('/'))
   const index = (path: string) => Number(path.slice(path.lastIndexOf('#') + 1))
   assert.ok(callout && markdown)
@@ -322,7 +336,6 @@ test('Share is disabled with no checked item or no destination', async () => {
   await panel.press({ type: 'ListItem', label: 'Grace Hopper' })
   assert.equal(shareButton()?.disabled, false)
   await panel.toggle({ type: 'Checkbox', label: 'Pull Request 55 → develop' })
-  await panel.toggle({ type: 'Checkbox', label: 'Pull Request 56 → qa' })
   assert.equal(shareButton()?.disabled, true)
   assert.equal(preview(), '')
 })
@@ -414,15 +427,6 @@ test('an empty people picker says why Share is disabled', async () => {
   assert.equal(prompts().length, 0)
 })
 
-test('more than 50 checked pull requests disable Share with the shared message', async () => {
-  await share({}, { sets: [setOf(Array.from({ length: 51 }, (_, index) => prOf(100 + index)))] })
-  assert.equal(shareButton()?.disabled, true)
-  assert.equal(panel.find({ type: 'Text', text: 'Share up to 50 items at a time.' })?.props.tone, 'warning')
-  await panel.toggle({ type: 'Checkbox', label: 'Pull Request 150 → develop' })
-  assert.equal(shareButton()?.disabled, false)
-  assert.equal(panel.find({ type: 'Text', text: 'Share up to 50 items at a time.' }), null)
-})
-
 test('a people picker holds at most 20 people', async () => {
   const people = Array.from({ length: 21 }, (_, index): Identity => ({
     id: `id-${index}`,
@@ -444,10 +448,7 @@ test('the composer stays within the node limit at its caps', async () => {
   const many = (prefix: string, count: number, kind: Identity['kind'] = 'user') =>
     Array.from({ length: count }, (_, index): Identity => ({ id: `${prefix}-${index}`, displayName: `${prefix} ${index}`, uniqueName: `${prefix}${index}@contoso.com`, kind }))
   const channels = Array.from({ length: 25 }, (_, index): Channel => ({ id: `c-${index}`, name: `Channel ${index}`, service: 'teams', addedAt: index }))
-  const title = 'T'.repeat(400)
-  const prs = Array.from({ length: 300 }, (_, index) =>
-    prOf(1000 + index, { title, reviewers: [reviewerOf(`Reviewer ${index}`, 0)], ...(index < 50 ? {} : { status: 'completed' as const, closedAt: NOW }) })
-  )
+  const pr = prOf(55, { title: 'T'.repeat(400), reviewers: Array.from({ length: 300 }, (_, index) => reviewerOf(`Reviewer ${index}`, 0)) })
   const answer: ShareResult[] = [
     { destination: 'copy', ok: false, text: "Couldn't copy to the clipboard.", plain: `${plainOf(1000)}\n`.repeat(50) },
     ...channels.slice(0, 20).map(channel => ({ destination: `channel:${channel.id}`, ok: true, text: `Sent to ${channel.name} (accepted).` })),
@@ -469,16 +470,17 @@ test('the composer stays within the node limit at its caps', async () => {
       'share.people': input => many(input.groups ? 'found' : 'user', 40, input.groups ? 'group' : 'user'),
       'share.send': { results: answer }
     },
-    { sets: [setOf(prs)] }
+    { sets: [setOf([pr])] }
   )
   await panel.type({ label: 'Find people' }, 'a', { submit: true })
   await panel.type({ label: 'Find people or groups' }, 'a', { submit: true })
+  await panel.type({ label: 'Intro (optional)' }, 'x'.repeat(MAX_INTRO))
   await panel.press({ type: 'Button', text: 'Share' })
   assert.deepEqual(panel.errors, [])
   assert.equal(panel.findAll({ type: 'Checkbox', label: /^Post to / }).length, 20)
   assert.equal(panel.findAll({ type: 'Switch' }).length, 20)
   assert.equal(panel.findAll({ label: /^Remove / }).length, 40)
-  assert.equal(panel.findAll({ type: 'Checkbox', label: /^Pull Request / }).length, 300)
+  assert.equal(panel.findAll({ type: 'Checkbox', label: /^Pull Request / }).length, 1)
   const offers = panel.findAll({ type: 'ListItem' })
   assert.equal(offers.length, 60)
   assert.ok(offers.every(offer => offer.disabled))
@@ -519,23 +521,23 @@ test("a Teams link Orca couldn't ask about says so; a cancelled one adds no reas
   assert.equal(sends(host).length, 1)
 })
 
-test('the Teams hint shows only in the first composer of a session, and Back returns to the sets', async () => {
+test('the Teams hint shows only in the first composer of a session, and Back returns to the cards with the actions still open', async () => {
   await share()
   assert.equal(panel.find({ type: 'Text', text: HINT })?.props.muted, true)
   await panel.press({ type: 'Button', text: '‹ Back' })
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.equal(panel.findAll({ type: 'Button', text: 'Share…' }).length, 1)
   await panel.press({ type: 'Button', text: 'Share…' })
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull request')
   assert.equal(panel.find({ type: 'Text', text: HINT }), null)
 })
 
 test('the composer closes when the active org changes', async () => {
   await share({}, { orgs: [org('contoso'), org('fabrikam')] })
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull request')
   await switchOrg(panel, 'fabrikam')
   assert.equal(panel.find({ type: 'Heading' }), null)
-  assert.equal(panel.findAll({ type: 'Button', text: 'Share…' }).length, 1)
+  assert.ok(panel.find({ type: 'Text', text: /^!55 · / }), 'the cards show again')
   await switchOrg(panel, 'contoso')
   assert.equal(panel.find({ type: 'Heading' }), null)
 })
@@ -563,7 +565,7 @@ test('a failed prefs load shows the message and Try again loads again', async ()
   assert.equal(panel.find({ type: 'Callout' })?.text, 'Connect this organization first.')
   assert.equal(panel.find({ type: 'Markdown' }), null)
   await panel.press({ type: 'Button', text: 'Try again' })
-  assert.equal(preview(), `${lineOf(55)}\n\n${lineOf(56)}`)
+  assert.equal(preview(), lineOf(55))
 })
 
 const INTRO_BETWEEN_THE_LIMITS = 1730
@@ -803,12 +805,12 @@ test("a composer opened from Pipelines doesn't show on the PRs tab, and one from
   await closeCleanly(panel)
 
   await share()
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull request')
   await panel.select({ type: 'Tabs' }, 'pipelines')
   assert.equal(panel.find({ type: 'Heading' }), null)
   assert.ok(panel.find({ type: 'Button', text: 'Mine' }), 'the Pipelines tab shows its own view')
   await panel.select({ type: 'Tabs' }, 'prs')
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull request')
 })
 
 test('the channel manager belongs to the tab that opened it, and Back returns there', async () => {

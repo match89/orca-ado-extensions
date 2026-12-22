@@ -448,7 +448,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerLinkHandlers(host, linkStore)
   registerWorkHandlers(host, { boards, http, call })
   registerSprintHandlers(host, { http, orgs: () => connections.list(), call, swr })
-  registerPrHandlers(host, { prs, actions: prActions })
+  registerPrHandlers(host, { prs, actions: prActions, clipboard })
   registerReviewHandlers(host, {
     reviews,
     actions: reviewActions,

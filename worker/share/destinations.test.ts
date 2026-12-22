@@ -136,7 +136,8 @@ function clipboardThat(answer: () => Promise<'rich' | 'html'>): { writes: { html
       write: async content => {
         writes.push(content)
         return answer()
-      }
+      },
+      writePlain: async () => {}
     }
   }
 }

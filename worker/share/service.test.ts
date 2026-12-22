@@ -130,7 +130,8 @@ function harness(pick: (real: RealDestinations) => WorkerDestination[] = real =>
     write: async content => {
       copies.push(content)
       return 'rich'
-    }
+    },
+    writePlain: async () => {}
   }
   const clock = fakeClock(T0)
   const orgs = [status(ORG, TENANT), status('fabrikam', null)]

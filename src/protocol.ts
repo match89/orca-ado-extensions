@@ -104,6 +104,7 @@ declare module 'orca' {
     'prs.refresh': { input: { org: string }; output: PrSnapshot }
     'prs.approve': { input: { org: string; prs: PrKey[] }; output: { results: RowResult[] } }
     'prs.autoComplete': { input: { org: string; prs: PrKey[] }; output: { results: RowResult[] } }
+    'prs.copy': { input: { text: string }; output: { copied: true } }
     'reviews.open': { input: ReviewKey; output: PrReview }
     'reviews.diff': { input: ReviewKey & { path: string }; output: FileDiff }
     'reviews.vote': { input: ReviewKey & { vote: VoteChoice }; output: ReviewResult }

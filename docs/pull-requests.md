@@ -4,81 +4,63 @@
 
 ## The PRs tab
 
-Open the Azure DevOps panel and choose **PRs**. It lists the pull requests you created in the linked Azure DevOps project, grouped into release sets, and the ones waiting for your review or that you have already voted on. Both lists are grouped by project.
+Open the Azure DevOps panel and choose **PRs**. It lists the pull requests you created in the linked Azure DevOps project, and the ones waiting for your review or that you have already voted on. Every pull request is its own card, in a section for its repository.
 
 The toolbar has two rows. The first has the pickers (see Projects and repositories) and the **Mine** and **To review** switch. The second has `Updated …` in muted text on the left and four icon buttons on the right: **Collapse all**, **Expand all**, **Refresh** and **Teams channels**. **Refresh** reloads now.
 
-- **Mine** shows your release sets. It is the default.
+- **Mine** shows your pull requests. It is the default.
 - **To review** shows the pull requests waiting for you (see To review). Its label carries the count in the linked project: `To review · 12`.
 
 The switch is remembered for each organisation.
 
 ### Projects and repositories
 
-Each project is a collapsible group, in name order. Its header line has the project's name and a count such as `3 sets`. On **Mine**, a hint such as `1 needs you` sits under the header when something does. A hint counts the sets that have a pull request with conflicts, a failed build, a rejected policy, or a Rejected or Waiting for author vote.
+Only the linked project shows. Its pull requests are in one section for each repository, in name order. A section's header has a button that folds it, the repository's name and a count such as `web-app · 3 pull requests`. When some need you, `1 needs you` shows at its right in red: a pull request with conflicts, a failed build, a rejected policy, or a Rejected or Waiting for author vote.
 
-- A project whose pull requests all come from one repository stays flat, and its header names the repository: `Fabrikam · fabrikam-web · 3 sets`.
-- A project with pull requests from more than one repository reads `Fabrikam · 2 repos · 3 sets`, with one sub-group for each repository, in name order.
-- A release set whose pull requests are in more than one repository of a project goes in an **Across repos** sub-group at the top of that project. Each of its rows has a chip with the repository's name.
-- A release set whose pull requests are in more than one project goes in one **Across projects** group at the top of the list. Sets join through shared work items across the organisation. A set is never copied under each project. Each of its rows has a `project / repo` chip.
-- Only the linked project shows. A release set shows when any of its pull requests is in it. When the project has more than one repository, a **Repository** picker (**All repos**) filters the list.
+When the project has more than one repository, a **Repository** picker (**All repos**) filters the list. The repository is remembered for each organisation. When the remembered repository is no longer in the data, the tab shows **All repos**. When the repository you chose has nothing in the list you are on, the tab says `Nothing here for <repository>` and suggests **All repos**.
 
-The repository is remembered for each organisation. When the remembered repository is no longer in the data, the tab shows **All repos**. When the repository you chose has nothing in the list you are on, the tab says `Nothing here for <repository>` and suggests **All repos**.
+**Collapse all** folds every section and **Expand all** opens them. You can still open or close any one. Which are open is remembered for each organisation, and survives a reload.
 
-**Collapse all** closes every group and **Expand all** opens them. You can still open or close any one. Which are open is remembered for each organisation, and survives a reload.
+### Pull request cards
 
-### Release sets
+Your pull requests are the ones you created, active or completed in the last 14 days, and the active ones someone else created that have a commit you authored. A commit is yours when its author email matches your Azure DevOps sign-in or its author name matches your display name, ignoring case. Only the newest 250 commits of a pull request are checked, and only the 200 newest active pull requests of each project. A completed pull request shows only while one linked to it (by source branch or work item) is still active.
 
-A release set is a group of your pull requests that ship together. Your pull requests are the ones you created, active or completed in the last 14 days, and the active ones someone else created that have a commit you authored. A commit is yours when its author email matches your Azure DevOps sign-in or its author name matches your display name, ignoring case. Only the newest 250 commits of a pull request are checked, and only the 200 newest active pull requests of each project.
+Within a section, pull requests that need you come first, then the newest. A card has:
 
-Pull requests share a set when they:
-
-- have the same source branch in the same repository, or
-- are linked to the same work item.
-
-The links chain: if one pull request shares a branch with a second, and the second shares a work item with a third, all three are one set. A set holds your active pull requests and the ones you completed in the last 14 days, shown as `merged`. A set with no active pull request left disappears, and the newest sets come first. Without enough access to read linked work items, sets form by source branch only and the tab says so.
-
-A set is one card:
-
-- Its title is the title of its lowest-numbered pull request. A muted line under it gives the source branch. When the set's pull requests have different source branches that share a prefix of at least 4 characters, the line shows the prefix and `*`, such as `feature/login-*`. Otherwise it reads `3 branches`.
-- Each pull request is a row: `!N` as a link, `→ target`, the place chip when the group needs one (see Projects and repositories), **contributed** when someone else created it, and one status chip. Under a contributed row, a muted line names its author, `by <name>`, followed by who it waits for.
-- A set shows every row that isn't merged and the first 2 merged pull requests. The others fold into `+ N merged · show`. Press it to see them, and **Hide merged** to fold them again.
-- The buttons are **Share…** first, then **Approve** and **Auto-complete**. These two show only when a pull request in the set still needs them.
-
-The status chip carries the meaning in its colour:
-
-- A merged pull request shows only `merged`, and an abandoned one `abandoned`, because votes and checks no longer matter.
-- An active one shows the worst of its checks first: `conflicts`, `✗ build`, `✗ policies`, `rejected` (a Rejected vote), `waiting for author`, `building` while a build runs, `· policies` while some are pending, and `✓ build` when the build succeeded or the policies are approved. `draft` and `auto-complete` join the same chip when they apply, as in `draft · ✗ build`. A pull request with nothing to say has no chip.
+- The title, as a link that opens the pull request (see Reviewing a pull request), with **Open** and **More actions** (`⋯`) at the right.
+- A muted line `!N · source → target · 3d ago`, and `by <name>` under it when someone else created it, with `· for <team>` when only your team was asked to review.
+- One chip for each fact, so they read apart: `draft`, `conflicts`, the build (`✗ build`, `building`, `✓ build`), the policies (`✗ policies`, `policies pending`, `✓ policies`) and `auto-complete`. Then the votes: `✓ 2 approved`, `✗ 1 rejected` and `waiting for author`. A merged pull request shows only `merged`, and an abandoned one `abandoned`.
 - `waiting for …` sits under the pull request's row and names the required reviewers who haven't voted or declined.
+- A red border when it needs you, and a grey one for a draft.
 
-The tab shows the 30 newest sets and up to 150 rows, and says when it leaves some out.
+Merged pull requests fold into `+ N merged · show` at the end of their section. Press it to see them, and **Hide merged** to fold them again. When an abandoned one is among them, they read `+ N closed · show` and **Hide closed**.
+
+**More actions** opens a row of buttons on the card: **Approve** and **Auto-complete** when the pull request still needs them, **Share…**, **Copy link**, **Copy branch** (the source branch) and **Open in Azure DevOps**. Each reports its result on the card.
+
+**Mine** shows up to 100 pull requests and says when it leaves some out.
 
 ### Approve
 
-**Approve** votes Approved, as you, on every active pull request in the set. It shows only when a pull request in the set is active, isn't a draft and isn't already approved by you. It skips completed, abandoned and draft pull requests, and ones you have already approved. Any other vote of yours on the rest (waiting for the author, rejected, approved with suggestions) is replaced.
-
-Each row reports its own result. When Azure DevOps refuses one, the others still go through and that row shows the error.
+**Approve** votes Approved, as you, on the pull request. It shows only when the pull request is active, isn't a draft and isn't already approved by you. Any other vote of yours (waiting for the author, rejected, approved with suggestions) is replaced. When Azure DevOps refuses, the card shows the error.
 
 ### Auto-complete
 
-**Auto-complete** sets auto-complete, as you, on every active pull request in the set. It shows only when a pull request in the set is active, isn't a draft and hasn't auto-complete set already. It uses the three auto-complete settings (merge type, delete the source branch, complete linked work items) and never bypasses policies. It skips completed, abandoned and draft pull requests, and leaves one that is already set to auto-complete as it is. The button's tooltip says which settings apply: `Auto-complete uses Merge (no fast-forward), keeps the source branch, leaves work items alone. Change this in Settings → Azure DevOps.`
+**Auto-complete** sets auto-complete, as you, on the pull request. It shows only when the pull request is active, isn't a draft and hasn't auto-complete set already. It uses the three auto-complete settings (merge type, delete the source branch, complete linked work items) and never bypasses policies. The button's tooltip says which settings apply: `Auto-complete uses Merge (no fast-forward), keeps the source branch, leaves work items alone. Change this in Settings → Azure DevOps.`
 
-Pull requests in a set often share one source branch. With "delete the source branch" on, the first one to merge would delete the branch the others still need. So when another active pull request in the same repository uses the same source branch, auto-complete is set with the branch kept, and the row says which pull request also uses it.
+Related pull requests often share one source branch. With "delete the source branch" on, the first one to merge would delete the branch the others still need. So when another active pull request in the same repository uses the same source branch, auto-complete is set with the branch kept, and the card says which pull request also uses it.
 
 - The plugin asks Azure DevOps for the active pull requests on the branch at that moment. If the check fails, it keeps the branch and says so.
-- If another pull request is already set to delete the shared branch when it completes, the row warns you. Turn that off in Azure DevOps; the plugin doesn't change it.
+- If another pull request is already set to delete the shared branch when it completes, the card warns you. Turn that off in Azure DevOps; the plugin doesn't change it.
 
 ### To review
 
-**To review** lists the active pull requests waiting for you, under the same project groups and repository sub-groups as Mine. You didn't create it, it isn't a draft, and either you are named as a reviewer yourself and haven't voted or declined, or one of your teams is named and you aren't. A team's pull request stays listed after a teammate votes, until you vote yourself. Your teams are the project teams you belong to, read every 30 minutes; a team is only looked up in its own project, so a team from another project, or an Azure DevOps group that isn't a team, doesn't bring a pull request in. The count shows on the status bar (see [The status bar](reference.md#the-status-bar)).
+**To review** lists the active pull requests waiting for you, in the same repository sections and cards as Mine. You didn't create it, it isn't a draft, and either you are named as a reviewer yourself and haven't voted or declined, or one of your teams is named and you aren't. A team's pull request stays listed after a teammate votes, until you vote yourself. Your teams are the project teams you belong to, read every 30 minutes; a team is only looked up in its own project, so a team from another project, or an Azure DevOps group that isn't a team, doesn't bring a pull request in. The count shows on the status bar (see [The status bar](reference.md#the-status-bar)). The tab shows up to 50 and says when it leaves some out.
 
-Its rows are compact, not set cards: the title, then `!N · author`, with `· for <team>` when only your team was asked. Press a row to open the review (see Reviewing a pull request). The tab shows up to 50 rows and says when it leaves some out.
-
-**Reviewed by you** is a group under them. It lists the active pull requests you have voted on: active, not a draft, not created by you, you voted and haven't declined. Each row shows your vote. It holds up to 50, and it isn't part of the count. The lists refresh after you vote.
+**Reviewed by you** is a group under them. It lists the active pull requests you have voted on: active, not a draft, not created by you, you voted and haven't declined. Each card has your vote above it. It holds up to 50, and it isn't part of the count. The lists refresh after you vote.
 
 ## Sharing
 
-**Share…** on a release set opens the composer. Tick the pull requests to share (the active ones start ticked; up to 50), add an optional intro (up to 2,000 characters), check the preview, tick where it goes and press **Share**. Your choices are remembered for each organisation, people included. Each destination reports its own result.
+**Share…** on a pull request opens the composer. Tick the pull requests to share (the active ones start ticked; up to 50), add an optional intro (up to 2,000 characters), check the preview, tick where it goes and press **Share**. Your choices are remembered for each organisation, people included. Each destination reports its own result.
 
 ### The message
 

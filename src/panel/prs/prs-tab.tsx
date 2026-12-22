@@ -1,11 +1,11 @@
-import { Callout, List, ListItem, read, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { Callout, read, Skeleton, Stack, Text, type OrcaNode } from 'orca'
 import { linkedProject } from '../state'
-import { teamAsked, teamName, type PrSnapshot, type PrSummary, type ReleaseSet } from '../../shared/prs'
+import type { PrSnapshot, PrSummary } from '../../shared/prs'
 import { votePhrase } from '../../shared/reviews'
 import type { OrgStatus } from '../../shared/types'
-import { counted, needYouHint } from '../copy'
-import { Group, Groups, ScopedEmpty, type Layout } from '../group'
-import { choicesOf, groupByPlace, inScope, type Choices, type Place } from '../grouping'
+import { counted } from '../copy'
+import { Group, ScopedEmpty } from '../group'
+import { choicesOf, inScope, type Choices, type Place } from '../grouping'
 import { cutLabel } from '../label'
 import { choosePrsView, prsPrefs, prsViewIn, scopeIn, type PrsView } from '../prefs'
 import { Channels, openChannels } from '../share/channels'
@@ -13,20 +13,18 @@ import { Composer } from '../share/composer'
 import { shareView } from '../share/state'
 import { LoadFailure } from '../snapshot-parts'
 import { foldActions, ScopePickers, Segmented, TabToolbar, type ToolAction } from '../toolbar'
-import { ReleaseSetCard } from './release-set'
+import { PrCard } from './pr-card'
+import { RepoSections } from './repo-sections'
 import { ReviewView } from './review/review-view'
-import { openReview, showReview } from './review/state'
-import { myVoteOn, needsYou, prPlace, setPlaces } from './rows'
+import { openReview } from './review/state'
+import { attentionThenNewest, myVoteOn, prKeyOf, prPlace, prsOfSets } from './rows'
 import { load, notice, refresh, refreshing, retryLoad, snapshot } from './state'
 
-const MAX_SETS = 30
-const MAX_ROWS = 150
+const MAX_MINE = 100
 const MAX_TO_REVIEW = 50
 const MAX_REVIEWED = 50
 
 const prPlaces = (pr: PrSummary): Place[] => [prPlace(pr)]
-
-const toReviewLabel = ([first]: readonly PrSummary[]): string => cutLabel(`To review in ${first.projectName} · ${first.repoName}`)
 
 interface View {
   org: string
@@ -34,101 +32,52 @@ interface View {
   choices: Choices
 }
 
-interface Shown {
-  set: ReleaseSet
-  limit: number
-}
-
-function setsToShow(sets: readonly ReleaseSet[]): Shown[] {
-  const shown: Shown[] = []
-  let room = MAX_ROWS
-  for (const set of sets.slice(0, MAX_SETS)) {
-    if (shown.length > 0 && set.prs.length > room) break
-    const limit = Math.min(set.prs.length, room)
-    shown.push({ set, limit })
-    room -= limit
-  }
-  return shown
-}
-
-function Mine({ org, current, choices }: View): OrcaNode {
-  const sets = inScope(current.sets, setPlaces, choices.scope)
-  if (sets.length === 0) {
-    return <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create, and open ones you pushed commits to, show up here." />
-  }
-  const shown = setsToShow(sets)
-  const layout: Layout<Shown> = {
-    prefix: 'mine',
-    count: items => counted(items.length, 'set', 'sets'),
-    hint: items => {
-      const needing = items.filter(({ set }) => needsYou(set)).length
-      return needing > 0 ? needYouHint(needing) : undefined
-    },
-    draw: (items, place) => (
-      <Stack gap="sm">
-        {items.map(({ set, limit }) => (
-          <ReleaseSetCard key={set.key} org={org} me={current.me} options={current.autoComplete} set={set} limit={limit} place={place} />
-        ))}
-      </Stack>
-    )
-  }
+function Capped({ shown, total }: { shown: number; total: number }): OrcaNode {
+  if (shown >= total) return null
   return (
-    <Stack gap="sm">
-      <Groups org={org} tab="prs" grouped={groupByPlace(shown, ({ set }) => setPlaces(set))} layout={layout} />
-      {shown.length < sets.length ? (
-        <Text size="sm" muted>
-          {`Showing ${shown.length} of ${sets.length} sets.`}
-        </Text>
-      ) : null}
-    </Stack>
+    <Text size="sm" muted>
+      {`Showing ${shown} of ${total} pull requests.`}
+    </Text>
   )
 }
 
-function reviewLine(pr: PrSummary, { me, myTeams = [] }: PrSnapshot): string {
-  const team = me === null ? null : teamAsked(pr, me, myTeams)
-  return `!${pr.prId} · ${pr.createdBy.name}${team ? ` · for ${teamName(team)}` : ''}`
+function Mine({ org, current, choices }: View): OrcaNode {
+  const prs = inScope(prsOfSets(current.sets), prPlaces, choices.scope)
+  if (prs.length === 0) {
+    return <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create, and open ones you pushed commits to, show up here." />
+  }
+  const shown = [...prs].sort(attentionThenNewest).slice(0, MAX_MINE)
+  return (
+    <Stack gap="sm">
+      <RepoSections org={org} prefix="mine" prs={shown} snapshot={current} />
+      <Capped shown={shown.length} total={prs.length} />
+    </Stack>
+  )
 }
 
 function ToReview({ org, current, choices }: View): OrcaNode {
   const waiting = inScope(current.toReview, prPlaces, choices.scope)
   const reviewed = inScope(current.reviewed, prPlaces, choices.scope).slice(0, MAX_REVIEWED)
-  const total = waiting.length
   if (waiting.length === 0 && reviewed.length === 0) {
     return <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />
   }
-  const shown = waiting.slice(0, MAX_TO_REVIEW)
-  const layout: Layout<PrSummary> = {
-    prefix: 'review',
-    count: items => counted(items.length, 'pull request', 'pull requests'),
-    hint: () => undefined,
-    draw: items => (
-      <List label={toReviewLabel(items)}>
-        {items.map(pr => (
-          <ListItem key={pr.prId} title={cutLabel(pr.title)} description={cutLabel(reviewLine(pr, current))} onPress={() => showReview(org, pr)} />
-        ))}
-      </List>
-    )
-  }
+  const shown = [...waiting].sort(attentionThenNewest).slice(0, MAX_TO_REVIEW)
   return (
     <Stack gap="sm">
-      <Groups org={org} tab="prs" grouped={groupByPlace(shown, prPlaces)} layout={layout} />
-      {total > shown.length ? (
-        <Text size="sm" muted>
-          {`Showing ${shown.length} of ${total} pull requests.`}
-        </Text>
-      ) : null}
+      <RepoSections org={org} prefix="review" prs={shown} snapshot={current} />
+      <Capped shown={shown.length} total={waiting.length} />
       {reviewed.length > 0 ? (
         <Group org={org} tab="prs" foldKey="review/reviewed" title="Reviewed by you" count={counted(reviewed.length, 'pull request', 'pull requests')}>
-          <List label="Reviewed by you">
+          <Stack gap="sm">
             {reviewed.map(pr => (
-              <ListItem
-                key={pr.prId}
-                title={cutLabel(pr.title)}
-                description={cutLabel(`!${pr.prId} · ${pr.projectName} / ${pr.repoName} · ${pr.createdBy.name} · you: ${votePhrase(myVoteOn(pr, current.me))}`)}
-                onPress={() => showReview(org, pr)}
-              />
+              <Stack key={prKeyOf(pr)} gap="xs">
+                <Text size="xs" muted>
+                  {cutLabel(`${pr.repoName} · you: ${votePhrase(myVoteOn(pr, current.me))}`)}
+                </Text>
+                <PrCard org={org} pr={pr} snapshot={current} />
+              </Stack>
             ))}
-          </List>
+          </Stack>
         </Group>
       ) : null}
     </Stack>

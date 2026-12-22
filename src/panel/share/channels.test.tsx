@@ -164,6 +164,7 @@ test('Back returns to the composer when it was open, else the list', async () =>
     'share.addChannel': input => ({ id: 'c-builds', name: input.name, service: 'teams', addedAt: 3 }),
     'share.send': { results: [] }
   })
+  await panel.press({ type: 'IconButton', label: 'More actions' })
   await panel.press({ type: 'Button', text: 'Share…' })
   assert.equal(panel.find({ type: 'Checkbox', label: 'Post to QA' })?.props.checked, true)
   await panel.press({ type: 'Button', text: 'Manage channels' })
@@ -174,7 +175,7 @@ test('Back returns to the composer when it was open, else the list', async () =>
   await panel.type({ label: 'Webhook URL' }, SECRET)
   await panel.press({ type: 'Button', text: 'Add channel' })
   await panel.press({ type: 'Button', text: '‹ Back' })
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull request')
   assert.deepEqual(
     panel.findAll({ type: 'Checkbox', label: /^Post to / }).map(box => [box.label, box.props.checked]),
     [

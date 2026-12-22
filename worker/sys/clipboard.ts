@@ -130,6 +130,8 @@ export interface ClipboardDeps {
 
 export interface Clipboard {
   write(content: { html: string; plain: string }): Promise<'rich' | 'html'>
+  /** Plain text only, such as a link or a branch name. */
+  writePlain(text: string): Promise<void>
 }
 
 interface Plan {
@@ -140,24 +142,31 @@ interface Plan {
   result: 'rich' | 'html'
 }
 
+const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
 export function createClipboard(deps: ClipboardDeps): Clipboard {
+  async function run(plan: Plan): Promise<'rich' | 'html'> {
+    const tool = path.basename(plan.file)
+    let exit: { code: number }
+    try {
+      exit = await deps.spawn(plan.file, plan.args, { input: plan.input, env: plan.env, timeoutMs: COPY_TIMEOUT_MS })
+    } catch (error) {
+      throw failure(deps, `${tool} ${spawnFailureReason(error)}`)
+    }
+    if (exit.code !== 0) throw failure(deps, `${tool} exited ${exit.code}`)
+    return plan.result
+  }
   return {
     async write(content) {
-      const plan = planFor(deps, content)
-      const tool = path.basename(plan.file)
-      let exit: { code: number }
-      try {
-        exit = await deps.spawn(plan.file, plan.args, { input: plan.input, env: plan.env, timeoutMs: COPY_TIMEOUT_MS })
-      } catch (error) {
-        throw failure(deps, `${tool} ${spawnFailureReason(error)}`)
-      }
-      if (exit.code !== 0) throw failure(deps, `${tool} exited ${exit.code}`)
-      return plan.result
+      return run(planFor(deps, content, false))
+    },
+    async writePlain(text) {
+      await run(planFor(deps, { html: escapeHtml(text), plain: text }, true))
     }
   }
 }
 
-function planFor(deps: ClipboardDeps, content: { html: string; plain: string }): Plan {
+function planFor(deps: ClipboardDeps, content: { html: string; plain: string }, plainOnly: boolean): Plan {
   switch (deps.platform) {
     case 'darwin':
       return {
@@ -176,7 +185,7 @@ function planFor(deps: ClipboardDeps, content: { html: string; plain: string }):
         result: 'rich'
       }
     case 'linux':
-      return linuxPlan(deps, content.html)
+      return plainOnly ? linuxPlainPlan(deps, content.plain) : linuxPlan(deps, content.html)
     default:
       throw failure(deps, `unsupported platform ${deps.platform}`)
   }
@@ -191,6 +200,12 @@ function spawnFailureReason(error: unknown): string {
   if (error instanceof SpawnTimeoutError) return 'timeout'
   const code = (error as { code?: unknown } | null)?.code
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : 'failed'
+}
+
+function linuxPlainPlan(deps: ClipboardDeps, text: string): Plan {
+  const plan = linuxPlan(deps, text)
+  const args = plan.args.map(arg => (arg === 'text/html' ? (plan.file.endsWith('wl-copy') ? 'text/plain;charset=utf-8' : 'UTF8_STRING') : arg))
+  return { ...plan, args }
 }
 
 function linuxPlan(deps: ClipboardDeps, html: string): Plan {

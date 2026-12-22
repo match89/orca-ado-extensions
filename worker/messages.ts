@@ -114,6 +114,7 @@ export const PR_AUTO_COMPLETE_SET = 'Auto-complete set.'
 export const PR_BRANCH_KEPT_UNCHECKED = `${PR_AUTO_COMPLETE_SET} Source branch kept: couldn't check for other pull requests.`
 export const COPY_NEEDS_TOOL = 'Copying needs wl-clipboard or xclip.'
 export const COPY_FAILED = "Couldn't copy to the clipboard."
+export const NOTHING_TO_COPY = 'Nothing to copy.'
 export const COPIED_RICH = 'Copied as rich text.'
 export const COPIED_HTML = 'Copied as rich text (HTML only).'
 export const WEBHOOK_URL_EMPTY = 'Paste the webhook URL from Teams Workflows.'

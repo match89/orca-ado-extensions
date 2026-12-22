@@ -1,10 +1,6 @@
-import { failedCheck, openCheck } from '../../shared/checks'
 import type { PrReviewer, PrSummary, ReleaseSet } from '../../shared/prs'
 import type { Chip } from '../chips'
-import type { Place, PlaceChip } from '../grouping'
-
-export const MERGED_SHOWN = 2
-export const MIN_BRANCH_PREFIX = 4
+import type { Place } from '../grouping'
 
 const APPROVED_VOTE = 10
 const WAITING_FOR_AUTHOR_VOTE = -5
@@ -12,10 +8,6 @@ const REJECTED_VOTE = -10
 
 export function prPlace(pr: PrSummary): Place {
   return { projectId: pr.projectId, projectName: pr.projectName, repoId: pr.repoId, repoName: pr.repoName }
-}
-
-export function setPlaces(set: ReleaseSet): Place[] {
-  return set.prs.map(prPlace)
 }
 
 export function myVoteOn(pr: PrSummary, me: string | null): number {
@@ -26,28 +18,63 @@ const isActive = (pr: PrSummary): boolean => pr.status === 'active'
 
 const hasVote = (pr: PrSummary, vote: number): boolean => pr.reviewers.some(reviewer => reviewer.vote === vote)
 
-function worstCheck(pr: PrSummary): Chip | null {
-  if (pr.mergeStatus === 'conflicts') return { tone: 'danger', text: 'conflicts' }
-  const failed = failedCheck(pr.checks)
-  if (failed) return failed
-  if (hasVote(pr, REJECTED_VOTE)) return { tone: 'danger', text: 'rejected' }
-  if (hasVote(pr, WAITING_FOR_AUTHOR_VOTE)) return { tone: 'warning', text: 'waiting for author' }
-  return openCheck(pr.checks)
+/** One chip per fact, so draft, conflicts, checks and auto-complete read apart at a glance. */
+export function statusChips(pr: PrSummary): Chip[] {
+  if (pr.status === 'completed') return [{ tone: 'success', text: 'merged' }]
+  if (pr.status === 'abandoned') return [{ tone: 'neutral', text: 'abandoned' }]
+  const chips: Chip[] = []
+  if (pr.isDraft) chips.push({ tone: 'neutral', text: 'draft' })
+  if (pr.mergeStatus === 'conflicts') chips.push({ tone: 'danger', text: 'conflicts' })
+  const build = pr.checks?.build
+  if (build === 'failed') chips.push({ tone: 'danger', text: '✗ build' })
+  else if (build === 'running') chips.push({ tone: 'warning', text: 'building' })
+  else if (build === 'succeeded') chips.push({ tone: 'success', text: '✓ build' })
+  const policies = pr.checks?.policies
+  if (policies === 'rejected') chips.push({ tone: 'danger', text: '✗ policies' })
+  else if (policies === 'pending') chips.push({ tone: 'neutral', text: 'policies pending' })
+  else if (policies === 'approved') chips.push({ tone: 'success', text: '✓ policies' })
+  if (pr.autoComplete) chips.push({ tone: 'accent', text: 'auto-complete' })
+  return chips
 }
 
-export function statusChip(pr: PrSummary): Chip | null {
-  if (pr.status === 'completed') return { tone: 'success', text: 'merged' }
-  if (pr.status === 'abandoned') return { tone: 'neutral', text: 'abandoned' }
-  const check = worstCheck(pr)
-  const parts = [pr.isDraft ? 'draft' : null, check?.text ?? null, pr.autoComplete ? 'auto-complete' : null].filter(part => part !== null)
-  if (parts.length === 0) return null
-  return { tone: check?.tone ?? (pr.autoComplete ? 'accent' : 'neutral'), text: parts.join(' · ') }
+const isApproval = (vote: number): boolean => vote > 0
+
+/** Votes in short: approvals, rejections and waiting for the author. */
+export function voteChips(pr: PrSummary): Chip[] {
+  if (!isActive(pr)) return []
+  // Blocking votes count even from a reviewer who declined, as needsAttention does.
+  const approved = pr.reviewers.filter(reviewer => !reviewer.hasDeclined && isApproval(reviewer.vote)).length
+  const rejected = pr.reviewers.filter(reviewer => reviewer.vote === REJECTED_VOTE).length
+  const waitingForAuthor = pr.reviewers.filter(reviewer => reviewer.vote === WAITING_FOR_AUTHOR_VOTE).length
+  return [
+    ...(approved > 0 ? [{ tone: 'success' as const, text: `✓ ${approved} approved` }] : []),
+    ...(rejected > 0 ? [{ tone: 'danger' as const, text: `✗ ${rejected} rejected` }] : []),
+    ...(waitingForAuthor > 0 ? [{ tone: 'warning' as const, text: 'waiting for author' }] : [])
+  ]
 }
 
-export function placeChip(pr: PrSummary, place: PlaceChip): Chip | null {
-  if (place === 'repo') return { tone: 'neutral', text: pr.repoName }
-  if (place === 'project') return { tone: 'neutral', text: `${pr.projectName} / ${pr.repoName}` }
-  return null
+/** Active and blocked: conflicts, a failed build or policy, a rejection or waiting for the author. */
+export function needsAttention(pr: PrSummary): boolean {
+  return isActive(pr) && isStuck(pr)
+}
+
+/** Needing attention first, then active before closed, then newest. */
+export function attentionThenNewest(a: PrSummary, b: PrSummary): number {
+  return (
+    Number(needsAttention(b)) - Number(needsAttention(a)) ||
+    Number(isActive(b)) - Number(isActive(a)) ||
+    b.createdAt - a.createdAt ||
+    b.prId - a.prId
+  )
+}
+
+export const prKeyOf = (pr: Pick<PrSummary, 'projectId' | 'repoId' | 'prId'>): string => `${pr.projectId}/${pr.repoId}/${pr.prId}`
+
+/** Every pull request in the release sets once. */
+export function prsOfSets(sets: readonly ReleaseSet[]): PrSummary[] {
+  const byKey = new Map<string, PrSummary>()
+  for (const pr of sets.flatMap(set => set.prs)) if (!byKey.has(prKeyOf(pr))) byKey.set(prKeyOf(pr), pr)
+  return [...byKey.values()]
 }
 
 const isWaitedFor = (reviewer: PrReviewer): boolean => reviewer.isRequired && !reviewer.hasDeclined && reviewer.vote === 0
@@ -56,24 +83,6 @@ export function waitingOn(pr: PrSummary): string | null {
   if (!isActive(pr)) return null
   const waiting = pr.reviewers.filter(isWaitedFor).map(reviewer => reviewer.name)
   return waiting.length > 0 ? `waiting for ${waiting.join(', ')}` : null
-}
-
-function commonPrefix(sources: readonly string[]): string[] {
-  const [first, ...rest] = sources.map(source => Array.from(source))
-  let length = first.length
-  for (const other of rest) {
-    let same = 0
-    while (same < length && same < other.length && other[same] === first[same]) same += 1
-    length = same
-  }
-  return first.slice(0, length)
-}
-
-export function branchPattern(sources: readonly string[]): string {
-  const distinct = [...new Set(sources)]
-  if (distinct.length <= 1) return distinct[0] ?? ''
-  const prefix = commonPrefix(distinct)
-  return prefix.length >= MIN_BRANCH_PREFIX ? `${prefix.join('')}*` : `${distinct.length} branches`
 }
 
 export function needsApprove(pr: PrSummary, me: string | null): boolean {
@@ -90,7 +99,3 @@ const isStuck = (pr: PrSummary): boolean =>
   pr.checks?.policies === 'rejected' ||
   hasVote(pr, REJECTED_VOTE) ||
   hasVote(pr, WAITING_FOR_AUTHOR_VOTE)
-
-export function needsYou(set: ReleaseSet): boolean {
-  return set.prs.some(pr => isActive(pr) && isStuck(pr))
-}
