@@ -4,7 +4,7 @@ import type { LinkInput, LinkState } from './shared/links'
 import type { LogChunk, RunActionResult, RunKey, RunsSnapshot, RunView } from './shared/pipelines'
 import type { PrKey, PrSnapshot, RowResult } from './shared/prs'
 import type { ReleasesSnapshot } from './shared/releases'
-import type { RunChange, RunStatus, RunView as PrRunView } from './shared/run'
+import type { RunChange, RunStatus, RunView as PrRunView, RunWriteResult } from './shared/run'
 import type { PipelinesOverview, ReleasesOverview } from './shared/overview'
 import type { ChangesView } from './shared/changes'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
@@ -122,6 +122,7 @@ declare module 'orca' {
     'reviews.stop': { input: ReviewKey; output: RunStatus }
     'reviews.showRun': { input: ReviewKey; output: { focused: boolean; message?: string } }
     'reviews.runInstall': { input: { install: boolean }; output: { ok: true } }
+    'reviews.writeRunFile': { input: ReviewKey; output: RunWriteResult }
     'wiki.list': { input: { org: string }; output: WikiRef[] }
     'wiki.pages': { input: WikiPageRef; output: WikiLevel }
     'wiki.page': { input: WikiPageRef; output: WikiPage }

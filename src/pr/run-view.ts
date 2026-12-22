@@ -1,4 +1,4 @@
-import { isLive, RUN_FILE, type RunPlan, type RunStatus, type RunView } from '../shared/run'
+import { isLive, RUN_FILE, type RunPlan, type RunStatus, type RunView, type RunWriteResult } from '../shared/run'
 import { button, card, el } from './view'
 
 export interface RunModel {
@@ -9,6 +9,8 @@ export interface RunModel {
   install: boolean
   /** A Run, Stop or Show request is on its way. */
   busy: boolean
+  /** Asking an agent to write the run file: on its way, and what the card says once it was sent. */
+  writer: { busy: boolean; sent: string | null }
 }
 
 export interface RunHandlers {
@@ -16,6 +18,8 @@ export interface RunHandlers {
   stop(): void
   show(): void
   install(on: boolean): void
+  write(): void
+  reread(): void
 }
 
 export function sourceLabel(plan: RunPlan): string {
@@ -42,6 +46,30 @@ export function phaseLine(status: RunStatus, busy: boolean): string | null {
 
 export function runOff(model: RunModel): boolean {
   return model.busy || model.view === null || model.status.phase === 'waiting' || model.status.phase === 'installing' || model.status.phase === 'running' || unusable(model.view)
+}
+
+/** A workspace on the branch whose plan isn't a sound run file, so an agent could write one. */
+export function canWrite(view: RunView | null): boolean {
+  return !!view?.workspace && (view.plan.source !== 'file' || view.plan.problems.length > 0)
+}
+
+export function writerSent(result: Extract<RunWriteResult, { status: 'sent' }>): string {
+  return `${result.agent} is writing ${RUN_FILE} in ${result.workspace}${result.chat ? ', in a chat tab' : ''}. Read again once it's done.`
+}
+
+function writerPart(model: RunModel, handlers: RunHandlers): HTMLElement[] {
+  const { writer } = model
+  if (!canWrite(model.view) && writer.sent === null) return []
+  const row = el('div', 'action-row')
+  if (canWrite(model.view)) row.append(pressable(`Write ${RUN_FILE} with an agent`, handlers.write, 'run-write', writer.busy))
+  if (writer.sent !== null) row.append(pressable('Read again', handlers.reread, 'run-reread', false))
+  const parts: HTMLElement[] = [row]
+  if (writer.sent !== null) {
+    const note = el('p', 'muted small', writer.sent)
+    note.setAttribute('role', 'status')
+    parts.push(note)
+  }
+  return parts
 }
 
 function pressable(label: string, onClick: () => void, key: string, off: boolean, className = 'button secondary small'): HTMLButtonElement {
@@ -95,7 +123,7 @@ export function runCard(model: RunModel, handlers: RunHandlers): HTMLElement {
   if (isLive(status)) row.append(pressable(status.phase === 'waiting' ? 'Cancel' : 'Stop', handlers.stop, 'run-stop', model.busy))
   if (status.terminals > 0 || status.installOpen) row.append(pressable('Show terminals', handlers.show, 'run-show', false))
 
-  const parts: HTMLElement[] = [...planPart(model), check, row]
+  const parts: HTMLElement[] = [...planPart(model), ...writerPart(model, handlers), check, row]
   const line = phaseLine(status, model.busy)
   if (line) {
     const phase = el('p', status.phase === 'failed' ? 'write-result danger small' : 'muted small', line)

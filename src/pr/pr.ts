@@ -14,7 +14,7 @@ import { createFilesView, DEFAULT_CONTEXT, orderedFiles, type DiffMode, type Dif
 import { keyAction } from './keys'
 import { parsePrRef } from './ref'
 import { createPrMemory, memoKey, type PrMemo, type Section } from './tab-memory'
-import { runCard, type RunHandlers, type RunModel } from './run-view'
+import { canWrite, runCard, writerSent, type RunHandlers, type RunModel } from './run-view'
 import { foldersOf } from './tree'
 import { createShareSheet } from './share-sheet'
 import { commentsSection, composer, GENERAL_SLOT, keepingFocus, lineSlot, threadSlot, type CommentTarget, type ThreadHandlers } from './threads-view'
@@ -373,7 +373,9 @@ function fetchRun(current: State, review: PrReview): void {
   orca.plugin.request('reviews.runPlan', current.ref, LONG_WAIT).then(
     view => {
       if (state !== current || current.runFor !== review.loadedAt) return
-      current.run = { ...current.run, view, failure: null, install: view.install, status: keptStatus(current.run, view.status) }
+      // A sound run file answers the agent, so its note goes.
+      const writer = canWrite(view) ? current.run.writer : { ...current.run.writer, sent: null }
+      current.run = { ...current.run, view, failure: null, install: view.install, status: keptStatus(current.run, view.status), writer }
       paint()
     },
     error => {
@@ -432,6 +434,36 @@ const runHandlers: RunHandlers = {
     current.run = { ...current.run, install: on }
     paint()
     orca.plugin.request('reviews.runInstall', { install: on }).catch(error => state === current && tell(messageOf(error), 'danger'))
+  },
+  write: () => {
+    const current = state
+    if (!current || current.run.writer.busy) return
+    const done = (sent: string | null) => (current.run = { ...current.run, writer: { busy: false, sent } })
+    current.run = { ...current.run, writer: { ...current.run.writer, busy: true } }
+    paint()
+    orca.plugin.request('reviews.writeRunFile', current.ref, LONG_WAIT).then(
+      result => {
+        if (state !== current) return
+        if (result.status === 'sent') {
+          done(writerSent(result))
+          paint()
+        } else {
+          done(current.run.writer.sent)
+          tell(result.message, 'danger')
+        }
+      },
+      error => {
+        if (state !== current) return
+        done(current.run.writer.sent)
+        tell(messageOf(error), 'danger')
+      }
+    )
+  },
+  reread: () => {
+    const current = state
+    if (!current) return
+    refetchRun(current)
+    paint()
   }
 }
 
@@ -738,7 +770,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false }, runFor: null }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)

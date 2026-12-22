@@ -715,5 +715,6 @@ export const RUN = {
   installTimedOut: (minutes: number) => `Install didn't finish within ${minutes} minutes — see the Install terminal.`,
   noTerminals: 'This run has no terminals open.',
   controlCharacter: "The workspace's folder can't hold a control character.",
-  openFailed: (reason: string) => `Couldn't open the run's terminals: ${reason}`
+  openFailed: (reason: string) => `Couldn't open the run's terminals: ${reason}`,
+  writerNoWorkspace: 'No workspace is on this branch yet. Press Run to check it out, then ask the agent.'
 } as const

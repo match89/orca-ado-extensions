@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../board/fake-dom'
 import { IDLE, type RunPlan, type RunStatus, type RunView } from '../shared/run'
-import { phaseLine, runCard, sourceLabel, type RunHandlers, type RunModel } from './run-view'
+import { phaseLine, runCard, sourceLabel, writerSent, type RunHandlers, type RunModel } from './run-view'
 
 const fake = (node: HTMLElement) => node as unknown as FakeNode
 const byKey = (root: FakeNode, key: string) => find(root, node => node.dataset.key === key)
@@ -22,9 +22,11 @@ function draw(over: Partial<RunModel> = {}) {
     run: () => calls.push('run'),
     stop: () => calls.push('stop'),
     show: () => calls.push('show'),
-    install: on => calls.push(`install ${on}`)
+    install: on => calls.push(`install ${on}`),
+    write: () => calls.push('write'),
+    reread: () => calls.push('reread')
   }
-  const node = fake(runCard({ view: viewOf(), failure: null, status: IDLE, install: true, busy: false, ...over }, handlers))
+  const node = fake(runCard({ view: viewOf(), failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null }, ...over }, handlers))
   return { node, calls }
 }
 
@@ -120,4 +122,31 @@ test('a run waiting for its workspace blocks Run and offers Cancel', () =>
     assert.equal(textOf(byKey(node, 'run-phase')!), "Waiting for the workspace… Create it in Orca's dialog.")
     fire(byKey(node, 'run-stop')!, 'click')
     assert.deepEqual(calls, ['stop'])
+  }))
+
+test('a detected, missing or broken plan in a workspace offers an agent to write the run file, then Read again', () =>
+  withFakeDom(() => {
+    const WRITE = 'Write .orca/run.md with an agent'
+    assert.equal(byKey(draw().node, 'run-write'), undefined, 'a sound run file')
+    assert.equal(byKey(draw({ view: viewOf({ workspace: null, plan: { ...PLAN, source: 'none', run: [], install: [] } }) }).node, 'run-write'), undefined, 'no workspace yet')
+    for (const plan of [{ ...PLAN, source: 'detected' as const }, { source: 'none' as const, install: [], run: [], problems: [] }, { ...PLAN, problems: [{ line: 2, message: 'No command.' }] }]) {
+      const { node, calls } = draw({ view: viewOf({ plan }) })
+      assert.equal(textOf(byKey(node, 'run-write')!), WRITE)
+      assert.equal(byKey(node, 'run-reread'), undefined)
+      fire(byKey(node, 'run-write')!, 'click')
+      assert.deepEqual(calls, ['write'])
+    }
+
+    const sent = writerSent({ status: 'sent', agent: 'claude', workspace: 'feature-x' })
+    assert.equal(sent, "claude is writing .orca/run.md in feature-x. Read again once it's done.")
+    assert.equal(writerSent({ status: 'sent', agent: 'copilot', workspace: 'feature-x', chat: true }), "copilot is writing .orca/run.md in feature-x, in a chat tab. Read again once it's done.")
+    const after = draw({ view: viewOf({ plan: { ...PLAN, source: 'detected' } }), writer: { busy: false, sent } })
+    assert.ok(textOf(after.node).includes(sent))
+    fire(byKey(after.node, 'run-reread')!, 'click')
+    assert.deepEqual(after.calls, ['reread'])
+
+    const busy = draw({ view: viewOf({ plan: { ...PLAN, source: 'detected' } }), writer: { busy: true, sent: null } })
+    assert.ok(off(byKey(busy.node, 'run-write')))
+    fire(byKey(busy.node, 'run-write')!, 'click')
+    assert.deepEqual(busy.calls, [])
   }))

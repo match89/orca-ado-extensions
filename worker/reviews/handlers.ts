@@ -1,5 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { CheckoutResult, ReviewKey } from '../../src/shared/reviews'
+import type { RunWriteResult } from '../../src/shared/run'
 import type { Runs } from '../run/engine'
 import type { ReviewActions } from './actions'
 import type { Reviews } from './service'
@@ -10,9 +11,10 @@ export interface ReviewHandlerDeps {
   checkout: (key: ReviewKey) => Promise<CheckoutResult>
   openTab: (input: ReviewKey & { title: string }) => Promise<{ opened: boolean; message?: string }>
   runs: Runs
+  writeRunFile: (key: ReviewKey) => Promise<RunWriteResult>
 }
 
-export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, checkout, openTab, runs }: ReviewHandlerDeps): void {
+export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, checkout, openTab, runs, writeRunFile }: ReviewHandlerDeps): void {
   orca.panels.handle('reviews.open', input => reviews.open(input))
   orca.panels.handle('reviews.diff', input => reviews.diff(input))
   orca.panels.handle('reviews.stats', input => reviews.stats(input))
@@ -29,4 +31,5 @@ export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, 
   orca.panels.handle('reviews.stop', input => runs.stop(input))
   orca.panels.handle('reviews.showRun', input => runs.show(input))
   orca.panels.handle('reviews.runInstall', input => runs.setInstall(input.install))
+  orca.panels.handle('reviews.writeRunFile', input => writeRunFile(input))
 }

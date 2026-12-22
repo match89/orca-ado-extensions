@@ -59,4 +59,7 @@ export interface RunView {
   install: boolean
 }
 
+/** How asking an agent to write `.orca/run.md` went. */
+export type RunWriteResult = { status: 'sent'; agent: string; workspace: string; chat?: true } | { status: 'refused'; message: string }
+
 export type RunChange = Pick<ReviewKey, 'org' | 'repoId' | 'prId'> & { status: RunStatus }

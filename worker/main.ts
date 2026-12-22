@@ -68,6 +68,7 @@ import { branchWorkspace, checkoutPr, checkoutPrAt } from './reviews/checkout'
 import { registerReviewHandlers } from './reviews/handlers'
 import { createReviews } from './reviews/service'
 import { createRuns, type Runs } from './run/engine'
+import { writeRunFile } from './run/writer'
 import { repoFilesAt } from './run/plan'
 import { openPrTab } from './reviews/tab-file'
 import { watchSettings } from './settings-watcher'
@@ -402,7 +403,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const uid = process.getuid?.() ?? -1
   const repoLists = new WeakMap<Table<RepoRecord[]>, CodeRepos>()
   const handbacks = await createHandbacks(store, Date.now)
-  const { links: workLinks } = await registerWorkspaceHandlers(host, {
+  const { links: workLinks, setupAgent } = await registerWorkspaceHandlers(host, {
     boards,
     store,
     call,
@@ -484,7 +485,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     actions: reviewActions,
     checkout: key => checkoutPr(checkoutDeps, key),
     openTab: input => openPrTab({ call, fs, now: Date.now }, input),
-    runs
+    runs,
+    writeRunFile: key => writeRunFile({ ...setupAgent, branchWorkspace: input => branchWorkspace(checkoutDeps, input) }, key)
   })
   registerHandbackHandlers(host, {
     handbacks,

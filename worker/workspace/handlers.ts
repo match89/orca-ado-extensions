@@ -22,6 +22,7 @@ import type { Arm } from './arm'
 import { createCreateGuard } from './create-guard'
 import type { FolderDeps, RootDeps } from './clone'
 import { listWorkspaces, type HostCall } from './focused'
+import type { SetupAgentDeps } from '../setup/agent-launch'
 import { registerWorkspaceHooks } from './hooks'
 import { createLinkStore, type LinkStore } from './links'
 import { createPendingLinks } from './pending'
@@ -66,7 +67,7 @@ export interface WorkspaceHandlerDeps {
 export async function registerWorkspaceHandlers(
   orca: OrcaWorkerApi,
   { boards, store, call, arm, remoteSets, entities, team, home, hasGit, git, chat, models, root, codeRepos, folders, shell, log, files, later, fs, handbacks, me, objects, http, projects }: WorkspaceHandlerDeps
-): Promise<{ links: LinkStore }> {
+): Promise<{ links: LinkStore; setupAgent: SetupAgentDeps }> {
   const settings = await watchWorkspaceSettings(orca.settings, message => orca.log(message))
   const links = await createLinkStore(store, Date.now)
   const context = createContextCache()
@@ -171,5 +172,6 @@ export async function registerWorkspaceHandlers(
     now: Date.now,
     log
   })
-  return { links }
+  const setupAgent: SetupAgentDeps = { call, agentNames, defaultAgent: settings.defaultAgent, setupAgent: settings.setupAgent, platform: shell.platform, log, chat }
+  return { links, setupAgent }
 }

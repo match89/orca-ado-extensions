@@ -8,7 +8,7 @@ import { messageOf } from '../../src/shared/messages'
 import type { ActionFileRow, ActionFileText, ActionFilesDraft, ProjectTarget, SetupOverview, SetupRunInput, WriteActionFileInput } from '../../src/shared/setup'
 import type { StartRefused } from '../../src/shared/work'
 import type { AdoHttp } from '../ado/http'
-import { claudeAgentLine, copilotChatAgentLine, type AgentNames } from '../actions/agent-name'
+import type { AgentNames } from '../actions/agent-name'
 import {
   hashOf,
   MAX_ACTION_BYTES,
@@ -21,7 +21,7 @@ import {
   type ActionTrust,
   type LoadedAction
 } from '../actions/catalog'
-import { actionIdOf, readAction, render, type AgentCli } from '../actions/definition'
+import { actionIdOf, readAction, render } from '../actions/definition'
 import { clearOutput, type HandbackFs, type Handbacks } from '../actions/handback'
 import { finish, readyDraft, refused } from '../actions/handback-handlers'
 import { OUTPUT_FILE, outputContract, PUBLISHED_FILE } from '../actions/output'
@@ -44,12 +44,12 @@ import {
   SETUP_RUNNING
 } from '../messages'
 import { sameFile } from '../wiki/draft-files'
-import { MAX_PROMPT_BYTES, MAX_WINDOWS_PROMPT_BYTES, validAgent } from '../workspace/command'
 import { isLocalWorkspace, listWorkspaces, type HostCall, type WorkspaceEntry } from '../workspace/focused'
-import { refuse, refusedBy } from '../workspace/launch'
+import { refuse } from '../workspace/launch'
 import type { RemoteSets } from '../workspace/remotes'
 import { refOf } from '../workspace/start'
 import { readAdoFacts, type AdoFacts } from './ado-facts'
+import { launchSetupAgent, promptTooLong, setupAgentOf, setupAgentPrompt } from './agent-launch'
 import type { Baselines } from './baseline'
 import { changesOf, type TrustState } from './changes'
 import { SETUP_CONTEXT_DIR, setupFiles, setupPrompt, writeSetupContext } from './context'
@@ -161,7 +161,7 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
   const { project, catalog, inventory, facts, adoNote } = survey
   const checkout = await checkoutOf(deps, project)
   if (!checkout) return refuse(SETUP_NO_CHECKOUT, 'warning')
-  const agent = agentOf(deps)
+  const agent = setupAgentOf(deps)
   if (!agent) return refuse(BAD_AGENT, 'danger')
   const trustOf = (loaded: LoadedAction) => trustStateOf(deps, project.id, loaded)
   const changes = changesOf({ found: inventory.found, baseline: deps.baselines.of(project.id), actions: catalog.actions, trustOf, defaultAgent: deps.defaultAgent(), facts })
@@ -171,9 +171,8 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
   const asked = setupPrompt({ project: project.name, changesOnly, instructions: instructions !== null })
   const contract = render(outputContract('actionFiles'), { contextDir, outputFile: `${contextDir}/${OUTPUT_FILE}` })
   const body = `${asked}\n\n${contract}`
-  const agentLine = !agent.name ? null : agent.cli === 'claude' ? claudeAgentLine(agent.name) : agent.cli === 'copilot' && deps.chat ? copilotChatAgentLine(agent.name) : null
-  const prompt = agentLine ? `${agentLine}\n\n${body}` : body
-  if (Buffer.byteLength(prompt) > (deps.platform === 'win32' ? MAX_WINDOWS_PROMPT_BYTES : MAX_PROMPT_BYTES)) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
+  const prompt = setupAgentPrompt(deps, agent, body)
+  if (promptTooLong(deps, prompt)) return refuse(ACTION_PROMPT_TOO_LONG, 'danger')
 
   try {
     const texts = new Map<string, string>()
@@ -197,19 +196,8 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
     return refuse(contextNotWritten(messageOf(error)), 'danger')
   }
 
-  const chat = deps.chat ? await deps.chat({ path: checkout.path, agent: agent.cli, prompt, model: null }) : null
-  if (chat && 'failed' in chat) deps.log(`Couldn't open ${agent.cli} as a chat, so it opens in a terminal: ${chat.failed}`)
-  if (chat === null || 'failed' in chat) {
-    if (agent.cli === 'copilot' && agent.name) deps.agentNames.expect(checkout.id, 'copilot', { name: agent.name })
-    let terminalId: string
-    try {
-      ;({ terminalId } = await deps.call('agent.launch', { workspaceId: checkout.id, agent: agent.cli, prompt }))
-    } catch (error) {
-      deps.agentNames.forget(checkout.id)
-      return refusedBy(error)
-    }
-    deps.call('terminal.focus', { terminalId }).catch(() => undefined)
-  }
+  const launched = await launchSetupAgent(deps, checkout, agent, prompt)
+  if ('status' in launched) return launched
   const target: ProjectTarget = { kind: 'project', org, projectId: project.id }
   await deps.handbacks.record({
     target,
@@ -222,7 +210,7 @@ async function runSetup(deps: SetupDeps, { org, projectId, changesOnly }: SetupR
     startedAt: deps.now()
   })
   await deps.baselines.set(project.id, inventory.found)
-  return { status: 'sent', agent: agent.cli, workspace: refOf(checkout), ...(chat && 'opened' in chat && chat.opened === 'chat' ? { chat: true as const } : {}) }
+  return { status: 'sent', agent: agent.cli, workspace: refOf(checkout), ...(launched.chat ? { chat: true as const } : {}) }
 }
 
 async function fileText(deps: SetupDeps, org: string, projectId: string, source: ActionSource, file: string): Promise<ActionFileText> {
@@ -332,18 +320,6 @@ async function checkoutOf(deps: SetupDeps, project: Project): Promise<WorkspaceE
 
 function isLocal(project: HostProject): boolean {
   return project.hostId === null || project.hostId === undefined || project.hostId === 'local'
-}
-
-function agentOf(deps: SetupDeps): { cli: string; name: string | null } | null {
-  const setting = deps.setupAgent()
-  const [cli, name] = setting === '' ? [deps.defaultAgent(), null] : setting.includes(':') ? setting.split(':', 2) : [setting, null]
-  if (!validAgent(cli) || (name !== null && (name === '' || !validAgent(name)))) return null
-  if (name !== null && !isNamedCli(cli)) return null
-  return { cli, name }
-}
-
-function isNamedCli(cli: string): cli is AgentCli {
-  return cli === 'copilot' || cli === 'claude'
 }
 
 function trustStateOf(deps: SetupDeps, projectId: string, loaded: LoadedAction): TrustState {
