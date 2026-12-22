@@ -4,7 +4,7 @@ import type { OrgStatus } from '../../shared/types'
 import { CHOOSE_ALL } from '../copy'
 import { closeCleanly, countNodes, mountPanel, org, reloadPanel, requestsTo, type TestHost, switchOrg, openCardTitled } from '../test-support'
 import { largeSets, NOW, OPTIONS, prOf, reviewerOf, setOf, snapshotOf } from './fixtures'
-import { REVIEW_KEY, reviewOf } from './review/fixtures'
+import { REVIEW_KEY } from '../../pr/fixtures'
 
 let panel: TestPanel
 
@@ -241,7 +241,6 @@ function withinLimits(maxNodes = 4_000): void {
 
 const KEPT = 'Azure DevOps is unreachable. Showing the last results.'
 
-const OPEN_UNAVAILABLE = "Orca couldn't ask to open the link. Bring its window to the front and try again."
 
 const optionsSentence = (strategy: string, source: 'deletes' | 'keeps', items: string) =>
   `Auto-complete uses ${strategy}, ${source} the source branch, ${items}. Change this in Settings → Azure DevOps.`
@@ -309,10 +308,7 @@ test('a pull request card shows its title, id, branches and age, then one chip p
   )
   assert.deepEqual(
     inside(card, { type: 'IconButton' }).map(button => [button.label, button.props.icon, button.props.variant]),
-    [
-      ['Open in tab', 'expand', 'ghost'],
-      ['More actions', 'more', 'ghost']
-    ]
+    [['More actions', 'more', 'ghost']]
   )
   const meta = metaOf(55)
   assert.match(meta.text, /^feature\/login → develop · /)
@@ -801,15 +797,16 @@ test('a failed action shows the message and frees the buttons', async () => {
   assert.equal(panel.find({ type: 'Button', text: 'Approve' })?.disabled, false)
 })
 
-test('Open in tab asks for a tab for that pull request; a refusal or failure shows on its card, success shows nothing', async () => {
+test('Open asks for a tab for that pull request; a refusal or failure shows on its card, success shows nothing', async () => {
   let answer: () => { opened: boolean; message?: string } = () => ({ opened: false, message: 'Open a local workspace first; pull requests open in a tab there.' })
   const host = await open(mine(prOf(55, { title: 'Fix the sign-in redirect' }), prOf(56)), { 'reviews.openTab': () => answer() })
-  const openInTab = () => panel.press(inside(cardOf(55), { type: 'IconButton', label: 'Open in tab' })[0])
+  const openInTab = () => pressIn(55, 'Open')
   const cardCallouts = (prId: number) => inside(cardOf(prId), { type: 'Callout' }).map(callout => [callout.props.tone, callout.text])
   await openInTab()
   assert.deepEqual(inputsTo(host, 'reviews.openTab'), [{ org: 'contoso', projectId: 'proj-web', repoId: 'repo-web', prId: 55, title: 'Fix the sign-in redirect' }])
   assert.deepEqual(cardCallouts(55), [['danger', 'Open a local workspace first; pull requests open in a tab there.']])
   assert.deepEqual(cardCallouts(56), [])
+  assert.equal(inside(cardOf(55), { type: 'Link', text: 'Open in Azure DevOps' }).length, 1, 'a refusal offers Azure DevOps instead')
 
   answer = () => {
     throw hostError('action_failed', 'Orca could not open the editor.')
@@ -820,6 +817,7 @@ test('Open in tab asks for a tab for that pull request; a refusal or failure sho
   answer = () => ({ opened: true })
   await openInTab()
   assert.equal(panel.find({ type: 'Callout' }), null)
+  assert.equal(inside(cardOf(55), { type: 'Link', text: 'Open in Azure DevOps' }).length, 0)
 })
 
 test("a card's Approve and Auto-complete are disabled while its action runs, and other cards stay free", async () => {
@@ -1004,32 +1002,21 @@ test('a failed first load shows the message and Try again loads again', async ()
   assert.deepEqual(titles(), ['Back'])
 })
 
-test('a To review card opens the review in the panel from its title', async () => {
+test('Open on a To review card opens the pull request in its tab, not the website', async () => {
   const toReview = [
     prOf(4110, { title: 'Harden the login redirect', source: 'hotfix/1211-login-redirect', target: 'main', createdBy: grace, createdAt: NOW - 3_600_000 }),
     prOf(81, { title: 'Fix the footer' })
   ]
-  const host = await open(snapshotOf({ toReview, toReviewCount: 2 }), { 'reviews.open': input => reviewOf({ key: input, pr: toReview[0] }) })
+  const host = await open(snapshotOf({ toReview, toReviewCount: 2 }), { 'reviews.openTab': () => ({ opened: true }) })
   assert.deepEqual(cards(), [])
   await showToReview()
   assert.deepEqual(titles(), ['Fix the footer', 'Harden the login redirect'])
   assert.deepEqual(mutedLinesOf(4110), ['by Grace Hopper'])
   await openCardTitled(panel, 'Harden the login redirect')
-  assert.deepEqual(inputsTo(host, 'reviews.open'), [REVIEW_KEY])
+  assert.deepEqual(inputsTo(host, 'reviews.openTab'), [{ ...REVIEW_KEY, title: 'Harden the login redirect' }])
+  assert.deepEqual(requestsTo(host, 'reviews.open'), [])
   assert.deepEqual(host.callsOf('shell.openExternal'), [])
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Harden the login redirect')
-  assert.equal(panel.find({ type: 'Text', text: /^Pull Request 4110 ·/ })?.text, 'Pull Request 4110 · web-app · hotfix/1211-login-redirect → main')
-  assert.match(panel.find({ type: 'Text', text: /^Grace Hopper · opened / })?.text ?? '', /^Grace Hopper · opened .+ · loaded .+$/)
-  assert.deepEqual(panel.persisted.workspace.openReview, { ...REVIEW_KEY, title: 'Harden the login redirect' })
-})
-
-test('Open on a pull request of mine opens its review', async () => {
-  const pr = prOf(4110, { title: 'Harden the login redirect' })
-  const host = await open(mine(pr), { 'reviews.open': input => reviewOf({ key: input, pr }) })
-  await pressIn(4110, 'Open')
-  assert.deepEqual(inputsTo(host, 'reviews.open'), [REVIEW_KEY])
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Harden the login redirect')
-  assert.deepEqual(panel.persisted.workspace.openReview, { ...REVIEW_KEY, title: 'Harden the login redirect' })
+  assert.deepEqual(titles(), ['Fix the footer', 'Harden the login redirect'], 'the list stays in the panel')
 })
 
 test('Reviewed by you lists the cards I voted on in the linked project, each under its repository and my vote', async () => {
@@ -1041,7 +1028,7 @@ test('Reviewed by you lists the cards I voted on in the linked project, each und
     prIn(94, TOOLS, TOOLS_APP, { title: 'Elsewhere', createdBy: grace, reviewers: [myVote(10)] })
   ]
   const host = await open(snapshotOf({ reviewed, toReview: [prOf(80, { title: 'Cache the lookups' })], toReviewCount: 1 }), {
-    'reviews.open': input => reviewOf({ key: input, pr: reviewed[0] })
+    'reviews.openTab': () => ({ opened: true })
   })
   await showToReview()
   assert.deepEqual(outline(), [
@@ -1060,8 +1047,7 @@ test('Reviewed by you lists the cards I voted on in the linked project, each und
   const vote = panel.find({ type: 'Text', text: 'web-app · you: Rejected' })
   assert.deepEqual([vote?.props.size, vote?.props.muted], ['xs', true])
   await openCardTitled(panel, 'Add the health endpoint')
-  assert.deepEqual(inputsTo(host, 'reviews.open'), [{ ...REVIEW_KEY, repoId: 'repo-api', prId: 90 }])
-  assert.equal(panel.find({ type: 'Heading' })?.text, 'Add the health endpoint')
+  assert.deepEqual(inputsTo(host, 'reviews.openTab'), [{ ...REVIEW_KEY, repoId: 'repo-api', prId: 90, title: 'Add the health endpoint' }])
   assert.deepEqual(host.callsOf('shell.openExternal'), [])
 })
 
@@ -1268,61 +1254,6 @@ test('cards are capped so the render stays within the node limit, with every chi
   assert.equal(panel.findAll({ type: 'IconButton', label: 'Hide actions' }).length, 100)
   assert.equal(barText(), '200 pull requests selected')
   withinLimits(5_000)
-})
-
-const OPEN_IN_ADO = { type: 'IconButton', label: 'Open in Azure DevOps' }
-
-const labelsIn = (node: TreeSnapshot | string): unknown[] =>
-  typeof node === 'string' ? [] : [...(typeof node.props?.label === 'string' ? [node.props.label] : []), ...(node.children ?? []).flatMap(labelsIn)]
-
-function assertInReviewHeader(message: string): void {
-  let header: TreeSnapshot | undefined
-  walk(node => {
-    if (node.type === 'Stack' && node.children?.some(child => typeof child !== 'string' && child.type === 'Heading')) header = node
-    return true
-  })
-  assert.ok(header, 'the review header is drawn')
-  const [top, ...rest] = header.children ?? []
-  assert.ok(labelsIn(top).includes(OPEN_IN_ADO.label), 'Open in Azure DevOps is in the header row')
-  const kindOf = (node: TreeSnapshot | string) => (typeof node === 'string' ? node : node.type === 'Callout' ? `Callout: ${textOf(node)}` : node.type)
-  assert.deepEqual(rest.slice(0, 4).map(kindOf), ['Heading', 'Text', 'Text', `Callout: ${message}`], 'the notice is the first thing after the header lines')
-}
-
-async function pressReview(answer: unknown) {
-  const pr = prOf(80, { title: 'Cache the lookups' })
-  const host = await open(snapshotOf({ toReview: [pr], toReviewCount: 1 }), { 'reviews.open': input => reviewOf({ key: input, pr }) })
-  host.respond('shell.openExternal', answer)
-  await showToReview()
-  await openCardTitled(panel, 'Cache the lookups')
-  await panel.press(OPEN_IN_ADO)
-  return host
-}
-
-test('a link Orca refuses to open shows the error message and the next press clears it', async () => {
-  const host = await pressReview(() => {
-    throw hostError('action_failed', 'Orca could not open the link.')
-  })
-  assert.equal(panel.find({ type: 'Callout' })?.props.tone, 'danger')
-  assert.equal(panel.find({ type: 'Callout' })?.text, 'Orca could not open the link.')
-  assertInReviewHeader('Orca could not open the link.')
-  host.respond('shell.openExternal', { opened: true })
-  await panel.press(OPEN_IN_ADO)
-  assert.equal(panel.find({ type: 'Callout' }), null)
-  assert.equal(host.callsOf('shell.openExternal').length, 2)
-  assert.deepEqual(host.callsOf('shell.openExternal')[0], { url: prOf(80).url })
-})
-
-test('a link Orca could not ask about shows a fixed message', async () => {
-  await pressReview({ opened: false, reason: 'consent-unavailable' })
-  assert.equal(panel.find({ type: 'Callout' })?.props.tone, 'danger')
-  assert.equal(panel.find({ type: 'Callout' })?.text, OPEN_UNAVAILABLE)
-  assertInReviewHeader(OPEN_UNAVAILABLE)
-})
-
-test('a link the person declined to open stays silent', async () => {
-  const host = await pressReview({ opened: false, reason: 'cancelled' })
-  assert.equal(panel.find({ type: 'Callout' }), null)
-  assert.equal(host.callsOf('shell.openExternal').length, 1)
 })
 
 test('To review stays chosen when the tab is left and shown again', async () => {

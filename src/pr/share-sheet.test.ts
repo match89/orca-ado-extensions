@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../board/fake-dom'
-import { reviewOf } from '../panel/prs/review/fixtures'
+import { reviewOf } from './fixtures'
 import { OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import { PR_TEMPLATE } from '../shared/share/template'
 import type { ShareRequest, ShareResult, SharePrefsView } from '../shared/share/types'

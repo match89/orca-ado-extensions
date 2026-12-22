@@ -24,7 +24,6 @@ import {
 import { setupTabLabel } from '../shared/action-flow'
 import type { Link } from '../shared/links'
 import type { OrgState, OrgStatus } from '../shared/types'
-import { acceptArm } from './arm'
 import { editorNotice, openSprint } from './editors'
 import { STATE_LABEL, STATE_TONE } from './org-state'
 import { OrgSettings, cancelSignIn, openSettings, signOut, syncSettings } from './org-settings'
@@ -37,7 +36,6 @@ import { ReleasesTab } from './releases/releases-tab'
 import { acceptReleases, hideReleases, releaseFilter, syncReleases } from './releases/state'
 import { acceptPipelinesOverview, acceptReleasesOverview, hideOverviews, syncOverviews } from './overview/state'
 import { PrsTab } from './prs/prs-tab'
-import { syncReview } from './prs/review/state'
 import { acceptPrs, hidePrs, syncPrs } from './prs/state'
 import { syncShare } from './share/state'
 import { watchVisibility } from './visibility'
@@ -87,7 +85,6 @@ export function setup(ctx: PanelContext): () => void {
     plugin.on('releases.changed', acceptReleases),
     plugin.on('runs.overviewChanged', acceptPipelinesOverview),
     plugin.on('releases.overviewChanged', acceptReleasesOverview),
-    plugin.on('workspace.armChanged', acceptArm),
     plugin.on('actions.handbackChanged', reloadHandbacks)
   )
   void loadOrgs()
@@ -272,7 +269,6 @@ export default function Panel(): OrcaNode {
   syncReleases(org, onScreen)
   syncOverviews(org, onScreen, read(runFilter) === 'all', read(releaseFilter) === 'all')
   syncShare(org?.org ?? null)
-  syncReview(loaded.status === 'ready' && org?.state === 'connected' ? org.org : null)
   syncWiki(loaded.status === 'ready' && org?.state === 'connected' ? org.org : null, current?.projectId ?? null)
   if (loaded.status === 'loading' || state === null) return <Skeleton lines={3} label="Loading Azure DevOps" />
   if (loaded.status === 'failed') {

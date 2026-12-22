@@ -3,7 +3,6 @@ import type { LinkState } from '../shared/links'
 import type { OrgStatus } from '../shared/types'
 import { approvalOf, MINUTE, NOW as RUN_NOW, runOf, runsSnapshotOf, stageOf, waitingRun } from './pipelines/fixtures'
 import { prOf as summaryOf, reviewerOf, setOf, snapshotOf } from './prs/fixtures'
-import { OPEN_REVIEW, reviewOf } from './prs/review/fixtures'
 import { CARDS_CONTENT, draftOf, LEVELS, OPEN_PAGE, pageOf, PROJECT_WIKI } from './wiki/fixtures'
 
 function org(name: string, over: Partial<OrgStatus> = {}): OrgStatus {
@@ -144,16 +143,6 @@ export default defineCheck({
       'orgs.list': [org('contoso')],
       'ui.visibility': { ok: true },
       'prs.snapshot': prsSnapshot
-    }
-  },
-  review: {
-    persisted: { workspace: { tab: 'prs', openReview: OPEN_REVIEW } },
-    requests: {
-      'links.state': LINKED,
-      'orgs.list': [org('contoso')],
-      'ui.visibility': { ok: true },
-      'prs.snapshot': prsSnapshot,
-      'reviews.open': reviewOf()
     }
   },
   pipelines: {

@@ -1,5 +1,5 @@
-import { atom, plugin, read, set, shell, update } from 'orca'
-import { messageOf, OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
+import { atom, plugin, read, set, update } from 'orca'
+import { messageOf } from '../../shared/messages'
 import type { PrSnapshot, PrSummary, RowResult } from '../../shared/prs'
 import type { OrgStatus } from '../../shared/types'
 import { LONG_WAIT } from '../state'
@@ -8,13 +8,13 @@ import { surfaceVisibility } from '../visibility'
 import { prKeyOf } from './rows'
 
 type Load = { status: 'idle' | 'loading' | 'ready' } | { status: 'failed'; message: string }
-export type Outcome = { prIds: number[] } & ({ results: RowResult[] } | { error: string })
+/** `tab` marks Open's refusal, so the card can offer Azure DevOps instead. */
+export type Outcome = { prIds: number[] } & ({ results: RowResult[] } | { error: string; tab?: true })
 type ActionRequest = 'prs.approve' | 'prs.autoComplete'
 
 export const snapshot = atom<PrSnapshot | null>(null)
 export const load = atom<Load>({ status: 'idle' })
 export const notice = atom<string | null>(null)
-export const reviewNotice = atom<string | null>(null)
 export const refreshing = atom(false)
 /** Words that narrow the list; kept for the session only. */
 export const prSearch = atom('')
@@ -77,7 +77,6 @@ const surface: SyncedSurface = {
     set(selected, [])
     set(lastBulk, [])
     set(notice, null)
-    set(reviewNotice, null)
     set(refreshing, false)
     set(load, { status: 'idle' })
   },
@@ -177,7 +176,7 @@ export async function copyFor(pr: PrSummary, text: string, what: string): Promis
 }
 
 /** Opens a pull request in its own tab; the refusal, such as no local workspace, or null. */
-export async function requestTab(org: string, pr: PrSummary): Promise<string | null> {
+async function requestTab(org: string, pr: PrSummary): Promise<string | null> {
   const { projectId, repoId, prId, title } = pr
   try {
     const result = await plugin.request('reviews.openTab', { org, projectId, repoId, prId, title }, LONG_WAIT)
@@ -192,22 +191,7 @@ export async function openInTab(org: string, pr: PrSummary): Promise<void> {
   const ids = [pr.prId]
   forget(ids)
   const error = await requestTab(org, pr)
-  if (error !== null && read(source) === org) update(outcomes, list => [...list, { prIds: ids, error }])
-}
-
-export function openPr(url: string): void {
-  const org = read(source)
-  const opening = shell.openExternal(url)
-  set(reviewNotice, null)
-  const show = (text: string): void => {
-    if (read(source) === org) set(reviewNotice, text)
-  }
-  opening.then(
-    result => {
-      if (!result.opened && result.reason === 'consent-unavailable') show(OPEN_LINK_UNAVAILABLE)
-    },
-    error => show(messageOf(error))
-  )
+  if (error !== null && read(source) === org) update(outcomes, list => [...list, { prIds: ids, error, tab: true as const }])
 }
 
 export async function act(request: ActionRequest, org: string, prs: PrSummary[]): Promise<void> {

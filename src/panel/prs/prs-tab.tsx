@@ -16,8 +16,6 @@ import { foldActions, ScopePickers, Segmented, TabToolbar, type ToolAction } fro
 import { PrCard } from './pr-card'
 import { BulkBar } from './bulk-bar'
 import { RepoSections } from './repo-sections'
-import { ReviewView } from './review/review-view'
-import { openReview } from './review/state'
 import { attentionThenNewest, matchesSearch, myVoteOn, prKeyOf, prPlace, prsOfSets } from './rows'
 import { load, notice, prSearch, refresh, refreshing, retryLoad, selectedIn, snapshot } from './state'
 
@@ -183,8 +181,6 @@ export function PrsTab({ org }: { org: OrgStatus }): OrcaNode {
   const shown = shareView('prs')
   if (shown === 'composer') return <Composer />
   if (shown === 'channels') return <Channels />
-  const opened = read(openReview)
-  if (opened && opened.org === org.org) return <ReviewView org={org} />
   const stored = read(snapshot)
   const current = stored?.org === org.org ? stored : null
   const status = read(load)

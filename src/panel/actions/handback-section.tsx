@@ -1,19 +1,8 @@
-import { atom, Button, Callout, Checkbox, Input, plugin, read, Row, Select, set, shell, Stack, Text, Textarea, type OrcaNode } from 'orca'
-import {
-  filesDraftTitle,
-  fromWorkspace,
-  HANDBACK_LABELS,
-  publishLabel,
-  reviewTitle,
-  spotOf,
-  suggestedVote,
-  unreadableTitle,
-  waitingLine
-} from '../../shared/action-flow'
-import { SUMMARY_INDEX, type Handback, type HandbackResult, type HandbackTarget, type PrTarget, type ReviewDraft } from '../../shared/handback'
-import { editsOf, publishCount, publishParts, publishTooLong, type FilesEdit, type HandbackEdit as Edit, type ReviewEdit } from '../../shared/handback-edits'
+import { atom, Button, Callout, Input, plugin, read, Row, Select, set, shell, Stack, Text, Textarea, type OrcaNode } from 'orca'
+import { filesDraftTitle, fromWorkspace, HANDBACK_LABELS, unreadableTitle, waitingLine } from '../../shared/action-flow'
+import type { Handback, HandbackResult, HandbackTarget } from '../../shared/handback'
+import { editsOf, type FilesEdit, type HandbackEdit as Edit } from '../../shared/handback-edits'
 import { OPEN_LINK_UNAVAILABLE } from '../../shared/messages'
-import { VOTE_BUTTON, type VoteChoice } from '../../shared/reviews'
 import type { ActionFilesDraft, ProjectTarget } from '../../shared/setup'
 import { LONG_WAIT, messageOf } from '../state'
 import { slotKeyOf } from './slot-key'
@@ -109,15 +98,6 @@ function dismiss(target: HandbackTarget, id: string): Promise<void> {
   })
 }
 
-function publish(target: PrTarget, handback: Handback, edited: ReviewEdit, after: (() => void) | undefined): Promise<void> {
-  const posted = handback.state.status === 'ready' ? handback.state.posted : []
-  return act(target, async () => {
-    const result = await plugin.request('actions.publishReview', { target, id: handback.id, hash: edited.hash, ...publishParts(edited, posted) }, LONG_WAIT)
-    if (result.status !== 'refused') after?.()
-    return result
-  })
-}
-
 function writeFile(target: ProjectTarget, handback: Handback, edited: FilesEdit, index: number, after: (() => void) | undefined): Promise<void> {
   const { name, source, text } = edited.files[index]
   return act(target, async () => {
@@ -133,91 +113,6 @@ function openUrl(key: string, url: string): void {
       if (!result.opened && result.reason === 'consent-unavailable') patch(key, { notice: { tone: 'warning', text: OPEN_LINK_UNAVAILABLE } })
     },
     error => patch(key, { notice: { tone: 'danger', text: messageOf(error) } })
-  )
-}
-
-function ReviewCard({ target, handback, draft, edited, off, onVote, onPublished }: {
-  target: PrTarget
-  handback: Handback
-  draft: ReviewDraft
-  edited: ReviewEdit
-  off: boolean
-  onVote?: (vote: VoteChoice) => void
-  onPublished?: () => void
-}): OrcaNode {
-  const key = slotKeyOf(target)
-  const posted = handback.state.status === 'ready' ? handback.state.posted : []
-  const change = (next: (current: ReviewEdit) => ReviewEdit) => edit<ReviewEdit>(key, handback.id, next)
-  const summaryPosted = posted.includes(SUMMARY_INDEX)
-  const count = publishCount(edited, posted)
-  const tooLong = publishTooLong(edited)
-  return (
-    <Callout tone="accent" title={reviewTitle(handback.actionTitle)}>
-      <Stack gap="sm">
-        <Text size="sm" muted>
-          {fromWorkspace(handback.workspace.name)}
-        </Text>
-        {draft.summary !== null ? (
-          <Stack gap="xs">
-            <Checkbox
-              label={HANDBACK_LABELS.summary}
-              description={summaryPosted ? HANDBACK_LABELS.posted : undefined}
-              checked={edited.summaryOn || summaryPosted}
-              disabled={off || summaryPosted}
-              onChange={on => change(current => ({ ...current, summaryOn: on }))}
-            />
-            <Textarea
-              label={HANDBACK_LABELS.summary}
-              labelHidden
-              rows={4}
-              value={edited.summary}
-              disabled={off || summaryPosted}
-              onChange={value => change(current => ({ ...current, summary: value }))}
-            />
-          </Stack>
-        ) : null}
-        {draft.vote !== null ? (
-          <Row gap="sm" align="center" wrap>
-            <Text size="sm">{suggestedVote(VOTE_BUTTON[draft.vote])}</Text>
-            {onVote ? (
-              <Button size="xs" variant="outline" disabled={off} onPress={() => onVote(draft.vote as VoteChoice)}>
-                {HANDBACK_LABELS.applyVote}
-              </Button>
-            ) : null}
-          </Row>
-        ) : null}
-        {draft.comments.map((comment, index) => {
-          const done = posted.includes(index)
-          return (
-            <Stack key={`${index}`} gap="xs">
-              <Checkbox
-                label={spotOf(comment)}
-                description={done ? HANDBACK_LABELS.posted : undefined}
-                checked={done || edited.on[index]}
-                disabled={off || done}
-                onChange={on => change(current => ({ ...current, on: current.on.map((was, at) => (at === index ? on : was)) }))}
-              />
-              <Textarea
-                label={spotOf(comment)}
-                labelHidden
-                rows={3}
-                value={edited.texts[index]}
-                disabled={off || done}
-                onChange={value => change(current => ({ ...current, texts: current.texts.map((was, at) => (at === index ? value : was)) }))}
-              />
-            </Stack>
-          )
-        })}
-        <Row gap="sm">
-          <Button size="sm" disabled={off || count === 0 || tooLong} onPress={() => publish(target, handback, edited, onPublished)}>
-            {publishLabel(count)}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={off} onPress={() => dismiss(target, handback.id)}>
-            {HANDBACK_LABELS.dismiss}
-          </Button>
-        </Row>
-      </Stack>
-    </Callout>
   )
 }
 
@@ -311,10 +206,9 @@ function HandbackNotice({ slotKey, notice }: { slotKey: string; notice: Notice |
  * The drafts agents handed back for one object, to check, edit and publish. Renders nothing
  * until the list arrives, and nothing when there are none and nothing was just published.
  */
-export function HandbackSection({ target, disabled = false, onVote, onPublished }: {
+export function HandbackSection({ target, disabled = false, onPublished }: {
   target: HandbackTarget
   disabled?: boolean
-  onVote?: (vote: VoteChoice) => void
   onPublished?: () => void
 }): OrcaNode {
   loadWhenNew(target)
@@ -365,9 +259,6 @@ export function HandbackSection({ target, disabled = false, onVote, onPublished 
           )
         }
         const edited = slot.edits[handback.id]
-        if (state.draft.kind === 'reviewComments' && target.kind === 'pullRequest' && edited?.kind === 'review') {
-          return <ReviewCard key={handback.id} target={target} handback={handback} draft={state.draft} edited={edited} off={off} onVote={onVote} onPublished={onPublished} />
-        }
         if (state.draft.kind === 'actionFiles' && target.kind === 'project' && edited?.kind === 'files') {
           return <FilesCard key={handback.id} target={target} handback={handback} draft={state.draft} edited={edited} off={off} onPublished={onPublished} />
         }

@@ -125,7 +125,7 @@ Reviews and wiki:
 - Edit in Orca: the ETag form, that `git status` stays clean, and Orca's editor and its preview. A page edited in the browser meanwhile: the conflict view, each choice, and the status Azure DevOps answers to the stale Publish. Also the answer to a Publish to a page deleted meanwhile, and a draft file rewritten from outside while the editor holds unsaved edits.
 - A unicode page such as `/Résumé/Überblick 文档` opens in the editor and publishes, and `git status` stays clean.
 - On the client organisation, read-only: the load time and request count of a large pull request, and whether wiki search is offered. If it is refused, the status and `typeKey`. Also which scope wiki search needs with a partial PAT.
-- The review view and the Wiki tab at 360 px in both themes.
+- The Wiki tab at 360 px in both themes, and the pull request tab in both themes.
 
 Microsoft sign-in and network:
 

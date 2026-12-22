@@ -31,15 +31,13 @@ Your pull requests are the ones you created, active or completed in the last 14 
 
 Within a section, pull requests that need you come first, then the newest. A card has:
 
-- A tick box labelled `!N`, the title in bold, and at the right **Open**, which opens the pull request (see Reviewing a pull request), and **More actions** (`⋯`).
+- A tick box labelled `!N`, the title in bold, and at the right **Open**, which opens the pull request in its own tab (see The pull request tab), and **More actions** (`⋯`).
 - A muted line `source → target · 3d ago`, and `by <name>` under it when someone else created it, with `· for <team>` when only your team was asked to review.
 - One chip for each fact, so they read apart: `draft`, `conflicts`, the build (`✗ build`, `building`, `✓ build`), the policies (`✗ policies`, `policies pending`, `✓ policies`) and `auto-complete`. Then the votes: `✓ 2 approved`, `✗ 1 rejected` and `waiting for author`. Then one chip for the comment threads people started: `💬 2 open · 3 resolved` while any are open (active or pending), or just `3 resolved` once none are. A merged pull request shows only `merged`, and an abandoned one `abandoned`.
 - `waiting for …` sits under the pull request's row and names the required reviewers who haven't voted or declined.
 - A red border when it needs you, and a grey one for a draft.
 
 Merged pull requests fold into `+ N merged · show` at the end of their section. Press it to see them, and **Hide merged** to fold them again. When an abandoned one is among them, they read `+ N closed · show` and **Hide closed**.
-
-**Open in tab** (the expand icon beside **Open**) opens the pull request in its own tab (see The pull request tab).
 
 **More actions** opens a row of buttons on the card: **Approve** and **Auto-complete** when the pull request still needs them, **Share…**, **Copy link**, **Copy branch** (the source branch) and **Open in Azure DevOps**. Each reports its result on the card.
 
@@ -128,7 +126,7 @@ Channels are shared by all your organisations. Which ones you post to is remembe
 
 ## The pull request tab
 
-**Open in tab** on a card, or in the header of a review, opens the pull request in its own editor tab, a custom editor for `.adopr` files. It writes `<workspace>/.orca-ado/!<id> <title> · <org>.adopr` in your focused workspace and opens it, so the tab reads like `!4101 Fix login · fabrikam`. The title is cut at 50 characters, and characters a file name can't hold become spaces. The file holds only the organisation, the project, the repository and the pull request id. Opening the same pull request again reuses its file, even after the title changes, so it doesn't open a second tab. Opening one also deletes `.adopr` files there that haven't been opened for 7 days. This needs a local workspace; without one, the card or review says so.
+**Open** on a card opens the pull request in its own editor tab, a custom editor for `.adopr` files. It writes `<workspace>/.orca-ado/!<id> <title> · <org>.adopr` in your focused workspace and opens it, so the tab reads like `!4101 Fix login · fabrikam`. The title is cut at 50 characters, and characters a file name can't hold become spaces. The file holds only the organisation, the project, the repository and the pull request id. Opening the same pull request again reuses its file, even after the title changes, so it doesn't open a second tab. Opening one also deletes `.adopr` files there that haven't been opened for 7 days. This needs a local workspace; without one, the card says so and offers **Open in Azure DevOps**.
 
 The header shows `!id` and the title, the repository with the source and target branches, who opened it and when, and when it was loaded. Chips show `Draft`, `Merge conflicts`, `Auto-complete set`, your own vote, and `Completed` or `Abandoned` once it is closed. At the right are **Refresh** (or press `r`), **Copy link**, **Copy branch** (the source branch) and **Open in Azure DevOps**. A copy says it worked in a short note under the header; a failure stays until you dismiss it. The tab reads the pull request again when you come back to it after a minute away.
 
@@ -138,7 +136,7 @@ Under the header are your actions. **Approve**, **Approve with suggestions**, **
 
 Under the header are four sections: **Overview**, **Files**, **Comments** and **Commits**, with the number of files and comment threads. **Overview** shows the description and the reviewers: required reviewers first, then those who voted, each with their vote. Under the description are the **Work items** linked to the pull request: each with its type, id, title (a link to it in Azure DevOps) and state, and the item it belongs to one level up, such as the Product Backlog Item a task is part of. **Details** unfolds their descriptions and acceptance criteria. Then **Add a comment** posts a general comment on the pull request. Under the reviewers, **Checks** lists the branch policies: builds and other policies, required ones first, each passed, failed, running, queued or not applicable, with **View run** for a build. The header sums the required checks in a chip: `Checks passed`, `Checks running · 2/3` or `1 check failed`. Work items and checks are read on their own, so when one can't be read the other still shows, with **Try again**.
 
-Between the description and the work items, **Overview** shows your custom actions for pull requests, as in the panel (see [actions.md](actions.md)). Press an action to run it; an action you haven't trusted, or one that asks first, shows a preview of the agent, the workspace, the context and the prompt, with **Trust and run** or **Run**. **⚙** customizes a run: the agent, model, effort, workspace, branch, the action's inputs (Run waits until the required ones are filled in) and extra instructions. A run says how it went, with **Show it** to open the workspace, and **Problems** lists action files that couldn't be read. When a review action hands back its draft, an **Agent review** card shows it above the actions: tick and edit the comments and the summary, then **Publish N comments** posts only the ticked ones, and the tab reads the pull request again. Posted parts stay ticked. **Apply vote** casts the suggested vote (a Reject asks you to confirm), and **Dismiss** forgets the draft. The card updates when an agent hands a draft back.
+Between the description and the work items, **Overview** shows your custom actions for pull requests (see [actions.md](actions.md)). Press an action to run it; an action you haven't trusted, or one that asks first, shows a preview of the agent, the workspace, the context and the prompt, with **Trust and run** or **Run**. **⚙** customizes a run: the agent, model, effort, workspace, branch, the action's inputs (Run waits until the required ones are filled in) and extra instructions. A run says how it went, with **Show it** to open the workspace, and **Problems** lists action files that couldn't be read. When a review action hands back its draft, an **Agent review** card shows it above the actions: tick and edit the comments and the summary, then **Publish N comments** posts only the ticked ones, and the tab reads the pull request again. Posted parts stay ticked. **Apply vote** casts the suggested vote (a Reject asks you to confirm), and **Dismiss** forgets the draft. The card updates when an agent hands a draft back.
 
 **Commits** lists the pull request's newest 100 commits, newest first, each with its short SHA, first line, author and age, and **Copy SHA**. The tab remembers, for each pull request and for 60 days, which section and file were open and which files you marked viewed.
 
@@ -154,62 +152,40 @@ Comment threads show under the line they are on, in both layouts; threads on the
 
 Keys, when you aren't typing in a field: `j` and `k` move to the next and previous file, in the tree's order and only through files the filter matches; `n` and `p` jump to the next and previous change in the diff; `v` marks the file viewed or not; `r` refreshes.
 
-## Reviewing a pull request
+### Votes and other writes
 
-Click a row in **To review** or **Reviewed by you** to open the review in the PRs tab. **‹ Back**, at the top left, returns to the list. At the right of the same row are two icon buttons: **Refresh** reads the pull request again, and **Open in Azure DevOps** opens it on the website. The tab remembers which review is open.
+A new vote replaces your earlier one. Pressing the vote you already have changes nothing and says so. When Azure DevOps records a different vote from the one you pressed, the result says what it recorded. The PRs lists refresh after a vote.
 
-The header shows the title as a heading, then `Pull Request N`, the repository, the source and target branches, who opened it and when, and when it was loaded. Chips show `draft`, `conflicts` and your own vote. Under the header are the vote buttons, **Check out in Orca** and three sections:
-
-- **Overview:** the description, the reviewers (up to 100) with their votes and whether each is required, and a box to add a general comment.
-- **Files:** the changed files and their diffs (see The diff).
-- **Comments:** the comment threads (see Comments and replies).
-
-### Votes
-
-**Approve**, **Approve with suggestions**, **Wait for author** and **Reject** vote as you. The button for your current vote shows a check mark. A new vote replaces your earlier one. Pressing the vote you already have changes nothing and says so.
-
-A press reads the pull request again, then sends one request and never retries. It is refused when the pull request is no longer active or is a draft. When Azure DevOps records a different vote from the one you pressed, the result says what it recorded. The PRs lists refresh afterwards.
+Votes, replies, status changes and file comments read the pull request or thread again first; a general comment is sent as is. Each write sends one request, never retries, and reports what Azure DevOps answered. Its button is off while it runs. A vote is refused when the pull request is no longer active or is a draft. A thread deleted meanwhile and a file a later push dropped are refused with a message.
 
 ### The diff
 
-**Files** lists up to 1,000 changed files with how each changed (added, edited, deleted or renamed), and a box to filter them. Select a file to see its diff.
+Azure DevOps has no unified diff, so the plugin works it out. It compares the file at the pull request's latest push with the common ancestor of the source and target branches. That shows what the pull request changes, not what the target gained since. A diff has three lines of context around each change unless you ask for more.
 
-Azure DevOps has no unified diff, so the plugin works it out. It compares the file at the pull request's latest push with the common ancestor of the source and target branches. That shows what the pull request changes, not what the target gained since. A diff has three lines of context around each change and an `@@` line for each hunk.
-
-Each line has two numbers before the `│`: the line in the old file, then the line in the new file. A removed line has only the first, an added line only the second, and a line that didn't change has both.
-
-A line comment uses one of them:
-
-- On an added, edited or renamed file, the second number: the line in the new file.
-- On a deleted file, the first number: the line in the old file.
-
-The note under the diff says which. Leave **Line** empty to comment on the whole file. A line past the end of the file, or one that isn't a whole number from 1 up, is refused and nothing is posted. A line removed from an edited file can't take a line comment here.
+A line comment lands on the new file's line for an added, edited or renamed file, and on the old file's line for a deleted file. A line removed from an edited file can't take a line comment here.
 
 #### What isn't shown
 
-The view says why when it leaves something out:
+The tab says why when it leaves something out:
 
 - **Binary files** show no diff and take comments on the whole file only.
 - **Files over 2 MiB** show no diff. The plugin doesn't read them, so it can't check a line number. When the side a comment lands on is that large, comment on the whole file.
-- **Files of more than 50,000 lines** show no diff either. The view says the file is too large to show.
+- **Files of more than 50,000 lines** show no diff either. The tab says the file is too large to show.
 - **Too many changes:** an edit of more than 2,000 changed lines (roughly) shows no diff. An added or deleted file, or a change that only adds or only removes one block of lines, has no such limit and shows the block up to its first 60 KiB.
-- **More than 1,000 files:** the list holds the first 1,000 and says so.
 - A diff stops at 60 KiB and says how many lines it shows. Lines over 1,000 characters are cut.
 - When Azure DevOps hasn't worked out the pull request's common ancestor yet, there is no diff. Refresh in a moment.
 
-For all of these except binary files, the view suggests **Check out in Orca**, where Source Control shows the whole change.
+For the files too large or with too many changes, the tab suggests **Check out in Orca**, where Source Control shows the whole change.
 
-### Comments and replies
+### Comments
 
-**Comments** lists the threads, unresolved first and the newest first. A thread shows where it is (`General`, a file, or a file and line, with `old line` for the old side), its status (Active, Pending, Resolved, Won't fix, Closed or By design) and its comments with author and time. Threads on a file also show under it in **Files**, and a renamed file also shows the threads on its old path. Vote changes and other system messages, and deleted comments, aren't listed.
+A thread shows where it is (`General`, a file, or a file and line, with `(old)` for the old side), its status (Active, Pending, Resolved, Won't fix, Closed or By design) and its comments with author and time. A renamed file also shows the threads on its old path. Vote changes and other system messages, and deleted comments, aren't listed.
 
 - **Reply** posts under the thread's first comment.
 - **Resolve** sets the thread to Resolved. **Reactivate**, shown on a resolved thread, sets it to Active.
-- **Add a comment** in Overview starts a general thread. **Comment on file** in Files starts a file or line thread. A comment can be up to 10,000 characters.
+- A comment can be up to 10,000 characters.
 
-Comments are shown as Markdown with images as links, and `@` mentions show names. The plugin keeps at most 100 threads and 20 comments in each (the first and the newest 19), and cuts a comment at 8,000 bytes. The panel shows up to 30 threads with 10 comments each (the first and the newest 9). The tab counts every thread, says how many it shows, and says how many replies it left out. Some comments may be dropped to keep a very large review within one answer, and it says so.
-
-Votes, replies, status changes and file comments read the pull request or thread again first; a general comment is sent as is. Each write sends one request, never retries, and reports what Azure DevOps answered. Its button is off while it runs. A thread deleted meanwhile and a file a later push dropped are refused with a message, and so is a vote on a pull request that has completed.
+Comments are shown as rich text, and `@` mentions show names. The plugin keeps at most 100 threads and 20 comments in each (the first and the newest 19), and cuts a comment at 8,000 bytes. The tab counts every thread, says how many it shows, and says how many replies it left out. Some comments may be dropped to keep a very large review within one answer, and it says so.
 
 ### Check out in Orca
 
@@ -217,7 +193,7 @@ Votes, replies, status changes and file comments read the pull request or thread
 
 1. Press **Check out in Orca**. The plugin reads the pull request again and looks in your local workspaces for one whose git remote is the pull request's repository. It prefers one already on the source branch, then a git worktree, then the one in focus. It refuses when the pull request is no longer active, comes from a fork (check it out from the fork's repository), or matches no local workspace. It also refuses when the repository is open in Orca only as a folder, which can't create worktrees: open it as a git project and press again.
 2. If that workspace is already on the source branch, Orca opens it. You are done.
-3. Otherwise the plugin shows the repository's workspace (unless it is in focus) and arms Orca's next new workspace for 10 minutes. The panel says what to do and has a **Cancel** button.
+3. Otherwise the plugin shows the repository's workspace (unless it is in focus) and arms Orca's next new workspace for 10 minutes. The tab says what to do and has a **Cancel** button.
 4. In Orca, create a new workspace in that repository's project and leave its branch options alone. It gets the source branch, made from the remote's copy. When a local branch of that name is checked out in another workspace, or sits at another commit than the remote's, it gets `<source>-2` from the same remote branch. Pushing from `<source>-2` creates a new branch on the remote; it does not update the pull request.
 5. In Source Control, set the compare base to the target branch. Orca starts the new worktree's compare at the source branch itself, so the compare shows nothing until you change it.
 
@@ -227,5 +203,5 @@ The arm works like this:
 - The next new workspace you create in Orca gets it, in any project. The plugin can't tie the arm to a project. A workspace made with the `orca` command or by an automation gets it too, so create the one you want first. A new folder workspace doesn't use it.
 - Arming replaces an earlier arm. **Start a workspace and agent** on a work item cancels it, so its new workspace keeps the item's branch.
 - The workspace takes the branch name as its name.
-- **Cancel** disarms it, and never a later arm that replaced it. The box goes away by itself when a new workspace takes the arm, another arm replaces it or the 10 minutes are up. A panel reload removes only the box: the arm still serves the next new workspace until it expires.
+- **Cancel** disarms it, and never a later arm that replaced it. The box goes away by itself when a new workspace takes the arm, another arm replaces it or the 10 minutes are up. Closing or reloading the tab removes only the box: the arm still serves the next new workspace until it expires.
 - When a local branch of the source's name exists and Orca has never fetched the remote's copy, Orca bases the workspace on that local branch as it is, without fetching. It may be behind, or hold commits you haven't pushed.

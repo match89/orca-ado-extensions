@@ -238,10 +238,6 @@ export function filesDraftTitle(actionTitle: string, count: number): string {
   return `${actionTitle}: ${count === 1 ? '1 action file' : `${count} action files`} proposed`
 }
 
-export function reviewTitle(actionTitle: string): string {
-  return `Agent review: ${actionTitle}`
-}
-
 export function prDraftTitle(actionTitle: string): string {
   return `Pull request draft: ${actionTitle}`
 }

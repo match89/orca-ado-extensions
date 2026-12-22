@@ -7,7 +7,6 @@ import { Chips } from '../chips'
 import { OPEN_IN_ADO } from '../copy'
 import { cutLabel } from '../label'
 import { openComposer } from '../share/state'
-import { showReview } from './review/state'
 import { commentChips, needsApprove, needsAttention, needsAutoComplete, prKeyOf, statusChips, voteChips, waitingOn } from './rows'
 import { act, copyFor, isActing, openInTab, isExpanded, isSelected, outcomeOf, toggleExpanded, toggleSelected, type Outcome } from './state'
 
@@ -101,10 +100,9 @@ export function PrCard({ org, pr, snapshot }: PrCardProps): OrcaNode {
           <Text weight="semibold">{cutLabel(pr.title)}</Text>
         </Box>
         <Box direction="row" gap="xs" align="center" shrink={false}>
-          <Button size="xs" variant="solid" tooltip="Open the pull request, with its diff, comments and actions" onPress={() => showReview(org, pr)}>
+          <Button size="xs" variant="solid" tooltip="Open the pull request in its own tab, with its diff, comments and actions" onPress={() => void openInTab(org, pr)}>
             Open
           </Button>
-          <IconButton icon="expand" label="Open in tab" tooltip="Open the pull request in its own tab" size="xs" variant="ghost" onPress={() => void openInTab(org, pr)} />
           <IconButton icon="more" label={open ? 'Hide actions' : 'More actions'} size="xs" variant={open ? 'solid' : 'ghost'} onPress={() => toggleExpanded(key)} />
         </Box>
       </Row>
@@ -148,6 +146,11 @@ export function PrCard({ org, pr, snapshot }: PrCardProps): OrcaNode {
         </Row>
       ) : null}
       {outcome ? <Result outcome={outcome} only={pr.prId} /> : null}
+      {outcome && 'error' in outcome && outcome.tab ? (
+        <Row>
+          <Link href={pr.url}>{OPEN_IN_ADO}</Link>
+        </Row>
+      ) : null}
     </Box>
   )
 }

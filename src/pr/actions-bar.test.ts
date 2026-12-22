@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../board/fake-dom'
 import { prOf } from '../panel/prs/fixtures'
-import { reviewOf } from '../panel/prs/review/fixtures'
+import { reviewOf } from './fixtures'
 import type { PrReview } from '../shared/reviews'
 import { actionsBar, canAutoComplete, votesOff, type ActionKind, type ActionsHandlers, type ActionsModel } from './actions-bar'
 

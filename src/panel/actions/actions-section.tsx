@@ -65,13 +65,6 @@ function patch(key: string, change: Partial<Slot>): void {
   set(slots, { ...all, [key]: { ...(all[key] ?? EMPTY), ...change } })
 }
 
-/** Drops the remembered lists, so each object asks the worker again when it's shown next. */
-export function forgetActions(kind?: ActionTarget['kind']): void {
-  const kept = kind === undefined ? {} : Object.fromEntries(Object.entries(read(slots)).filter(([key]) => !key.startsWith(`${kind}:`)))
-  for (const key of asked.keys()) if (!(key in kept)) asked.delete(key)
-  set(slots, kept)
-}
-
 /** Forgets which objects were asked about; the next panel run starts with fresh state. */
 export function forgetAsked(): void {
   asked.clear()

@@ -47,7 +47,7 @@ The panel works with the Orca project of the focused workspace. Each Orca projec
 - **Repositories a start adds:** a repository that **Start a workspace and agent** adds to Orca, by cloning it or from a linked folder project, is linked to the same Azure DevOps project and team (see [Repositories in the project folder](work.md#repositories-in-the-project-folder)).
 - **Changing it:** the settings button in the panel header shows `<project> is linked to <org> / <project>.`, a **Team** picker and **Unlink**. Unlinking returns the Orca project to the link screen.
 - **The panel header:** one row with `<org> / <project>`, then two icons: a calendar that opens the team's sprint (see [Work](work.md)) and a gear for the settings. While the organisation isn't connected, a badge such as **Expired** or **Signed out** replaces the calendar. The settings show the organisation's state, the account it is pinned to, the team and the tokens.
-- **Views over the panel:** settings, sign-in, a pull request review, a wiki page, Teams channels and the share composer all start the same way: **‹ Back** at the top left, their icon buttons at the top right, then the title.
+- **Views over the panel:** settings, sign-in, a wiki page, Teams channels and the share composer all start the same way: **‹ Back** at the top left, their icon buttons at the top right, then the title.
 - **Several projects:** the status bar and notifications cover every linked project, whichever workspace is focused.
 
 Links are kept in the plugin's storage, by Orca project. Signing out of or removing an organisation keeps its links; the panel then offers **Sign in to <org>** or **Unlink**.

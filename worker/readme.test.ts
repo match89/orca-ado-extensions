@@ -1,7 +1,6 @@
 import * as fs from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import manifest from '../orca-plugin.json' with { type: 'json' }
-import { MAX_COMMENTS_SHOWN, MAX_FILE_ROWS, MAX_THREAD_CARDS } from '../src/panel/prs/review/fit'
 import { MAX_DIFF_BYTES } from '../src/shared/diff'
 import { MAX_STAGE_CHIPS } from '../src/shared/pipelines'
 import { MAX_REVIEW_COMMENT } from '../src/shared/reviews'
@@ -88,10 +87,11 @@ test('the review and wiki sections, the Reviewed by you list and the Wiki scope 
   assert.ok(text.includes('`vso.wiki_write`'), 'the Wiki scope is listed')
   assert.ok(text.includes('**Reviewed by you**'), 'the Reviewed by you list is described')
   assert.ok(!text.includes('Click a row to open it in Azure DevOps.'), 'a To review row opens the review, not the website')
-  const review = section(text, 'Reviewing a pull request')
-  for (const heading of ['### Votes', '### The diff', "#### What isn't shown", '### Comments and replies', '### Check out in Orca']) {
-    assert.ok(review.includes(`\n${heading}\n`), `the review section has ${heading}`)
+  const review = section(text, 'The pull request tab')
+  for (const heading of ['### Votes and other writes', '### The diff', "#### What isn't shown", '### Comments', '### Check out in Orca']) {
+    assert.ok(review.includes(`\n${heading}\n`), `the pull request tab section has ${heading}`)
   }
+  assert.ok(!text.includes('\n## Reviewing a pull request\n'), 'the panel review view is gone from the guide')
   assert.match(review, /any project/)
   assert.match(review, /`<source>-2`/)
   assert.match(review, /compare base/)
@@ -110,7 +110,7 @@ test('the README says where Publish is, how a draft status ages, where an image 
   assert.match(wiki, /On a page, press \*\*‹ Back\*\* to reach them/)
   assert.match(wiki, /status is as of the last time the list loaded; Publish always reads the saved file/)
   assert.match(wiki, /an attachment image links to the page in Azure DevOps, where it shows/)
-  assert.match(section(text, 'Reviewing a pull request'), /Pushing from `<source>-2` creates a new branch on the remote; it does not update the pull request/)
+  assert.match(section(text, 'The pull request tab'), /Pushing from `<source>-2` creates a new branch on the remote; it does not update the pull request/)
   assert.match(text, /lists the active pull requests you have voted on: active, not a draft, not created by you, you voted and haven't declined/)
   assert.ok(!text.includes('under the same rules'), 'the Reviewed by you rule is spelled out')
 })
@@ -118,18 +118,16 @@ test('the README says where Publish is, how a draft status ages, where an image 
 test('the review and wiki limits are documented with the values the code enforces', async () => {
   const text = await readme()
   const number = (value: number) => value.toLocaleString('en-US')
-  const review = section(text, 'Reviewing a pull request')
+  const review = section(text, 'The pull request tab')
   const wiki = section(text, 'The Wiki tab')
   const armed = createArm(() => 0).arm({ org: 'contoso', branch: 'feature', base: 'origin/feature', prId: 1 }) / 60_000
   const missingFromReview = [
-    `up to ${number(MAX_FILE_ROWS)} changed files`,
     `${MAX_DIFF_BYTES / 1024} KiB`,
     `more than ${number(MAX_EDITS)} changed lines`,
     `more than ${number(MAX_SIDE_LINES)} lines`,
     `up to ${number(MAX_REVIEW_COMMENT)} characters`,
     `at most ${MAX_THREADS} threads and ${MAX_COMMENTS_PER_THREAD} comments in each (the first and the newest ${MAX_COMMENTS_PER_THREAD - 1})`,
     `cuts a comment at ${number(MAX_COMMENT_BYTES)} bytes`,
-    `up to ${MAX_THREAD_CARDS} threads with ${MAX_COMMENTS_SHOWN} comments each (the first and the newest ${MAX_COMMENTS_SHOWN - 1})`,
     `${armed} minutes`
   ].filter(claim => !review.includes(claim))
   const missingFromWiki = [
@@ -433,16 +431,17 @@ test('a group header carries its count and only the hint sits under it', async (
   assert.ok(!text.includes('a muted count such as'), 'the count is no longer a separate muted part')
 })
 
-test('the PRs tab puts waiting for under the row, and the review header has a heading, two icon buttons and a check mark on your vote', async () => {
+test('the PRs tab puts waiting for under the row, Open opens the pull request tab, and its header has the copy and website buttons and ticks your vote', async () => {
   const text = await readme()
   const prs = section(text, 'The PRs tab')
   assert.ok(prs.includes("`waiting for …` sits under the pull request's row and names the required reviewers who haven't voted or declined."))
   assert.ok(!prs.includes('Beside the chip'), 'waiting for is not beside the chip')
-  const review = section(text, 'Reviewing a pull request')
-  assert.match(review, /At the right of the same row are two icon buttons: \*\*Refresh\*\* reads the pull request again, and \*\*Open in Azure DevOps\*\* opens it on the website\./)
-  assert.match(review, /The header shows the title as a heading, then `Pull Request N`/)
-  assert.ok(!review.includes('\n**Open in Azure DevOps** opens it'), 'Open in Azure DevOps is not a separate header line')
-  assert.match(subsection(review, 'Votes'), /The button for your current vote shows a check mark\./)
+  assert.match(prs, /\*\*Open\*\*, which opens the pull request in its own tab \(see The pull request tab\)/)
+  assert.ok(!prs.includes('**Open in tab**'), 'Open is the only way to the tab, so there is no separate Open in tab')
+  const tab = section(text, 'The pull request tab')
+  assert.match(tab, /At the right are \*\*Refresh\*\* \(or press `r`\), \*\*Copy link\*\*, \*\*Copy branch\*\* \(the source branch\) and \*\*Open in Azure DevOps\*\*\./)
+  assert.match(tab, /your current vote is ticked; \*\*Reject\*\* asks you to confirm first/)
+  assert.match(subsection(tab, 'Votes and other writes'), /Pressing the vote you already have changes nothing and says so\./)
 })
 
 test('a run card has a short state badge, the age at the right, and Share for approval in the approval row', async () => {

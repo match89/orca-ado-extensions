@@ -7,7 +7,7 @@ import { NO_FAMILIES } from '../shared/work'
 import * as panelModule from './panel'
 import { runsSnapshotOf } from './pipelines/fixtures'
 import { snapshotOf } from './prs/fixtures'
-import { reviewOf } from './prs/review/fixtures'
+import { reviewOf } from '../pr/fixtures'
 
 export const SETTINGS = { label: 'Azure DevOps settings' }
 export const OPEN_SPRINT = { label: 'Open sprint' }

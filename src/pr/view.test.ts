@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../board/fake-dom'
 import { NOW, prOf, reviewerOf } from '../panel/prs/fixtures'
-import { reviewOf } from '../panel/prs/review/fixtures'
+import { reviewOf } from './fixtures'
 import type { PrReview } from '../shared/reviews'
 import { bannerNode, header, headerChips, initialsOf, orderedReviewers, overview, sectionBar, type HeaderModel } from './view'
 import type { Section } from './tab-memory'

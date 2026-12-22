@@ -7,7 +7,7 @@ An action can also have its agent hand back a draft, review comments or a pull r
 ## Where the buttons show
 
 - **Work items:** in the footer of the full-tab board's item panel, below the start buttons, and in the right-hand column of the sprint's item popup. They follow the start: while the item has no workspace, they read from the repository chosen under **Repository**, and a workspace an action creates becomes the item's workspace.
-- **Pull requests:** in the review, below **Check out**. The rows of the pull request list have no buttons.
+- **Pull requests:** in the **Overview** of the pull request tab (see [The pull request tab](pull-requests.md#the-pull-request-tab)), between the description and the work items. The cards in the PRs tab have no buttons.
 - **Pipeline runs:** press **Actions** on a run in the Pipelines tab; **Hide actions** closes them. One run shows its actions at a time. A run opened in the editor shows its buttons below the toolbar, with the preview below them.
 - **Releases:** press **Actions** on a release in the Releases tab, as on a run. The release tab shows its buttons below the toolbar.
 - **Failed tests:** in the **Tests** view of a run or release tab. The strip at the top, **Actions on all failed tests**, runs an action on every failed test it matches. Tick tests to run it on just those: the strip then reads **Actions on 2 selected**, and an action matching none of them is off. Each test also shows the buttons that match it, which run on that test alone.
@@ -262,7 +262,7 @@ For `output: reviewComments` on a pull request, the agent writes:
 }
 ```
 
-- The draft shows as **Agent review** at the top of the pull request's review. Each comment has a checkbox and its text, which you can edit.
+- The draft shows as **Agent review** in the pull request tab's **Overview**, above the actions. Each comment has a checkbox and its text, which you can edit.
 - The summary is offered as a comment on the whole pull request, unticked. The suggested vote has an **Apply vote** button and is never cast by itself.
 - **Publish N comments** posts the ticked ones. A comment on a file or line that isn't in the pull request's diff is posted on the whole pull request, starting with `` `file:line` ``.
 - If posting stops partway, the posted comments are marked **Posted**, and publishing again posts only the rest.
