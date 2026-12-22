@@ -691,3 +691,16 @@ export function releaseFinishedTitle(definition: string, release: string): strin
 export function releaseBody(org: string, stages: string): string {
   return stages ? `${org} · ${stages}` : org
 }
+
+export const RUN_PLAN = {
+  installLine: 'An Install line reads - folder: `command`.',
+  runLine: 'A Run line reads - Name in folder: `command`, or - Name: `command` for the repository root.',
+  noName: 'Give this Run line a name before the colon.',
+  controlCharacter: "A folder can't hold a control character.",
+  absolute: (folder: string) => `${folder} is an absolute path. Name a folder inside the repository.`,
+  outside: (folder: string) => `${folder} leaves the repository. Name a folder inside it.`,
+  missing: (folder: string) => `There's no folder ${folder} in the repository.`,
+  noRunSection: 'Add a Run section with at least one command.',
+  emptyRun: 'The Run section has no commands.',
+  nothingFound: 'Nothing to run was found. Add .orca/run.md to choose the commands.'
+} as const
