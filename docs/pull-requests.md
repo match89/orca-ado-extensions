@@ -29,8 +29,8 @@ Your pull requests are the ones you created, active or completed in the last 14 
 
 Within a section, pull requests that need you come first, then the newest. A card has:
 
-- The title, as a link that opens the pull request (see Reviewing a pull request), with **Open** and **More actions** (`⋯`) at the right.
-- A muted line `!N · source → target · 3d ago`, and `by <name>` under it when someone else created it, with `· for <team>` when only your team was asked to review.
+- A tick box labelled `!N`, the title in bold, and at the right **Open**, which opens the pull request (see Reviewing a pull request), and **More actions** (`⋯`).
+- A muted line `source → target · 3d ago`, and `by <name>` under it when someone else created it, with `· for <team>` when only your team was asked to review.
 - One chip for each fact, so they read apart: `draft`, `conflicts`, the build (`✗ build`, `building`, `✓ build`), the policies (`✗ policies`, `policies pending`, `✓ policies`) and `auto-complete`. Then the votes: `✓ 2 approved`, `✗ 1 rejected` and `waiting for author`. A merged pull request shows only `merged`, and an abandoned one `abandoned`.
 - `waiting for …` sits under the pull request's row and names the required reviewers who haven't voted or declined.
 - A red border when it needs you, and a grey one for a draft.
@@ -40,6 +40,13 @@ Merged pull requests fold into `+ N merged · show` at the end of their section.
 **More actions** opens a row of buttons on the card: **Approve** and **Auto-complete** when the pull request still needs them, **Share…**, **Copy link**, **Copy branch** (the source branch) and **Open in Azure DevOps**. Each reports its result on the card.
 
 **Mine** shows up to 100 pull requests and says when it leaves some out.
+
+### Acting on several pull requests
+
+Tick the box on each pull request you want to act on together, in any repository. A bar above the sections says how many are selected, such as `3 pull requests selected`, and has **Share…**, **Approve**, **Auto-complete** and **Clear**. Approve and Auto-complete show only when one of the ticked pull requests needs them, and act only on those; when that is not all of them, the button says how many, as in `Approve 2`. The bar then counts what went through, such as `Done for 2 of 3.`, and lists up to 5 that didn't; each card shows its own result. When the whole request fails, the message shows only in the bar. **Clear** unticks them all.
+
+Ticks stay while you fold a section, switch between **Mine** and **To review**, or pick another repository; only the ticked pull requests in the repository you picked count. They are not remembered after a reload, and a pull request that leaves the list loses its tick.
+
 
 ### Approve
 

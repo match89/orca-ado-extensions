@@ -14,7 +14,7 @@ import {
   type ReviewThread
 } from '../../../shared/reviews'
 import type { OrgStatus } from '../../../shared/types'
-import { closeCleanly, countNodes, mountPanel, org, requestsTo, type TestHost, switchOrg } from '../../test-support'
+import { closeCleanly, countNodes, mountPanel, org, requestsTo, type TestHost, switchOrg, openCardTitled } from '../../test-support'
 import { NOW, prOf, reviewerOf, snapshotOf } from '../fixtures'
 import { diffOf, OPEN_REVIEW, REDIRECT_DIFF, REVIEW_KEY, REVIEW_THREADS, REVIEW_TITLE, reviewOf, threadOf } from './fixtures'
 import { ReviewView } from './review-view'
@@ -386,7 +386,7 @@ test('the armed instructions belong to their review', async () => {
   assert.equal(panel.find({ type: 'Callout' })?.props.title, 'Create the workspace in Orca')
   await panel.press({ type: 'Button', text: '‹ Back' })
   await showToReview()
-  await panel.press({ type: 'Link', text: 'Add the health endpoint' })
+  await openCardTitled(panel, 'Add the health endpoint')
   assert.equal(heading(), 'Add the health endpoint')
   assert.equal(panel.find({ type: 'Callout' }), null)
 })
@@ -402,7 +402,7 @@ test('the armed instructions show only while the posted arm is this pull request
   const reopen = async (title: string) => {
     await panel.press({ type: 'Button', text: '‹ Back' })
     await showToReview()
-    await panel.press({ type: 'Link', text: title })
+    await openCardTitled(panel, title)
     assert.equal(heading(), title)
   }
 
@@ -545,7 +545,7 @@ test('the review shows its title and a skeleton while it loads', async () => {
     'reviews.open': () => loading.promise
   }, { persisted: { openReview: null } })
   await showToReview()
-  const pressing = panel.press({ type: 'Link', text: REVIEW_TITLE })
+  const pressing = openCardTitled(panel, REVIEW_TITLE)
   await pause(10)
   assert.ok(panel.find({ type: 'Skeleton', label: 'Loading the pull request' }))
   assert.equal(panel.find({ type: 'Skeleton' })?.props.lines, 4)
@@ -1258,7 +1258,7 @@ test('closing the review forgets the selected file and the drafts', async () => 
   await panel.type({ type: 'Input', label: 'Filter files' }, 'redirect')
   await panel.press({ type: 'Button', text: '‹ Back' })
   await showToReview()
-  await panel.press({ type: 'Link', text: REVIEW_TITLE })
+  await openCardTitled(panel, REVIEW_TITLE)
   await showSection('files')
   assert.equal(panel.valueOf({ type: 'Input', label: 'Filter files' }), '')
   assert.deepEqual(panel.valueOf(FILES), [])

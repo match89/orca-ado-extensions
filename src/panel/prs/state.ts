@@ -5,6 +5,7 @@ import type { OrgStatus } from '../../shared/types'
 import { LONG_WAIT } from '../state'
 import { syncSurface, type SyncedSurface } from '../surface-sync'
 import { surfaceVisibility } from '../visibility'
+import { prKeyOf } from './rows'
 
 type Load = { status: 'idle' | 'loading' | 'ready' } | { status: 'failed'; message: string }
 export type Outcome = { prIds: number[] } & ({ results: RowResult[] } | { error: string })
@@ -18,6 +19,8 @@ export const refreshing = atom(false)
 const outcomes = atom<Outcome[]>([])
 const mergedShown = atom<string[]>([])
 const expanded = atom<string[]>([])
+const selected = atom<string[]>([])
+const lastBulk = atom<number[]>([])
 const acting = atom<number[]>([])
 const source = atom<string | null>(null)
 const visibility = surfaceVisibility('prs')
@@ -30,6 +33,18 @@ export function outcomeOf(prIds: readonly number[]): Outcome | undefined {
   return read(outcomes).filter(outcome => sharesPr(outcome.prIds, prIds)).pop()
 }
 
+/** Drops `ids` from the stored outcomes, keeping a bulk outcome's other pull requests. */
+function forget(ids: readonly number[]): void {
+  update(outcomes, list =>
+    list.flatMap(outcome => {
+      if (!sharesPr(outcome.prIds, ids)) return [outcome]
+      const prIds = outcome.prIds.filter(id => !ids.includes(id))
+      if (prIds.length === 0) return []
+      return 'error' in outcome ? [{ prIds, error: outcome.error }] : [{ prIds, results: outcome.results.filter(result => prIds.includes(result.prId)) }]
+    })
+  )
+}
+
 export function isActing(prIds: readonly number[]): boolean {
   return sharesPr(read(acting), prIds)
 }
@@ -39,7 +54,7 @@ async function loadSnapshot(org: string): Promise<void> {
   try {
     const next = await plugin.request('prs.snapshot', { org })
     if (read(source) !== org) return
-    set(snapshot, next)
+    setSnapshot(next)
     set(load, { status: 'ready' })
   } catch (error) {
     if (read(source) === org) set(load, { status: 'failed', message: messageOf(error) })
@@ -57,6 +72,8 @@ const surface: SyncedSurface = {
     set(acting, [])
     set(mergedShown, [])
     set(expanded, [])
+    set(selected, [])
+    set(lastBulk, [])
     set(notice, null)
     set(reviewNotice, null)
     set(refreshing, false)
@@ -67,9 +84,20 @@ const surface: SyncedSurface = {
 
 export const syncPrs = (org: OrgStatus | null, onScreen: boolean): void => syncSurface(surface, org, onScreen)
 
+/** Drops ticks on pull requests the snapshot no longer has, wherever they are drawn. */
+function keepSelected(next: PrSnapshot): void {
+  const known = new Set([...next.sets.flatMap(each => each.prs), ...next.toReview, ...next.reviewed].map(prKeyOf))
+  update(selected, keys => (keys.every(key => known.has(key)) ? keys : keys.filter(key => known.has(key))))
+}
+
+function setSnapshot(next: PrSnapshot): void {
+  set(snapshot, next)
+  keepSelected(next)
+}
+
 export function acceptPrs(next: PrSnapshot): void {
   if (read(source) !== next.org) return
-  set(snapshot, next)
+  setSnapshot(next)
   set(load, { status: 'ready' })
 }
 
@@ -83,7 +111,7 @@ export async function refresh(org: string): Promise<void> {
   set(notice, null)
   try {
     const next = await plugin.request('prs.refresh', { org })
-    if (read(source) === org) set(snapshot, next)
+    if (read(source) === org) setSnapshot(next)
   } catch (error) {
     if (read(source) === org) set(notice, messageOf(error))
   }
@@ -101,11 +129,40 @@ export const isExpanded = (cardKey: string): boolean => read(expanded).includes(
 
 export const toggleExpanded = (cardKey: string): void => update(expanded, keys => toggled(keys, cardKey))
 
+/** Whether a card is ticked for the bulk bar. Keys stay while hidden by a fold, the switch or the repository picker. */
+export const isSelected = (cardKey: string): boolean => read(selected).includes(cardKey)
+
+export const toggleSelected = (cardKey: string): void => update(selected, keys => toggled(keys, cardKey))
+
+export function clearSelection(): void {
+  set(selected, [])
+  set(lastBulk, [])
+}
+
+/** The ticked pull requests among `prs`, in their order. */
+export function selectedIn<T extends PrSummary>(prs: readonly T[]): T[] {
+  const keys = read(selected)
+  return prs.filter(pr => keys.includes(prKeyOf(pr)))
+}
+
+/** The result of the last bulk action, while it is the latest for all of its pull requests. */
+export function bulkOutcome(): Outcome | undefined {
+  const ids = read(lastBulk)
+  const outcome = ids.length === 0 ? undefined : outcomeOf(ids)
+  return outcome && outcome.prIds.length === ids.length && ids.every(id => outcome.prIds.includes(id)) ? outcome : undefined
+}
+
+/** Runs an action on several pull requests from the bulk bar. */
+export function actOnSelected(request: ActionRequest, org: string, prs: PrSummary[]): Promise<void> {
+  set(lastBulk, prs.map(pr => pr.prId))
+  return act(request, org, prs)
+}
+
 /** Copies plain text for a pull request; the card shows that it was copied, or why not. */
 export async function copyFor(pr: PrSummary, text: string, what: string): Promise<void> {
   const org = read(source)
   const ids = [pr.prId]
-  update(outcomes, list => list.filter(outcome => !sharesPr(outcome.prIds, ids)))
+  forget(ids)
   let outcome: Outcome
   try {
     await plugin.request('prs.copy', { text })
@@ -136,7 +193,7 @@ export async function act(request: ActionRequest, org: string, prs: PrSummary[])
   const ids = prs.map(pr => pr.prId)
   if (isActing(ids)) return
   const keys = prs.map(({ projectId, repoId, prId }) => ({ projectId, repoId, prId }))
-  update(outcomes, list => list.filter(outcome => !sharesPr(outcome.prIds, ids)))
+  forget(ids)
   update(acting, list => [...list, ...ids])
   let outcome: Outcome
   try {

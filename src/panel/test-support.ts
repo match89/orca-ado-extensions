@@ -115,3 +115,13 @@ export const optionValuesOf = (panel: TestPanel, label: string) =>
 
 export const countNodes = (node: TreeSnapshot | string | null): number =>
   node === null ? 0 : typeof node === 'string' ? 1 : 1 + (node.children ?? []).reduce((total, child) => total + countNodes(child), 0)
+
+/** Presses Open on the pull request card with this title (card › title row › box › title). */
+export function openCardTitled(panel: TestPanel, title: string): Promise<void> {
+  const text = panel.find({ type: 'Text', text: title })
+  assert.ok(text, `a card titled ${title} is drawn`)
+  const row = text.path.replace(/\/[^/]+\/[^/]+$/, '')
+  const open = panel.findAll({ type: 'Button', text: 'Open' }).find(button => button.path.startsWith(`${row}/`))
+  assert.ok(open, `the card titled ${title} has Open`)
+  return panel.press(open)
+}

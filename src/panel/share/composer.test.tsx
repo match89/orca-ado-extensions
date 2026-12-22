@@ -60,9 +60,9 @@ async function share(more: MockRequests = {}, options: { sets?: ReleaseSet[]; or
 
 /** Presses Share… in the More actions row of the pull request's card, opening the row first. */
 async function shareFrom(prId: number): Promise<void> {
-  const meta = panel.find({ type: 'Text', text: new RegExp(`^!${prId} · `) })
-  assert.ok(meta, `!${prId} is drawn`)
-  const card = meta.path.replace(/\/[^/]+$/, '')
+  const tick = panel.find({ type: 'Checkbox', label: `!${prId}` })
+  assert.ok(tick, `!${prId} is drawn`)
+  const card = tick.path.replace(/(\/[^/]+){3}$/, '')
   const within = (query: TestQuery) => panel.findAll(query).filter(item => item.path.startsWith(`${card}/`))
   if (within({ type: 'Button', text: 'Share…' }).length === 0) await panel.press(within({ type: 'IconButton', label: 'More actions' })[0])
   await panel.press(within({ type: 'Button', text: 'Share…' })[0])
@@ -537,7 +537,7 @@ test('the composer closes when the active org changes', async () => {
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull request')
   await switchOrg(panel, 'fabrikam')
   assert.equal(panel.find({ type: 'Heading' }), null)
-  assert.ok(panel.find({ type: 'Text', text: /^!55 · / }), 'the cards show again')
+  assert.ok(panel.find({ type: 'Checkbox', label: '!55' }), 'the cards show again')
   await switchOrg(panel, 'contoso')
   assert.equal(panel.find({ type: 'Heading' }), null)
 })

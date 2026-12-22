@@ -1,4 +1,4 @@
-import { Box, Button, Callout, IconButton, Link, RelativeTime, Row, Stack, Text, type OrcaNode, type Tone } from 'orca'
+import { Box, Button, Callout, Checkbox, IconButton, Link, RelativeTime, Row, Stack, Text, type OrcaNode, type Tone } from 'orca'
 import { MERGE_STRATEGY_LABELS, teamAsked, teamName, type AutoCompleteOptions, type PrSnapshot, type PrSummary, type RowResult } from '../../shared/prs'
 import { prShareItem } from '../../shared/share/pr-items'
 import { PR_TEMPLATE, PR_VARS } from '../../shared/share/template'
@@ -9,19 +9,22 @@ import { cutLabel } from '../label'
 import { openComposer } from '../share/state'
 import { showReview } from './review/state'
 import { needsApprove, needsAttention, needsAutoComplete, prKeyOf, statusChips, voteChips, waitingOn } from './rows'
-import { act, copyFor, isActing, isExpanded, outcomeOf, toggleExpanded, type Outcome } from './state'
+import { act, copyFor, isActing, isExpanded, isSelected, outcomeOf, toggleExpanded, toggleSelected, type Outcome } from './state'
 
 export const optionsLine = (options: AutoCompleteOptions): string =>
   `Auto-complete uses ${MERGE_STRATEGY_LABELS[options.mergeStrategy]}, ${options.deleteSourceBranch ? 'deletes' : 'keeps'} the source branch, ${options.transitionWorkItems ? 'completes linked work items' : 'leaves work items alone'}. Change this in Settings → Azure DevOps.`
 
-const resultTone = (result: RowResult): Tone => (!result.ok ? 'danger' : result.warn ? 'warning' : 'success')
+export const resultTone = (result: RowResult): Tone => (!result.ok ? 'danger' : result.warn ? 'warning' : 'success')
 
-export function Result({ outcome }: { outcome: Outcome }): OrcaNode {
-  if ('error' in outcome) return <Callout tone="danger">{outcome.error}</Callout>
+/** An action's result; `only` keeps one pull request's line, as a card shows from a bulk action. */
+export function Result({ outcome, only }: { outcome: Outcome; only?: number }): OrcaNode | null {
+  if ('error' in outcome) return only === undefined || outcome.prIds.length === 1 ? <Callout tone="danger">{outcome.error}</Callout> : null
+  const results = only === undefined ? outcome.results : outcome.results.filter(result => result.prId === only)
+  if (results.length === 0) return null
   return (
-    <Callout tone={outcome.results.every(result => resultTone(result) === 'success') ? 'success' : 'warning'}>
+    <Callout tone={results.every(result => resultTone(result) === 'success') ? 'success' : 'warning'}>
       <Stack gap="xs">
-        {outcome.results.map(result => (
+        {results.map(result => (
           <Text key={result.prId} size="sm" tone={resultTone(result)}>
             {`Pull Request ${result.prId}: ${result.message}`}
           </Text>
@@ -91,18 +94,21 @@ export function PrCard({ org, pr, snapshot }: PrCardProps): OrcaNode {
   return (
     <Box key={key} border={borderOf(pr)} radius="md" background="card" padding="sm" gap="xs">
       <Row justify="between" align="start" gap="xs">
+        <Box shrink={false}>
+          <Checkbox label={`!${pr.prId}`} checked={isSelected(key)} onChange={() => toggleSelected(key)} />
+        </Box>
         <Box grow shrink>
-          <Link onPress={() => showReview(org, pr)}>{cutLabel(pr.title)}</Link>
+          <Text weight="semibold">{cutLabel(pr.title)}</Text>
         </Box>
         <Box direction="row" gap="xs" align="center" shrink={false}>
-          <Button size="xs" variant="outline" tooltip="Open the pull request, with its diff, comments and actions" onPress={() => showReview(org, pr)}>
+          <Button size="xs" variant="solid" tooltip="Open the pull request, with its diff, comments and actions" onPress={() => showReview(org, pr)}>
             Open
           </Button>
           <IconButton icon="more" label={open ? 'Hide actions' : 'More actions'} size="xs" variant={open ? 'solid' : 'ghost'} onPress={() => toggleExpanded(key)} />
         </Box>
       </Row>
       <Text size="xs" muted>
-        {`!${pr.prId} · ${pr.source} → ${pr.target} · `}
+        {`${pr.source} → ${pr.target} · `}
         <RelativeTime at={pr.createdAt} muted />
       </Text>
       {who ? (
@@ -140,7 +146,7 @@ export function PrCard({ org, pr, snapshot }: PrCardProps): OrcaNode {
           <Link href={pr.url}>{OPEN_IN_ADO}</Link>
         </Row>
       ) : null}
-      {outcome ? <Result outcome={outcome} /> : null}
+      {outcome ? <Result outcome={outcome} only={pr.prId} /> : null}
     </Box>
   )
 }

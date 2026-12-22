@@ -14,11 +14,12 @@ import { shareView } from '../share/state'
 import { LoadFailure } from '../snapshot-parts'
 import { foldActions, ScopePickers, Segmented, TabToolbar, type ToolAction } from '../toolbar'
 import { PrCard } from './pr-card'
+import { BulkBar } from './bulk-bar'
 import { RepoSections } from './repo-sections'
 import { ReviewView } from './review/review-view'
 import { openReview } from './review/state'
 import { attentionThenNewest, myVoteOn, prKeyOf, prPlace, prsOfSets } from './rows'
-import { load, notice, refresh, refreshing, retryLoad, snapshot } from './state'
+import { load, notice, refresh, refreshing, retryLoad, selectedIn, snapshot } from './state'
 
 const MAX_MINE = 100
 const MAX_TO_REVIEW = 50
@@ -44,11 +45,17 @@ function Capped({ shown, total }: { shown: number; total: number }): OrcaNode {
 function Mine({ org, current, choices }: View): OrcaNode {
   const prs = inScope(prsOfSets(current.sets), prPlaces, choices.scope)
   if (prs.length === 0) {
-    return <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create, and open ones you pushed commits to, show up here." />
+    return (
+      <Stack gap="sm">
+        <Selected view={{ org, current, choices }} />
+        <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create, and open ones you pushed commits to, show up here." />
+      </Stack>
+    )
   }
   const shown = [...prs].sort(attentionThenNewest).slice(0, MAX_MINE)
   return (
     <Stack gap="sm">
+      <Selected view={{ org, current, choices }} />
       <RepoSections org={org} prefix="mine" prs={shown} snapshot={current} />
       <Capped shown={shown.length} total={prs.length} />
     </Stack>
@@ -64,11 +71,17 @@ function ToReview({ org, current, choices }: View): OrcaNode {
   }
   const reviewed = [...inScope(current.reviewed, prPlaces, choices.scope)].sort((a, b) => starRank(a) - starRank(b)).slice(0, MAX_REVIEWED)
   if (waiting.length === 0 && reviewed.length === 0) {
-    return <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />
+    return (
+      <Stack gap="sm">
+        <Selected view={{ org, current, choices }} />
+        <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />
+      </Stack>
+    )
   }
   const shown = [...waiting].sort(attentionThenNewest).slice(0, MAX_TO_REVIEW)
   return (
     <Stack gap="sm">
+      <Selected view={{ org, current, choices }} />
       <RepoSections org={org} prefix="review" prs={shown} snapshot={current} />
       <Capped shown={shown.length} total={waiting.length} />
       {reviewed.length > 0 ? (
@@ -87,6 +100,13 @@ function ToReview({ org, current, choices }: View): OrcaNode {
       ) : null}
     </Stack>
   )
+}
+
+/** The bulk bar for every ticked pull request in scope, on Mine and To review alike. */
+function Selected({ view: { org, current, choices } }: { view: View }): OrcaNode | null {
+  const inView = inScope([...prsOfSets(current.sets), ...current.toReview, ...current.reviewed], prPlaces, choices.scope)
+  const unique = [...new Map(inView.map(pr => [prKeyOf(pr), pr])).values()]
+  return <BulkBar org={org} prs={selectedIn(unique)} snapshot={current} />
 }
 
 function reviewLabel({ current, choices }: View): string {

@@ -2,7 +2,7 @@ import { afterEach, assert, hostError, test, type MockRequests, type TestElement
 import type { PrSnapshot, PrSummary, RowResult } from '../../shared/prs'
 import type { OrgStatus } from '../../shared/types'
 import { CHOOSE_ALL } from '../copy'
-import { closeCleanly, countNodes, mountPanel, org, reloadPanel, requestsTo, type TestHost, switchOrg } from '../test-support'
+import { closeCleanly, countNodes, mountPanel, org, reloadPanel, requestsTo, type TestHost, switchOrg, openCardTitled } from '../test-support'
 import { largeSets, NOW, OPTIONS, prOf, reviewerOf, setOf, snapshotOf } from './fixtures'
 import { REVIEW_KEY, reviewOf } from './review/fixtures'
 
@@ -33,7 +33,16 @@ const inside = (parent: TestElement, query: TestQuery) => panel.findAll(query).f
 
 const textOf = (node: TreeSnapshot | string): string => (typeof node === 'string' ? node : (node.children ?? []).map(textOf).join(''))
 
-const isCard = (node: TreeSnapshot): boolean => node.type === 'Box' && node.props?.background === 'card' && node.props.border !== undefined
+const TICK = /^!(\d+)$/
+
+const isTick = (node: TreeSnapshot | string): boolean => typeof node !== 'string' && node.type === 'Checkbox' && TICK.test(String(node.props?.label))
+
+/** A pull request's card: a card box whose title row starts with its `!id` tick. */
+const isCard = (node: TreeSnapshot): boolean => {
+  const row = node.children?.[0]
+  const first = typeof row !== 'string' && row?.type === 'Row' ? row.children?.[0] : undefined
+  return node.type === 'Box' && node.props?.background === 'card' && typeof first === 'object' && first?.type === 'Box' && isTick(first.children?.[0] ?? '')
+}
 
 function walk(visit: (node: TreeSnapshot) => boolean): void {
   const step = (node: TreeSnapshot | string | null): void => {
@@ -43,13 +52,11 @@ function walk(visit: (node: TreeSnapshot) => boolean): void {
   step(panel.tree())
 }
 
-const META = /^!(\d+) · /
-
 const parentOf = (path: string) => path.replace(/\/[^/]+$/, '')
 
 /**
- * Each card is the box around a `!id · source → target` line, in drawn order. Finders only give
- * innermost boxes, so the card's path comes from its meta line and its props from the tree.
+ * Each card is the box around an `!id` tick, in drawn order. Finders only give innermost boxes,
+ * so the card's path comes from its tick (card › title row › box › tick) and its props from the tree.
  */
 function cards(): TestElement[] {
   const boxes: TreeSnapshot[] = []
@@ -57,9 +64,9 @@ function cards(): TestElement[] {
     if (isCard(node)) boxes.push(node)
     return true
   })
-  const metas = panel.findAll({ type: 'Text', text: META })
-  assert.equal(boxes.length, metas.length, 'one card box per meta line')
-  return metas.map((meta, index) => ({
+  const ticks = panel.findAll({ type: 'Checkbox', label: TICK })
+  assert.equal(boxes.length, ticks.length, 'one card box per tick')
+  return ticks.map((tick, index) => ({
     type: 'Box',
     key: undefined,
     role: 'group',
@@ -67,13 +74,15 @@ function cards(): TestElement[] {
     text: '',
     props: boxes[index]?.props ?? {},
     disabled: false,
-    path: parentOf(meta.path)
+    path: parentOf(parentOf(parentOf(tick.path)))
   }))
 }
 
-const idOf = (card: TestElement) => Number(META.exec(inside(card, { type: 'Text', text: META })[0]?.text ?? '')?.[1])
+const tickOf = (card: TestElement) => inside(card, { type: 'Checkbox', label: TICK })[0]
 
-const titleOf = (card: TestElement) => inside(card, { type: 'Link' })[0]?.text
+const idOf = (card: TestElement) => Number(TICK.exec(tickOf(card)?.label ?? '')?.[1])
+
+const titleOf = (card: TestElement) => inside(card, { type: 'Text' }).find(line => line.props.weight === 'semibold')?.text
 
 const titles = () => cards().map(titleOf)
 
@@ -85,12 +94,44 @@ function cardOf(prId: number): TestElement {
   return card
 }
 
-const metaOf = (prId: number) => inside(cardOf(prId), { type: 'Text', text: META })[0]
+/** The `source → target · when` line: the text around the card's RelativeTime. */
+function metaOf(prId: number): TestElement {
+  const card = cardOf(prId)
+  const time = inside(card, { type: 'RelativeTime' })[0]
+  const meta = time && inside(card, { type: 'Text' }).find(line => line.path === parentOf(time.path))
+  assert.ok(meta, `!${prId} has its meta line`)
+  return meta
+}
 
-const mutedLinesOf = (prId: number) =>
-  inside(cardOf(prId), { type: 'Text' })
-    .filter(line => line.props.muted === true && !META.test(line.text))
+const mutedLinesOf = (prId: number) => {
+  const meta = metaOf(prId)
+  return inside(cardOf(prId), { type: 'Text' })
+    .filter(line => line.props.muted === true && line.path !== meta.path)
     .map(line => line.text)
+}
+
+const tick = (prId: number) => panel.toggle({ type: 'Checkbox', label: `!${prId}` })
+
+const isTicked = (prId: number) => panel.find({ type: 'Checkbox', label: `!${prId}` })?.props.checked
+
+const SELECTED = /^\d+ pull requests? selected$/
+
+/** The bulk bar: the box around its `N selected` line (bar › row › box › text). */
+function barPath(): string | null {
+  const count = panel.find({ type: 'Text', text: SELECTED })
+  return count ? parentOf(parentOf(parentOf(count.path))) : null
+}
+
+const inBar = (query: TestQuery) => {
+  const path = barPath()
+  return path === null ? [] : panel.findAll(query).filter(item => item.path.startsWith(`${path}/`))
+}
+
+const barText = () => panel.find({ type: 'Text', text: SELECTED })?.text ?? null
+
+const barButtons = () => inBar({ type: 'Button' }).map(button => button.text)
+
+const barResults = () => inBar({ type: 'Text', text: /^Pull Request \d+: / }).map(line => [line.text, line.props.tone])
 
 const badgesOf = (prId: number) => inside(cardOf(prId), { type: 'Badge' }).map(badge => [badge.text, badge.props.tone])
 
@@ -147,7 +188,7 @@ function outline(): string[] {
   const lines: string[] = []
   walk(node => {
     if (isCard(node)) {
-      lines.push(`  ${textOf(firstLink(node))}`)
+      lines.push(`  ${textOf(firstTitle(node))}`)
       return false
     }
     if (isSectionHeader(node)) {
@@ -163,15 +204,15 @@ function outline(): string[] {
   return lines
 }
 
-function firstLink(node: TreeSnapshot): TreeSnapshot {
+function firstTitle(node: TreeSnapshot): TreeSnapshot {
   let found: TreeSnapshot | undefined
   const step = (each: TreeSnapshot | string): void => {
     if (found || typeof each === 'string') return
-    if (each.type === 'Link') found = each
+    if (each.type === 'Text' && each.props?.weight === 'semibold') found = each
     else each.children?.forEach(step)
   }
   step(node)
-  assert.ok(found, 'a card has a title link')
+  assert.ok(found, 'a card has a title')
   return found
 }
 
@@ -258,16 +299,17 @@ test('a pull request card shows its title, id, branches and age, then one chip p
   const card = cardOf(55)
   assert.deepEqual([card.props.border, card.props.radius, card.props.background, card.props.padding, card.props.gap], [true, 'md', 'card', 'sm', 'xs'])
   assert.equal(titleOf(card), 'Fix the sign-in redirect')
+  assert.equal(inside(card, { type: 'Text', text: 'Fix the sign-in redirect' })[0]?.props.weight, 'semibold', 'the title is plain semibold text, left aligned')
   assert.deepEqual(
     inside(card, { type: 'Button' }).map(button => [button.text, button.props.variant, button.props.size]),
-    [['Open', 'outline', 'xs']]
+    [['Open', 'solid', 'xs']]
   )
   assert.deepEqual(
     inside(card, { type: 'IconButton' }).map(button => [button.label, button.props.icon, button.props.variant]),
     [['More actions', 'more', 'ghost']]
   )
   const meta = metaOf(55)
-  assert.match(meta.text, /^!55 · feature\/login → develop · /)
+  assert.match(meta.text, /^feature\/login → develop · /)
   assert.deepEqual([meta.props.size, meta.props.muted], ['xs', true])
   assert.deepEqual(
     inside(meta, { type: 'RelativeTime' }).map(time => time.props.at),
@@ -292,7 +334,7 @@ test('a pull request card shows its title, id, branches and age, then one chip p
     ['policies pending', 'neutral']
   ])
   assert.deepEqual(mutedLinesOf(58), [])
-  assert.equal(inside(card, { type: 'Link' }).length, 1, 'the actions stay hidden until More actions')
+  assert.equal(inside(card, { type: 'Link' }).length, 0, 'the actions stay hidden until More actions')
 })
 
 test('a pull request someone else opened names its author, and the team that was asked', async () => {
@@ -471,6 +513,154 @@ test('a section with an abandoned pull request folds them behind + N closed · s
   assert.deepEqual(outline(), ['web-app · 3 pull requests', '  Change 55', '  + 2 closed · show'])
 })
 
+test('ticks across repositories make one bulk bar that stays through a fold, To review and the repository picker', async () => {
+  await open(snapshotOf({ ...mine(prOf(55), prIn(70, WEB, WEB_API)), toReview: [prIn(80, WEB, WEB_API)], toReviewCount: 1 }))
+  assert.equal(barText(), null, 'no bar with nothing ticked')
+  assert.deepEqual([isTicked(55), isTicked(70)], [false, false])
+  await tick(55)
+  await tick(70)
+  assert.deepEqual([isTicked(55), isTicked(70)], [true, true])
+  assert.equal(barText(), '2 pull requests selected')
+  assert.ok(barPath() !== null && cards().every(card => !card.path.startsWith(`${barPath()}/`)), 'the bar sits apart from the cards')
+
+  await panel.press({ type: 'IconButton', label: 'Collapse web-app' })
+  assert.deepEqual(ids(), [70])
+  assert.equal(barText(), '2 pull requests selected', 'a folded tick still counts')
+
+  await showToReview()
+  assert.equal(barText(), '2 pull requests selected')
+  await tick(80)
+  assert.equal(barText(), '3 pull requests selected')
+  await panel.press(mineButton() as TestElement)
+  assert.equal(barText(), '3 pull requests selected')
+
+  await panel.select({ type: 'Select', label: 'Repository' }, 'repo-api')
+  assert.equal(barText(), '2 pull requests selected', 'only ticks in scope count')
+  await panel.select({ type: 'Select', label: 'Repository' }, '*')
+  assert.equal(barText(), '3 pull requests selected')
+  await tick(70)
+  assert.equal(barText(), '2 pull requests selected')
+})
+
+test('the bulk bar offers each action that applies to a ticked pull request, with the count when only some apply', async () => {
+  await open(
+    mine(
+      prOf(55),
+      prOf(56, { reviewers: [myVote(10)], autoComplete: true }),
+      prOf(57),
+      prOf(58, { isDraft: true })
+    )
+  )
+  await tick(55)
+  assert.equal(barText(), '1 pull request selected')
+  assert.equal(panel.find({ type: 'Text', text: SELECTED })?.props.weight, 'semibold')
+  assert.deepEqual(barButtons(), ['Share…', 'Approve', 'Auto-complete', 'Clear'])
+  assert.deepEqual(
+    inBar({ type: 'Button' }).map(button => [button.text, button.props.variant, button.props.size]),
+    [
+      ['Share…', 'outline', 'xs'],
+      ['Approve', 'outline', 'xs'],
+      ['Auto-complete', 'outline', 'xs'],
+      ['Clear', 'ghost', 'xs']
+    ]
+  )
+  assert.equal(inBar({ type: 'Button', text: 'Auto-complete' })[0]?.props.tooltip, optionsSentence('Merge (no fast-forward)', 'keeps', 'leaves work items alone'))
+  await tick(56)
+  await tick(57)
+  assert.equal(barText(), '3 pull requests selected')
+  assert.deepEqual(barButtons(), ['Share…', 'Approve 2', 'Auto-complete 2', 'Clear'])
+  await tick(55)
+  await tick(57)
+  await tick(58)
+  assert.deepEqual(barButtons(), ['Share…', 'Clear'], 'nothing to approve or auto-complete on an approved, auto-completing PR and a draft')
+})
+
+test('bulk Approve sends only the pull requests it applies to; the bar counts what went through and lists the rest, and each card shows its own', async () => {
+  let release: () => void = () => {}
+  const answer = {
+    results: [
+      { prId: 55, ok: true, message: 'Approved.' },
+      { prId: 57, ok: false, message: 'You need Contribute access to approve.' }
+    ]
+  }
+  const host = await open(mine(prOf(55), prOf(56, { reviewers: [myVote(10)] }), prIn(57, WEB, WEB_API)), {
+    'prs.approve': () => new Promise<typeof answer>(resolve => (release = () => resolve(answer)))
+  })
+  await tick(55)
+  await tick(56)
+  await tick(57)
+  const pressing = panel.press(inBar({ type: 'Button', text: 'Approve 2' })[0] as TestElement)
+  await pause(10)
+  assert.deepEqual(inBar({ type: 'Button' }).map(button => [button.text, button.disabled]), [
+    ['Share…', true],
+    ['Approve 2', true],
+    ['Auto-complete', true],
+    ['Clear', false]
+  ])
+  release()
+  await pressing
+  assert.deepEqual(inputsTo(host, 'prs.approve'), [
+    {
+      org: 'contoso',
+      prs: [
+        { projectId: 'proj-web', repoId: 'repo-web', prId: 55 },
+        { projectId: 'proj-web', repoId: 'repo-api', prId: 57 }
+      ]
+    }
+  ])
+  assert.ok(inBar({ type: 'Text', text: 'Done for 1 of 2.' })[0])
+  assert.deepEqual(barResults(), [['Pull Request 57: You need Contribute access to approve.', 'danger']])
+  assert.equal(inBar({ type: 'Callout' })[0]?.props.tone, 'warning')
+  assert.deepEqual(resultsOf(55), [['Pull Request 55: Approved.', 'success']])
+  assert.equal(inside(cardOf(55), { type: 'Callout' })[0]?.props.tone, 'success')
+  assert.deepEqual(resultsOf(57), [['Pull Request 57: You need Contribute access to approve.', 'danger']])
+  assert.deepEqual(resultsOf(56), [])
+  assert.equal(inBar({ type: 'Button', text: 'Approve 2' })[0]?.disabled, false)
+})
+
+test('bulk Share… opens the composer with every ticked pull request', async () => {
+  const host = await open(mine(prOf(55), prIn(70, WEB, WEB_API, { target: 'main' }), prOf(56)))
+  await tick(55)
+  await tick(70)
+  await panel.press(inBar({ type: 'Button', text: 'Share…' })[0] as TestElement)
+  assert.equal(panel.find({ type: 'Heading' })?.text, 'Share pull requests')
+  assert.deepEqual(
+    panel.findAll({ type: 'Checkbox', label: /^Pull Request / }).map(box => [box.label, box.props.checked]),
+    [
+      ['Pull Request 55 → develop', true],
+      ['Pull Request 70 → main', true]
+    ]
+  )
+  assert.deepEqual(inputsTo(host, 'share.prefs'), [{ org: 'contoso', kind: 'pr' }])
+})
+
+test('Clear unticks every pull request and removes the bar with its result', async () => {
+  await open(mine(prOf(55), prOf(56)), { 'prs.approve': { results: [{ prId: 55, ok: true, message: 'Approved.' }, { prId: 56, ok: true, message: 'Approved.' }] } })
+  await tick(55)
+  await tick(56)
+  await panel.press(inBar({ type: 'Button', text: 'Approve' })[0] as TestElement)
+  assert.ok(inBar({ type: 'Text', text: 'Done for 2 pull requests.' })[0])
+  assert.equal(inBar({ type: 'Callout' })[0]?.props.tone, 'success')
+  await panel.press(inBar({ type: 'Button', text: 'Clear' })[0] as TestElement)
+  assert.equal(barText(), null)
+  assert.deepEqual([isTicked(55), isTicked(56)], [false, false])
+  assert.equal(resultLines().length, 2, 'each card keeps its own line')
+})
+
+test('a tick on a pull request that leaves the snapshot is dropped, and stays dropped if it comes back', async () => {
+  await open(mine(prOf(55), prOf(56)))
+  await tick(55)
+  await tick(56)
+  await panel.post('prs.changed', snapshotOf({ ...mine(prOf(56)), updatedAt: NOW + 1 }))
+  assert.equal(barText(), '1 pull request selected')
+  await panel.post('prs.changed', snapshotOf({ ...mine(prOf(55), prOf(56)), updatedAt: NOW + 2 }))
+  assert.equal(barText(), '1 pull request selected')
+  assert.deepEqual([isTicked(55), isTicked(56)], [false, true])
+  await panel.post('prs.changed', snapshotOf({ toReview: [prOf(56)], toReviewCount: 1, updatedAt: NOW + 3 }))
+  await showToReview()
+  assert.equal(barText(), '1 pull request selected', 'a tick follows its pull request into To review')
+})
+
 test('More actions shows the card actions, Approve and Auto-complete only when the pull request needs them, and Hide actions hides them', async () => {
   await open(
     mine(
@@ -489,7 +679,7 @@ test('More actions shows the card actions, Approve and Auto-complete only when t
   assert.deepEqual(
     inside(cardOf(55), { type: 'Button' }).map(button => [button.text, button.props.variant, button.props.icon, button.props.size]),
     [
-      ['Open', 'outline', undefined, 'xs'],
+      ['Open', 'solid', undefined, 'xs'],
       ['Approve', 'outline', 'check', 'xs'],
       ['Auto-complete', 'outline', undefined, 'xs'],
       ['Share…', 'outline', undefined, 'xs'],
@@ -500,7 +690,6 @@ test('More actions shows the card actions, Approve and Auto-complete only when t
   assert.deepEqual(
     inside(cardOf(55), { type: 'Link' }).map(link => [link.text, link.props.href]),
     [
-      ['Change 55', undefined],
       ['Open in Azure DevOps', prOf(55).url]
     ]
   )
@@ -797,7 +986,7 @@ test('a To review card opens the review in the panel from its title', async () =
   await showToReview()
   assert.deepEqual(titles(), ['Fix the footer', 'Harden the login redirect'])
   assert.deepEqual(mutedLinesOf(4110), ['by Grace Hopper'])
-  await panel.press({ type: 'Link', text: 'Harden the login redirect' })
+  await openCardTitled(panel, 'Harden the login redirect')
   assert.deepEqual(inputsTo(host, 'reviews.open'), [REVIEW_KEY])
   assert.deepEqual(host.callsOf('shell.openExternal'), [])
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Harden the login redirect')
@@ -842,7 +1031,7 @@ test('Reviewed by you lists the cards I voted on in the linked project, each und
   ])
   const vote = panel.find({ type: 'Text', text: 'web-app · you: Rejected' })
   assert.deepEqual([vote?.props.size, vote?.props.muted], ['xs', true])
-  await panel.press({ type: 'Link', text: 'Add the health endpoint' })
+  await openCardTitled(panel, 'Add the health endpoint')
   assert.deepEqual(inputsTo(host, 'reviews.open'), [{ ...REVIEW_KEY, repoId: 'repo-api', prId: 90 }])
   assert.equal(panel.find({ type: 'Heading' })?.text, 'Add the health endpoint')
   assert.deepEqual(host.callsOf('shell.openExternal'), [])
@@ -1020,7 +1209,7 @@ test('only the selected tab is drawn, so the tabs never add up past the node lim
   assert.equal(drawn('Hidden title'), true)
 })
 
-test('cards are capped so the render stays within the node limit, with every chip, merged pull requests shown and actions open', async () => {
+test('cards are capped so the render stays within the node limit, with every chip, merged pull requests shown, actions open and every card ticked', async () => {
   const sets = Array.from({ length: 30 }, (_, index) =>
     setOf(
       Array.from({ length: 12 }, (_, row) => prIn(1000 + index * 100 + row, WEB, [WEB_APP, WEB_API][index % 2], row === 11 ? { ...maxChips, status: 'completed', closedAt: NOW } : maxChips)),
@@ -1031,17 +1220,25 @@ test('cards are capped so the render stays within the node limit, with every chi
   const reviewed = Array.from({ length: 60 }, (_, index) => prOf(9500 + index, { ...maxChips, reviewers: [...(maxChips.reviewers ?? []), myVote(10)] }))
   await open(snapshotOf({ sets, toReview, toReviewCount: 100, reviewed }))
   for (const link of panel.findAll({ type: 'Link', text: /^\+ \d+ merged · show$/ })) await panel.press(link)
-  for (const card of cards()) await panel.press(inside(card, { type: 'IconButton' })[0])
+  const openAndTick = async () => {
+    for (const card of cards()) {
+      await panel.press(inside(card, { type: 'IconButton' })[0])
+      await panel.toggle(tickOf(card))
+    }
+  }
+  await openAndTick()
   assert.deepEqual(panel.errors, [])
   assert.equal(cards().length, 100)
   assert.equal(panel.findAll({ type: 'IconButton', label: 'Hide actions' }).length, 100)
   assert.equal(panel.find({ type: 'Text', text: 'Showing 100 of 360 pull requests.' })?.props.muted, true)
+  assert.equal(barText(), '100 pull requests selected')
   withinLimits(5_000)
   await showToReview()
-  for (const card of cards()) await panel.press(inside(card, { type: 'IconButton' })[0])
+  await openAndTick()
   assert.deepEqual(panel.errors, [])
   assert.equal(cards().length, 100)
   assert.equal(panel.findAll({ type: 'IconButton', label: 'Hide actions' }).length, 100)
+  assert.equal(barText(), '200 pull requests selected')
   withinLimits(5_000)
 })
 
@@ -1068,7 +1265,7 @@ async function pressReview(answer: unknown) {
   const host = await open(snapshotOf({ toReview: [pr], toReviewCount: 1 }), { 'reviews.open': input => reviewOf({ key: input, pr }) })
   host.respond('shell.openExternal', answer)
   await showToReview()
-  await panel.press({ type: 'Link', text: 'Cache the lookups' })
+  await openCardTitled(panel, 'Cache the lookups')
   await panel.press(OPEN_IN_ADO)
   return host
 }
@@ -1470,4 +1667,46 @@ test('a project with the most starred repositories keeps them when another is st
   await open(mine(prIn(55, WEB, WEB_APP)), {}, { prefs: { contoso: { starredRepos: { 'proj-web': full } } } })
   await panel.press({ type: 'IconButton', label: 'Star web-app to keep it at the top' })
   assert.deepEqual(panel.persisted.plugin.prsPrefs, { contoso: { starredRepos: { 'proj-web': full } } })
+})
+
+test('a bulk result with many failures lists the first 5 in the bar, and a bulk error shows only in the bar', async () => {
+  const prs = Array.from({ length: 8 }, (_, index) => prOf(60 + index))
+  const results = prs.map(pr => ({ prId: pr.prId, ok: false, message: 'Refused.' }))
+  await open(mine(...prs), { 'prs.approve': { results } })
+  for (const pr of prs) await tick(pr.prId)
+  await panel.press(inBar({ type: 'Button', text: 'Approve' })[0] as TestElement)
+  assert.ok(inBar({ type: 'Text', text: 'Done for 0 of 8.' })[0])
+  assert.equal(barResults().length, 5)
+  assert.ok(inBar({ type: 'Text', text: '3 more; each card shows its own.' })[0])
+
+  await closeCleanly(panel)
+  await open(mine(prOf(55), prOf(56)), { 'prs.approve': () => Promise.reject(hostError('action_failed', 'Azure DevOps is unreachable.')) })
+  await tick(55)
+  await tick(56)
+  await panel.press(inBar({ type: 'Button', text: 'Approve' })[0] as TestElement)
+  assert.equal(inBar({ type: 'Callout' })[0]?.text, 'Azure DevOps is unreachable.')
+  assert.deepEqual([inside(cardOf(55), { type: 'Callout' }).length, inside(cardOf(56), { type: 'Callout' }).length], [0, 0])
+})
+
+test('ticks on To review show the bar on Mine even when Mine is empty', async () => {
+  await open(snapshotOf({ toReview: [prOf(80)], toReviewCount: 1 }))
+  await showToReview()
+  await tick(80)
+  await panel.press({ type: 'Button', text: 'Mine' })
+  assert.equal(barText(), '1 pull request selected')
+  assert.ok(panel.find({ type: 'EmptyState' }))
+})
+
+test("a card action after a bulk action clears only that card's result", async () => {
+  await open(mine(prOf(55), prOf(57)), {
+    'prs.approve': { results: [{ prId: 55, ok: true, message: 'Approved.' }, { prId: 57, ok: false, message: 'Refused.' }] },
+    'prs.copy': { copied: true }
+  })
+  await tick(55)
+  await tick(57)
+  await panel.press(inBar({ type: 'Button', text: 'Approve' })[0] as TestElement)
+  await showActions(57)
+  await pressIn(57, 'Copy link')
+  assert.deepEqual(resultsOf(55), [['Pull Request 55: Approved.', 'success']])
+  assert.deepEqual(resultsOf(57), [['Pull Request 57: Copied the link.', 'success']])
 })
