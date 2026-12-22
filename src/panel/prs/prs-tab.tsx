@@ -1,4 +1,4 @@
-import { Callout, read, Skeleton, Stack, Text, type OrcaNode } from 'orca'
+import { Callout, Input, read, set, Skeleton, Stack, Text, type OrcaNode } from 'orca'
 import { linkedProject } from '../state'
 import type { PrSnapshot, PrSummary } from '../../shared/prs'
 import { votePhrase } from '../../shared/reviews'
@@ -18,8 +18,8 @@ import { BulkBar } from './bulk-bar'
 import { RepoSections } from './repo-sections'
 import { ReviewView } from './review/review-view'
 import { openReview } from './review/state'
-import { attentionThenNewest, myVoteOn, prKeyOf, prPlace, prsOfSets } from './rows'
-import { load, notice, refresh, refreshing, retryLoad, selectedIn, snapshot } from './state'
+import { attentionThenNewest, matchesSearch, myVoteOn, prKeyOf, prPlace, prsOfSets } from './rows'
+import { load, notice, prSearch, refresh, refreshing, retryLoad, selectedIn, snapshot } from './state'
 
 const MAX_MINE = 100
 const MAX_TO_REVIEW = 50
@@ -31,6 +31,8 @@ interface View {
   org: string
   current: PrSnapshot
   choices: Choices
+  /** The search typed above the list, trimmed; '' when none. */
+  search: string
 }
 
 function Capped({ shown, total }: { shown: number; total: number }): OrcaNode {
@@ -42,27 +44,37 @@ function Capped({ shown, total }: { shown: number; total: number }): OrcaNode {
   )
 }
 
-function Mine({ org, current, choices }: View): OrcaNode {
+function NoMatch({ search }: { search: string }): OrcaNode {
+  return (
+    <Text size="sm" muted>
+      {cutLabel(`No pull requests match “${search}”.`)}
+    </Text>
+  )
+}
+
+function Mine(view: View): OrcaNode {
+  const { org, current, choices, search } = view
   const prs = inScope(prsOfSets(current.sets), prPlaces, choices.scope)
   if (prs.length === 0) {
     return (
       <Stack gap="sm">
-        <Selected view={{ org, current, choices }} />
-        <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create, and open ones you pushed commits to, show up here." />
+        <Selected view={view} />
+        {search ? <NoMatch search={search} /> : <ScopedEmpty choices={choices} title="No open pull requests of yours" description="Pull requests you create, and open ones you pushed commits to, show up here." />}
       </Stack>
     )
   }
   const shown = [...prs].sort(attentionThenNewest).slice(0, MAX_MINE)
   return (
     <Stack gap="sm">
-      <Selected view={{ org, current, choices }} />
+      <Selected view={view} />
       <RepoSections org={org} prefix="mine" prs={shown} snapshot={current} />
       <Capped shown={shown.length} total={prs.length} />
     </Stack>
   )
 }
 
-function ToReview({ org, current, choices }: View): OrcaNode {
+function ToReview(view: View): OrcaNode {
+  const { org, current, choices, search } = view
   const waiting = inScope(current.toReview, prPlaces, choices.scope)
   const prefs = read(prsPrefs) ?? {}
   const starRank = (pr: PrSummary): number => {
@@ -73,15 +85,15 @@ function ToReview({ org, current, choices }: View): OrcaNode {
   if (waiting.length === 0 && reviewed.length === 0) {
     return (
       <Stack gap="sm">
-        <Selected view={{ org, current, choices }} />
-        <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />
+        <Selected view={view} />
+        {search ? <NoMatch search={search} /> : <ScopedEmpty choices={choices} title="Nothing to review" description="Pull requests that name you or one of your teams as a reviewer show up here until you vote." />}
       </Stack>
     )
   }
   const shown = [...waiting].sort(attentionThenNewest).slice(0, MAX_TO_REVIEW)
   return (
     <Stack gap="sm">
-      <Selected view={{ org, current, choices }} />
+      <Selected view={view} />
       <RepoSections org={org} prefix="review" prs={shown} snapshot={current} />
       <Capped shown={shown.length} total={waiting.length} />
       {reviewed.length > 0 ? (
@@ -147,6 +159,26 @@ function Toolbar({ view, shown }: { view: View; shown: PrsView }): OrcaNode {
 
 const everyPr = (current: PrSnapshot): PrSummary[] => [...current.sets.flatMap(set => set.prs), ...current.toReview, ...current.reviewed]
 
+/** The snapshot with only the pull requests that match the search. */
+export function searched(current: PrSnapshot, search: string): PrSnapshot {
+  if (search === '') return current
+  const keep = (prs: PrSummary[]) => prs.filter(pr => matchesSearch(pr, search))
+  return { ...current, sets: current.sets.map(set => ({ ...set, prs: keep(set.prs) })), toReview: keep(current.toReview), reviewed: keep(current.reviewed) }
+}
+
+function Search(): OrcaNode {
+  return (
+    <Input
+      type="search"
+      label="Search pull requests"
+      labelHidden
+      placeholder="Search by title, !id, repository, branch or author"
+      value={read(prSearch)}
+      onChange={text => set(prSearch, text)}
+    />
+  )
+}
+
 export function PrsTab({ org }: { org: OrgStatus }): OrcaNode {
   const shown = shareView('prs')
   if (shown === 'composer') return <Composer />
@@ -162,11 +194,14 @@ export function PrsTab({ org }: { org: OrgStatus }): OrcaNode {
   }
   const prefs = read(prsPrefs) ?? {}
   const prsView = prsViewIn(prefs, org.org)
-  const view: View = { org: org.org, current, choices: choicesOf(everyPr(current), prPlaces, scopeIn(prefs, org.org), linkedProject(org)) }
+  const search = read(prSearch).trim()
+  const choices = choicesOf(everyPr(current), prPlaces, scopeIn(prefs, org.org), linkedProject(org))
+  const view: View = { org: org.org, current: searched(current, search), choices, search }
   const failure = read(notice)
   return (
     <Stack gap="md">
       <Toolbar view={view} shown={prsView} />
+      <Search />
       {failure ? <Callout tone="danger">{failure}</Callout> : null}
       {prsView === 'mine' ? <Mine {...view} /> : <ToReview {...view} />}
     </Stack>

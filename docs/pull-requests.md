@@ -8,6 +8,8 @@ Open the Azure DevOps panel and choose **PRs**. It lists the pull requests you c
 
 The toolbar has two rows. The first has the pickers (see Projects and repositories) and the **Mine** and **To review** switch. The second has `Updated …` in muted text on the left and four icon buttons on the right: **Collapse all**, **Expand all**, **Refresh** and **Teams channels**. **Refresh** reloads now.
 
+Below the toolbar, **Search pull requests** narrows both views to the pull requests whose `!id`, title, repository, source or target branch, or author has every word you type, ignoring case. It is kept until Orca restarts. When nothing matches, the list says so.
+
 - **Mine** shows your pull requests. It is the default.
 - **To review** shows the pull requests waiting for you (see To review). Its label carries the count in the linked project: `To review · 12`.
 

@@ -1738,3 +1738,29 @@ test("a card action after a bulk action clears only that card's result", async (
   assert.deepEqual(resultsOf(55), [['Pull Request 55: Approved.', 'success']])
   assert.deepEqual(resultsOf(57), [['Pull Request 57: Copied the link.', 'success']])
 })
+
+test('the search narrows the list by title, id, repository, branch or author, and says when nothing matches', async () => {
+  await open(
+    mine(
+      prOf(55, { title: 'Fix the sign-in redirect', source: 'feature/login' }),
+      prOf(56, { title: 'Cache the lookups', createdBy: { id: 'u-hedy', name: 'Hedy Lamarr' } }),
+      prOf(58, { title: 'Add the health endpoint' })
+    )
+  )
+  const ids = () => panel.findAll({ type: 'Checkbox', label: TICK }).map(tick => String(tick.label))
+  assert.deepEqual(ids().sort(), ['!55', '!56', '!58'])
+  const search = { type: 'Input', label: 'Search pull requests' } as const
+  await panel.type(search, 'sign-in', { replace: true })
+  assert.deepEqual(ids(), ['!55'])
+  await panel.type(search, 'lamarr', { replace: true })
+  assert.deepEqual(ids(), ['!56'])
+  await panel.type(search, '!58', { replace: true })
+  assert.deepEqual(ids(), ['!58'])
+  await panel.type(search, 'login fix', { replace: true })
+  assert.deepEqual(ids(), ['!55'])
+  await panel.type(search, 'nothing like it', { replace: true })
+  assert.deepEqual(ids(), [])
+  assert.ok(panel.find({ type: 'Text', text: 'No pull requests match “nothing like it”.' }))
+  await panel.type(search, '', { replace: true })
+  assert.equal(ids().length, 3)
+})

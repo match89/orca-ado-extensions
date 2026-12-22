@@ -108,3 +108,11 @@ const isStuck = (pr: PrSummary): boolean =>
   pr.checks?.policies === 'rejected' ||
   hasVote(pr, REJECTED_VOTE) ||
   hasVote(pr, WAITING_FOR_AUTHOR_VOTE)
+
+/** True when every word of the query is in the pull request's id, title, repository, branches or author. */
+export function matchesSearch(pr: PrSummary, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(word => word !== '')
+  if (words.length === 0) return true
+  const haystack = [`!${pr.prId}`, pr.title, pr.repoName, pr.source, pr.target, pr.createdBy.name].join('\n').toLowerCase()
+  return words.every(word => haystack.includes(word))
+}

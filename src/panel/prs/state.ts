@@ -16,6 +16,8 @@ export const load = atom<Load>({ status: 'idle' })
 export const notice = atom<string | null>(null)
 export const reviewNotice = atom<string | null>(null)
 export const refreshing = atom(false)
+/** Words that narrow the list; kept for the session only. */
+export const prSearch = atom('')
 const outcomes = atom<Outcome[]>([])
 const mergedShown = atom<string[]>([])
 const expanded = atom<string[]>([])

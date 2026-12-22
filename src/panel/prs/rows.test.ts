@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { PrChecks, PrSummary } from '../../shared/prs'
 import { NOW, prOf, reviewerOf, setOf } from './fixtures'
-import { attentionThenNewest, commentChips, needsApprove, needsAttention, needsAutoComplete, prKeyOf, prPlace, prsOfSets, statusChips, voteChips, waitingOn } from './rows'
+import { attentionThenNewest, commentChips, matchesSearch, needsApprove, needsAttention, needsAutoComplete, prKeyOf, prPlace, prsOfSets, statusChips, voteChips, waitingOn } from './rows'
 
 const checks = (build: PrChecks['build'], policies: PrChecks['policies']): PrChecks => ({ build, policies })
 
@@ -120,4 +120,13 @@ test('needsApprove and needsAutoComplete skip drafts, finished pull requests and
 test('a pull request\'s place is its project and repository', () => {
   const api = prOf(2, { projectId: 'proj-tools', projectName: 'Contoso Tools', repoId: 'repo-tools-app', repoName: 'web-app' })
   assert.deepEqual(prPlace(api), { projectId: 'proj-tools', projectName: 'Contoso Tools', repoId: 'repo-tools-app', repoName: 'web-app' })
+})
+
+test('matchesSearch needs every word somewhere in the id, title, repository, branches or author, ignoring case', () => {
+  const pr = prOf(4110, { title: 'Harden the login redirect', source: 'hotfix/1211', target: 'main', createdBy: { id: 'u-grace', name: 'Grace Hopper' } })
+  assert.equal(matchesSearch(pr, '   '), true)
+  assert.equal(matchesSearch(pr, 'LOGIN grace'), true)
+  assert.equal(matchesSearch(pr, '!4110'), true)
+  assert.equal(matchesSearch(pr, 'hotfix main'), true)
+  assert.equal(matchesSearch(pr, 'login ada'), false)
 })
