@@ -316,6 +316,14 @@
         "description": "Also trust the certificates your operating system trusts.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "aiCreditsUrl",
+        "title": "AI credits link",
+        "description": "Shown as AI credits at the bottom of the Azure DevOps panel. Leave empty to hide it.",
+        "type": "string",
+        "default": "https://hts.siemens-healthineers.com:444/myaicredits/",
+        "maxLength": 1024
       }
     ],
     "hooks": [

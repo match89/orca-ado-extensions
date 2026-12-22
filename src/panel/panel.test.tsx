@@ -1,4 +1,5 @@
 import { afterEach, assert, hostError, test, type MockRequests, type TestPanel } from 'orca/testing'
+import { settings } from 'orca'
 import type { LinkState } from '../shared/links'
 import { OPEN_LINK_UNAVAILABLE } from '../shared/messages'
 import type { OrgStatus } from '../shared/types'
@@ -957,4 +958,30 @@ test('Reconnect on an expired Microsoft org connects again without the setup for
   await panel.post('orgs.changed', { orgs: [waitingOnBrowser()] })
   await panel.press(OPEN_SIGN_IN)
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: SIGN_IN_URL }])
+})
+
+const AI_CREDITS = { type: 'Link', text: 'AI credits' }
+
+test('the hub ends with an AI credits link that opens the default page, on every tab', async () => {
+  const mounted = await mountPanel([org('contoso')])
+  panel = mounted.panel
+  assert.equal(panel.find(AI_CREDITS)?.props?.href, 'https://hts.siemens-healthineers.com:444/myaicredits/')
+  await panel.select({ type: 'Tabs' }, 'wiki')
+  assert.ok(panel.find(AI_CREDITS))
+  await panel.press(AI_CREDITS)
+  assert.deepEqual(mounted.host.callsOf('shell.openExternal'), [{ url: 'https://hts.siemens-healthineers.com:444/myaicredits/' }])
+})
+
+test('the AI credits link follows its setting, and an empty or non-web value hides it', async () => {
+  const custom = await mountPanel([org('contoso')], {}, { settings: { aiCreditsUrl: ' https://example.com/credits ' } })
+  panel = custom.panel
+  assert.equal(panel.find(AI_CREDITS)?.props?.href, 'https://example.com/credits')
+  for (const value of ['', 'javascript:alert(1)', 'example.com']) {
+    await settings.set('aiCreditsUrl', value)
+    await panel.settled()
+    assert.equal(panel.find(AI_CREDITS), null, value)
+  }
+  await settings.set('aiCreditsUrl', 'https://example.com/again')
+  await panel.settled()
+  assert.equal(panel.find(AI_CREDITS)?.props?.href, 'https://example.com/again')
 })

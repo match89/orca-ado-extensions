@@ -25,6 +25,7 @@ import { setupTabLabel } from '../shared/action-flow'
 import type { Link } from '../shared/links'
 import type { OrgState, OrgStatus } from '../shared/types'
 import { editorNotice, openSprint } from './editors'
+import { Footer, watchCreditsUrl } from './footer'
 import { STATE_LABEL, STATE_TONE } from './org-state'
 import { OrgSettings, cancelSignIn, openSettings, signOut, syncSettings } from './org-settings'
 import { acceptLinkState, LinkError, LinkScreen, loadLinkState, unlink } from './link'
@@ -85,7 +86,8 @@ export function setup(ctx: PanelContext): () => void {
     plugin.on('releases.changed', acceptReleases),
     plugin.on('runs.overviewChanged', acceptPipelinesOverview),
     plugin.on('releases.overviewChanged', acceptReleasesOverview),
-    plugin.on('actions.handbackChanged', reloadHandbacks)
+    plugin.on('actions.handbackChanged', reloadHandbacks),
+    watchCreditsUrl()
   )
   void loadOrgs()
   void loadLinkState()
@@ -224,6 +226,7 @@ function Hub({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
         {error ? <Callout tone="danger">{error}</Callout> : null}
         <Workspace />
         <WikiTab org={org} />
+        <Footer />
       </Box>
     )
   }
@@ -232,6 +235,7 @@ function Hub({ org, current }: { org: OrgStatus; current: Link }): OrcaNode {
       <Header org={org} current={current} />
       {error ? <Callout tone="danger">{error}</Callout> : null}
       <HubBody org={org} />
+      <Footer />
     </Stack>
   )
 }

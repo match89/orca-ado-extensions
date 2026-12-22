@@ -122,6 +122,7 @@ In Orca, open Settings and find **Azure DevOps** in the list of plugins.
 - `httpsProxy` (HTTPS proxy): an `http://` or `https://` proxy address for the plugin's traffic, like `http://proxy.example.com:8080`. Proxies that need a password aren't supported. Empty by default. See Proxies and certificates.
 - `caCertificatesFile` (Extra CA certificates file): the full path to a PEM file of certificates to trust, for networks that inspect TLS. Empty by default. A change reaches new connections only; connections already open keep the certificates they started with.
 - `useSystemCertificates` (Trust the system's certificates): also trust the certificates your operating system trusts. Off by default. Like the certificates file, a change reaches new connections only.
+- `aiCreditsUrl` (AI credits link): the page the **AI credits** link at the bottom of the Azure DevOps panel opens. Defaults to `https://hts.siemens-healthineers.com:444/myaicredits/`. Empty hides the link, and so does anything that isn't an `http://` or `https://` address. Orca asks before it opens a site for the first time.
 
 ## Permissions
 

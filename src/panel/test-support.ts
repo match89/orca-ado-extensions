@@ -1,4 +1,5 @@
 import { assert, mockHost, mount, type MockRequests, type TestPanel, type TreeSnapshot } from 'orca/testing'
+import type { JsonValue } from 'orca'
 import { APPROVAL_TEMPLATE } from '../shared/share/approval-items'
 import { PR_TEMPLATE } from '../shared/share/template'
 import type { Link, LinkState } from '../shared/links'
@@ -47,6 +48,7 @@ export interface MountOptions {
   visible?: boolean
   persisted?: { plugin?: Record<string, unknown>; workspace?: Record<string, unknown> }
   module?: Parameters<typeof mount>[0]
+  settings?: Record<string, JsonValue>
 }
 
 export function org(name: string, over: Partial<OrgStatus> = {}): OrgStatus {
@@ -65,6 +67,7 @@ export function org(name: string, over: Partial<OrgStatus> = {}): OrgStatus {
 
 export async function mountPanel(orgs: OrgStatus[], requests: MockRequests = {}, options: MountOptions = {}) {
   const host = mockHost({
+    settings: options.settings,
     requests: {
       'orgs.list': orgs,
       'links.state': defaultLinkState(orgs),

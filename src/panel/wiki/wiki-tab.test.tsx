@@ -421,7 +421,7 @@ test('a page shows Back, its icons, the title, where it sits and one row of acti
     panel.findAll({ type: 'Text', text: /^In / }).map(line => [line.text, line.props.muted, line.props.size]),
     [['In Runbooks', true, 'xs']]
   )
-  assert.equal(panel.find({ type: 'Link' }), null)
+  assert.deepEqual(panel.findAll({ type: 'Link' }).map(link => link.text), ['AI credits'], 'only the panel footer links')
 
   const nodes = walkNodes(panel.tree())
   const header = headerOf(nodes)
