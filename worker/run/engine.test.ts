@@ -15,6 +15,7 @@ const RUN_MD = ['## Install', '- web: `npm ci`', '- api: `mvn -q install`', '## 
 const OPENED: CheckoutResult = { status: 'opened', message: 'Opened web-app.' }
 const ARMED = { result: { status: 'armed', message: 'Now create a new workspace.', armedUntil: 5 } as CheckoutResult, armed: { org: 'contoso', branch: 'feature/x', base: 'origin/feature/x', prId: 4110 } }
 const NEW_WORKSPACE = { workspaceId: 'raw-9', workspaceListId: 'ws-9', path: '/repos/new', branch: 'refs/heads/feature/x' }
+const NEW_ENTRY: WorkspaceEntry = { id: 'ws-9', kind: 'worktree', name: 'new', path: '/repos/new', branch: 'refs/heads/feature/x', hostId: null }
 
 function repo(files: Record<string, string>, folders: string[] = ['web', 'api']): RepoFiles {
   return {
@@ -76,6 +77,7 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
   let next = 0
   const posts: RunChange[] = []
   const disarmed: unknown[] = []
+  let listed: WorkspaceEntry | null | undefined
   const time = fakeClock()
   const deps: RunsDeps = {
     call: async (method, params: any) => {
@@ -97,7 +99,7 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
     store,
     checkout: async () => checkout,
     disarm: only => disarmed.push(only),
-    branchWorkspace: async () => checkout.workspace ?? null,
+    branchWorkspace: async () => (listed !== undefined ? listed : checkout.workspace ?? null),
     files: () => repo(files),
     shell: { platform: 'darwin', shell },
     clock: time.clock,
@@ -105,7 +107,7 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
     log: () => {}
   }
   const of = (method: string) => calls.filter(call => call.method === method).map(call => call.params)
-  return { deps, runs: createRuns(deps), store, time, posts, open, of, disarmed, setLines: (value: string[]) => (lines = value) }
+  return { deps, runs: createRuns(deps), store, time, posts, open, of, disarmed, setLines: (value: string[]) => (lines = value), list: (entry: WorkspaceEntry | null) => (listed = entry) }
 }
 
 test('commands quote the folder, chain the installs and end in an exit marker', () => {
@@ -258,13 +260,14 @@ test('the view names the workspace on the branch, or says Run checks it out; Sho
 })
 
 test('an armed checkout waits, then runs in the workspace Orca creates on the branch', async () => {
-  const { runs, of, posts, store } = desk({ checkout: ARMED })
+  const { runs, of, posts, store, list } = desk({ checkout: ARMED })
   assert.deepEqual(await runs.run({ ...KEY, install: false }), { phase: 'waiting', terminals: 0, installOpen: false })
   assert.equal(store.data.runInstall, false)
   assert.equal((await runs.view(KEY)).status.phase, 'waiting')
   runs.armChanged(null, ARMED.armed)
   await runs.created({ ...NEW_WORKSPACE, branch: 'refs/heads/other' })
   assert.deepEqual(of('terminal.create'), [], 'another branch')
+  list(NEW_ENTRY)
   await runs.created(NEW_WORKSPACE)
   assert.deepEqual(of('terminal.create'), [
     { workspaceId: 'ws-9', title: 'Api · PR 4110', command: `cd '/repos/new/api' && (\nmvn spring-boot:run\n)` },
@@ -300,6 +303,24 @@ test('a waiting run gives up when the arm expires, moves on, or its workspace ne
   assert.deepEqual(slow.of('terminal.create'), [])
 })
 
+test('a waiting run starts only in the create that took its arm, in the pull request\'s repository', async () => {
+  const early = desk({ checkout: ARMED })
+  await early.runs.run({ ...KEY, install: false })
+  early.list(NEW_ENTRY)
+  await early.runs.created(NEW_WORKSPACE)
+  assert.deepEqual(early.of('terminal.create'), [], 'a create that did not take the arm')
+  assert.equal((await early.runs.view(KEY)).status.phase, 'waiting')
+
+  const other = desk({ checkout: ARMED })
+  await other.runs.run({ ...KEY, install: false })
+  other.runs.armChanged(null, ARMED.armed)
+  other.list({ ...NEW_ENTRY, id: 'ws-1', path: '/repos/backend' })
+  await other.runs.created(NEW_WORKSPACE)
+  assert.deepEqual(other.of('terminal.create'), [])
+  assert.deepEqual(other.posts.map(post => post.status.message), ["The new workspace isn't in this pull request's repository, so the run didn't start. Press Run again to retry."])
+  assert.equal((await other.runs.view(KEY)).status.phase, 'idle')
+})
+
 test('Cancel while waiting disarms the checkout, and a refusal in the new workspace is posted', async () => {
   const { runs, posts, disarmed, of } = desk({ checkout: ARMED })
   await runs.run({ ...KEY, install: true })
@@ -311,6 +332,8 @@ test('Cancel while waiting disarms the checkout, and a refusal in the new worksp
 
   const broken = desk({ checkout: ARMED, files: { '.orca/run.md': '## Run\n- Gone in gone: `x`' } })
   await broken.runs.run({ ...KEY, install: true })
+  broken.runs.armChanged(null, ARMED.armed)
+  broken.list(NEW_ENTRY)
   await broken.runs.created(NEW_WORKSPACE)
   assert.deepEqual(broken.posts.map(post => post.status.message), ['Fix the problems in .orca/run.md first.'])
 })

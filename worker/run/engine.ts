@@ -348,11 +348,18 @@ export function createRuns(deps: RunsDeps): Runs {
     created: workspace =>
       serial(async () => {
         const branch = branchName(workspace.branch)
-        const found = [...waiting].find(([, entry]) => entry.branch === branch)
+        // Only the create that took this run's arm counts, and only in the pull request's repository.
+        const found = [...waiting].find(([, entry]) => entry.branch === branch && entry.creatingTimer !== undefined)
         if (!found) return
         const [id, entry] = found
-        unwait(id)
         const target = { id: workspace.workspaceListId ?? workspace.workspaceId, path: workspace.path }
+        const own = await deps.branchWorkspace(entry.key).catch(() => null)
+        if (!own || (own.id !== target.id && own.path !== target.path)) {
+          const left = unwait(id)
+          if (left) post(left.key, refused(RUN.otherRepo))
+          return
+        }
+        unwait(id)
         const status = await startIn(id, entry.key, entry.install, target).catch((error: unknown) => refused(RUN.openFailed(messageOf(error))))
         if (status.phase === 'idle') post(entry.key, status)
       }),
