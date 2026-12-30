@@ -81,6 +81,8 @@ interface WalkState {
   open: Set<number>
   saving: Map<number, boolean>
   current: number | null
+  /** Bumped by every read and start, so an older read that answers late is dropped. */
+  seq: number
 }
 
 const READ_FAILED = "Couldn't read this pull request file."
@@ -494,15 +496,16 @@ function fetchWalk(current: State, review: PrReview, force = false): Promise<Wal
   if (current.walkFor === review.loadedAt && !force) return Promise.resolve(null)
   current.walkFor = review.loadedAt
   if (current.walk.read?.status !== 'ready') current.walk.read = { status: 'loading' }
+  const seq = ++current.walk.seq
   return orca.plugin.request('reviews.walkthrough', current.ref, LONG_WAIT).then(
     value => {
-      if (state !== current) return null
+      if (state !== current || current.walk.seq !== seq) return null
       current.walk.read = { status: 'ready', value: withSaving(value, current.walk.saving) }
       paint()
       return value
     },
     error => {
-      if (state !== current) return null
+      if (state !== current || current.walk.seq !== seq) return null
       if (current.walk.read?.status !== 'ready') current.walk.read = { status: 'failed', message: messageOf(error) }
       else tell(messageOf(error), 'danger')
       paint()
@@ -558,6 +561,7 @@ function startWalk(): void {
         tell(result.message, 'danger')
         return
       }
+      current.walk.seq++
       const before = walkValue(current) ?? { status: 'none', madeAt: null, outdated: false, understood: [] }
       current.walk.read = { status: 'ready', value: { ...before, status: 'running', agent: result.agent, workspaceName: result.workspace } }
       current.walk.open.clear()
@@ -1022,7 +1026,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null }, walkFor: null, walkDiffs: new Map() }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0 }, walkFor: null, walkDiffs: new Map() }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)
@@ -1072,7 +1076,7 @@ function onKey(event: KeyboardEvent): void {
     return
   }
   const target = event.target as HTMLElement | null
-  const typing = target?.closest?.('input, textarea, select, [contenteditable="true"]') != null
+  const typing = target?.closest?.('input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable="true"]') != null
   const action = keyAction({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, typing })
   const current = state
   if (!action || !current) return
