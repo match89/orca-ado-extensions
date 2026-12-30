@@ -21,3 +21,4 @@ One-off insights from retros. Newest first. Promote recurring ones to
 - Panel-wide additions (footers, banners) break tests asserting "no X anywhere"; grep for `find({ type: 'X' }), null` before adding one. (loop 05)
 - When automation replaces a manual step (e.g. "press Run again" → start on `workspace.created`), carry over every check the manual path made, such as the repository match. (loop 03)
 - Shell commands built from user text: wrap each step in a subshell on its own lines (`(cd X &&\ncmd\n)`), put markers on their own line, and test with real bash. (loop 03)
+- Push with `git push -q origin HEAD` and check `git status -sb` shows no "ahead". Loops 01–05 ran `git push origin main` while on `feat/agent-actions`, so nothing was pushed for 27 commits. (loop 04)

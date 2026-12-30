@@ -28,7 +28,8 @@ import { listWorkspaces, type WorkspaceEntry } from '../workspace/focused'
 import { readWalkItems, WORK_ITEMS_FILE, workItemsMarkdown } from './walkthrough-items'
 import { sameKey, statusOf, walkthroughState, type WalkthroughStore } from './walkthrough-store'
 
-export const WALKTHROUGH_ACTION = 'walkthrough'
+// An action id can't start with `_`, so no action file shares these folders.
+export const WALKTHROUGH_ACTION = '_walkthrough'
 const SOURCES = ['pr', 'changes', 'diff'] as const
 
 export interface WalkthroughDeps extends SetupAgentDeps {
@@ -135,8 +136,10 @@ export function createWalkthroughs(deps: WalkthroughDeps): Walkthroughs {
       const { kind: _kind, ...key } = record.target
       const run = deps.store.get(key)?.run
       if (!run || run.workspaceId !== record.workspaceId) return
+      // Any agent in the workspace may have finished, so only a file decides: a missing one keeps waiting.
       if (state.status === 'ready') await arrived(key, record, state)
-      else await deps.store.failed(key, state.status === 'invalid' ? state.message : WALKTHROUGH_NOT_WRITTEN)
+      else if (state.status === 'invalid') await deps.store.failed(key, state.message)
+      else return
       changed(key)
     }
   }
@@ -149,7 +152,8 @@ async function start(deps: WalkthroughDeps, key: ReviewKey, changed: (key: Revie
   if (!workspace) return refused(walkthroughNoWorkspace(pr.repoName))
   const cli = deps.defaultAgent()
   if (!validAgent(cli)) return refused(BAD_AGENT)
-  const contextDir = contextDirOf(WALKTHROUGH_ACTION, `pr-${pr.prId}`)
+  // Each run gets its own folder, so a cancelled agent's late file can't pass for the new one.
+  const contextDir = contextDirOf(WALKTHROUGH_ACTION, `pr-${pr.prId}-${deps.now().toString(36)}`)
   const prompt = setupAgentPrompt(deps, { cli, name: null }, walkthroughPrompt(pr, contextDir))
   if (promptTooLong(deps, prompt)) return refused(ACTION_PROMPT_TOO_LONG)
 
@@ -160,6 +164,7 @@ async function start(deps: WalkthroughDeps, key: ReviewKey, changed: (key: Revie
     (error: unknown) => `# Work items of !${pr.prId}\n\n_The work items couldn't be read: ${messageOf(error)}_`
   )
   try {
+    await removeEarlierRuns(deps.fs, workspace.path, pr.prId, contextDir)
     await writeContext(deps.fs, workspace.path, contextDir, prContextFiles(SOURCES, { review, diff, linked: [], related: [] }))
     await deps.fs.writeFile(await contextFile(deps.fs, { workspacePath: workspace.path, contextDir }, WORK_ITEMS_FILE), `${items.trimEnd()}\n`)
     await clearOutput(deps.fs, workspace.path, contextDir)
@@ -219,4 +224,16 @@ function recordOf(deps: Pick<WalkthroughDeps, 'handbacks'>, key: ReviewKey, work
 
 function refused(message: string): WalkthroughStartResult {
   return { status: 'refused', message }
+}
+
+/** Removes this pull request's earlier walkthrough folders in the workspace; the walkthrough itself is saved apart. */
+async function removeEarlierRuns(fs: HandbackFs, workspacePath: string, prId: number, keep: string): Promise<void> {
+  const parent = keep.slice(0, keep.lastIndexOf('/'))
+  const prefix = `${WALKTHROUGH_ACTION}-pr-${prId}-`
+  const names = await fs.readdir(`${workspacePath}/${parent}`).catch(() => [] as string[])
+  for (const name of names) {
+    if (name.startsWith(prefix) && `${parent}/${name}` !== keep) {
+      await fs.rm(`${workspacePath}/${parent}/${name}`, { recursive: true, force: true }).catch(() => {})
+    }
+  }
 }

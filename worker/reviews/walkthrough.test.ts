@@ -9,7 +9,7 @@ import { createHandbacks } from '../actions/handback'
 import type { AdoHttp, AdoRequest } from '../ado/http'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
 import { fixture } from '../boards/fake-ado'
-import { WALKTHROUGH_NOT_WRITTEN, walkthroughNoWorkspace } from '../messages'
+import { walkthroughNoWorkspace } from '../messages'
 import { memoryStore } from '../test-support'
 import type { WorkspaceEntry } from '../workspace/focused'
 import { createWalkthroughs, type WalkthroughDeps } from './walkthrough'
@@ -18,7 +18,7 @@ import { createWalkthroughStore } from './walkthrough-store'
 const RAW = fixture<RawPullRequest>('pull-request-4110')
 const KEY: ReviewKey = { org: 'contoso', projectId: RAW.repository.project.id, repoId: RAW.repository.id, prId: 4110 }
 const MADE = RAW.lastMergeSourceCommit?.commitId ?? ''
-const DIR = '.orca-ado/context/walkthrough-pr-4110'
+const DIR = '.orca-ado/context/_walkthrough-pr-4110-1'
 const VALID = { summary: 'Fixes the redirect.', steps: [{ title: 'Guard', what: 'Adds a guard.' }, { title: 'Test', what: 'Covers it.' }] }
 
 async function setup(run: (w: Awaited<ReturnType<typeof walkthroughsIn>>) => Promise<void>, over: Partial<WalkthroughDeps> = {}): Promise<void> {
@@ -100,7 +100,7 @@ test('a walkthrough writes the context files, launches the Default agent, and ta
     assert.equal((await walks.state(KEY)).status, 'running')
 
     await walks.done(record, { status: 'waiting' })
-    assert.equal((await walks.state(KEY)).problem, WALKTHROUGH_NOT_WRITTEN)
+    assert.equal((await walks.state(KEY)).status, 'running', 'another agent finishing in the workspace does not end the run')
 
     await fs.writeFile(output, JSON.stringify(VALID))
     const state = await walks.state(KEY)
@@ -118,6 +118,7 @@ test('a walkthrough writes the context files, launches the Default agent, and ta
 })
 
 test('an invalid hand-back is a readable problem; a re-run replaces the walkthrough and clears understood', async () => {
+  let now = 1
   await setup(async ({ walks, posts, handbacks, output }) => {
     await walks.start(KEY)
     let [record] = handbacks.of({ kind: 'pullRequest', ...KEY })
@@ -128,14 +129,16 @@ test('an invalid hand-back is a readable problem; a re-run replaces the walkthro
     assert.equal((await walks.state(KEY)).status, 'ready', 'a fixed file is still taken')
     await walks.understood({ ...KEY, step: 0, on: true })
 
+    now = 2
     await walks.start(KEY)
     const running = await walks.state(KEY)
     assert.deepEqual([running.status, running.walkthrough?.summary, running.understood], ['running', 'Fixes the redirect.', [0]])
-    assert.equal(await fs.access(output).then(() => true, () => false), false, 'the old output is cleared')
+    assert.equal(await fs.access(output).then(() => true, () => false), false, 'the old run folder is removed')
     ;[record] = handbacks.of({ kind: 'pullRequest', ...KEY })
+    assert.equal(record.contextDir, '.orca-ado/context/_walkthrough-pr-4110-2', 'a re-run gets its own folder')
     await walks.done(record, { status: 'ready', draft: { kind: 'walkthrough', summary: 'Again.', criteria: [], steps: [{ title: 'T', what: 'W', why: '', ties: '', hunks: [] }], flags: [] } } as any)
     const again = await walks.state(KEY)
     assert.deepEqual([again.status, again.walkthrough?.summary, again.understood], ['ready', 'Again.', []])
     assert.deepEqual(posts.at(-1)?.status, 'ready')
-  })
+  }, { now: () => now })
 })
