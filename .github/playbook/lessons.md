@@ -19,3 +19,5 @@ One-off insights from retros. Newest first. Promote recurring ones to
   `README.md`/`docs/` against the code — run the tests after doc edits.
 - Before promising a placement in an Orca surface, check which surfaces may call the needed host method (`surfaces:` in `.orca/types/orca-host`). Gesture-gated methods (`shell.openExternal`, `files.saveAs`) are panel- and editor-only; status bar items can only run worker commands. (loop 05)
 - Panel-wide additions (footers, banners) break tests asserting "no X anywhere"; grep for `find({ type: 'X' }), null` before adding one. (loop 05)
+- When automation replaces a manual step (e.g. "press Run again" → start on `workspace.created`), carry over every check the manual path made, such as the repository match. (loop 03)
+- Shell commands built from user text: wrap each step in a subshell on its own lines (`(cd X &&\ncmd\n)`), put markers on their own line, and test with real bash. (loop 03)
