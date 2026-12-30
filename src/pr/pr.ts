@@ -10,7 +10,10 @@ import { actionsBar, votesOff, type ActionKind } from './actions-bar'
 import { actionsCard } from './actions-view'
 import { agentReviewCard, createPrHandback, type HandbackHandlers, type PrHandback, type ReviewChange } from './handback-view'
 import { checksCard, checksChip, commitsSection, workItemsCard, type ContextHandlers, type Loaded } from './context-view'
-import { createFilesView, DEFAULT_CONTEXT, orderedFiles, type DiffMode, type DiffState } from './files-view'
+import { createFilesView, DEFAULT_CONTEXT, orderedFiles, WHOLE_FILE, type DiffMode, type DiffState, type Reveal } from './files-view'
+import { parseDiff } from './diff-model'
+import { normalPath, walkthroughSection, type WalkHandlers } from './walkthrough-view'
+import type { WalkthroughHunk, WalkthroughState } from '../shared/walkthrough'
 import { keyAction } from './keys'
 import { parsePrRef } from './ref'
 import { createPrMemory, memoKey, type PrMemo, type Section } from './tab-memory'
@@ -46,7 +49,7 @@ interface State {
   /** Comment writes by box: running, or how the last one went when it failed. */
   writes: Map<string, { busy: boolean; result: ReviewResult | null }>
   composer: { path: string; line: number | null } | null
-  reveal: { path: string; threadId: number } | null
+  reveal: Reveal | null
   commentsVersion: number
   /** Work items and checks, and the load they were read for. */
   context: Loaded<PrContext> | null
@@ -62,9 +65,22 @@ interface State {
   /** The Run card, and the load its plan was read for. */
   run: RunModel
   runFor: number | null
+  /** The Walkthrough section, and the load its state was read for. */
+  walk: WalkState
+  walkFor: number | null
+  /** The diffs step hunks show, by path and revision. */
+  walkDiffs: Map<string, Loaded<FileDiff>>
   /** The custom actions and the Agent review drafts; each keeps its own state across repaints. */
   actions?: ItemActions
   handback?: PrHandback
+}
+
+interface WalkState {
+  read: Loaded<WalkthroughState> | null
+  busy: boolean
+  open: Set<number>
+  saving: Map<number, boolean>
+  current: number | null
 }
 
 const READ_FAILED = "Couldn't read this pull request file."
@@ -229,7 +245,8 @@ const actionHandlers = {
         current.busy.delete('checkout')
         if (state === current) paint()
       })
-  }
+  },
+  walkthrough: () => walkMeThrough()
 }
 
 /** Runs one header action at a time per kind; its result shows as a note, and the pull request reads again. */
@@ -276,6 +293,11 @@ function paint(): void {
 function sectionBody(review: PrReview, section: Exclude<Section, 'files'>): HTMLElement {
   const handlers = threadHandlers()
   const current = state
+  if (section === 'walkthrough') {
+    if (!current) return el('div')
+    fetchWalk(current, review)
+    return walkthroughSection(current.walk, walkHandlers)
+  }
   if (section === 'comments')
     return commentsSection(
       {
@@ -465,6 +487,236 @@ const runHandlers: RunHandlers = {
     refetchRun(current)
     paint()
   }
+}
+
+/** The walkthrough's state is read once per load while its section shows, and again when the worker says it changed. */
+function fetchWalk(current: State, review: PrReview, force = false): Promise<WalkthroughState | null> {
+  if (current.walkFor === review.loadedAt && !force) return Promise.resolve(null)
+  current.walkFor = review.loadedAt
+  if (current.walk.read?.status !== 'ready') current.walk.read = { status: 'loading' }
+  return orca.plugin.request('reviews.walkthrough', current.ref, LONG_WAIT).then(
+    value => {
+      if (state !== current) return null
+      current.walk.read = { status: 'ready', value: withSaving(value, current.walk.saving) }
+      paint()
+      return value
+    },
+    error => {
+      if (state !== current) return null
+      if (current.walk.read?.status !== 'ready') current.walk.read = { status: 'failed', message: messageOf(error) }
+      else tell(messageOf(error), 'danger')
+      paint()
+      return null
+    }
+  )
+}
+
+function refetchWalk(current: State): Promise<WalkthroughState | null> {
+  return current.review ? fetchWalk(current, current.review, true) : Promise.resolve(null)
+}
+
+/** The saved ticks, with the ones still being saved shown as asked. */
+function withSaving(value: WalkthroughState, saving: ReadonlyMap<number, boolean>): WalkthroughState {
+  if (saving.size === 0) return value
+  const understood = new Set(value.understood)
+  for (const [step, on] of saving) on ? understood.add(step) : understood.delete(step)
+  return { ...value, understood: [...understood].sort((a, b) => a - b) }
+}
+
+function walkValue(current: State): WalkthroughState | null {
+  return current.walk.read?.status === 'ready' ? current.walk.read.value : null
+}
+
+/** Opens the Walkthrough section, and starts one when the pull request has none. */
+function walkMeThrough(): void {
+  const current = state
+  if (!current) return
+  if (current.section !== 'walkthrough') {
+    current.section = 'walkthrough'
+    current.recalled = false
+    rememberMemo(current)
+    paint()
+  }
+  const known = walkValue(current)
+  if (known) {
+    if (known.status === 'none') startWalk()
+    return
+  }
+  void refetchWalk(current).then(value => value?.status === 'none' && state === current && startWalk())
+}
+
+function startWalk(): void {
+  const current = state
+  if (!current || current.walk.busy) return
+  current.walk.busy = true
+  paint()
+  orca.plugin.request('reviews.walkthroughStart', current.ref, LONG_WAIT).then(
+    result => {
+      if (state !== current) return
+      current.walk.busy = false
+      if (result.status === 'refused') {
+        tell(result.message, 'danger')
+        return
+      }
+      const before = walkValue(current) ?? { status: 'none', madeAt: null, outdated: false, understood: [] }
+      current.walk.read = { status: 'ready', value: { ...before, status: 'running', agent: result.agent, workspaceName: result.workspace } }
+      current.walk.open.clear()
+      current.walk.current = null
+      paint()
+    },
+    error => {
+      if (state !== current) return
+      current.walk.busy = false
+      tell(messageOf(error), 'danger')
+    }
+  )
+}
+
+function setUnderstood(current: State, step: number, on: boolean): void {
+  const value = walkValue(current)
+  if (!value) return
+  const understood = new Set(value.understood)
+  if (on) understood.add(step)
+  else understood.delete(step)
+  current.walk.read = { status: 'ready', value: { ...value, understood: [...understood].sort((a, b) => a - b) } }
+}
+
+const walkHandlers: WalkHandlers = {
+  start: () => startWalk(),
+  cancel: () => {
+    const current = state
+    if (!current || current.walk.busy) return
+    current.walk.busy = true
+    paint()
+    orca.plugin.request('reviews.walkthroughCancel', current.ref, LONG_WAIT).then(
+      () => {
+        if (state !== current) return
+        current.walk.busy = false
+        void refetchWalk(current)
+      },
+      error => {
+        if (state !== current) return
+        current.walk.busy = false
+        tell(messageOf(error), 'danger')
+      }
+    )
+  },
+  show: () => {
+    const current = state
+    if (!current) return
+    orca.plugin.request('reviews.walkthroughShow', current.ref, LONG_WAIT).then(
+      result => state === current && result.message && tell(result.message, result.focused ? 'info' : 'danger'),
+      error => state === current && tell(messageOf(error), 'danger')
+    )
+  },
+  reread: () => {
+    const current = state
+    if (!current) return
+    current.walk.read = { status: 'loading' }
+    void refetchWalk(current)
+    paint()
+  },
+  understood: (step, on) => {
+    const current = state
+    if (!current || current.walk.saving.has(step)) return
+    current.walk.saving.set(step, on)
+    if (on) current.walk.open.delete(step)
+    setUnderstood(current, step, on)
+    paint()
+    orca.plugin.request('reviews.walkthroughUnderstood', { ...current.ref, step, on }, LONG_WAIT).then(
+      result => {
+        if (state !== current) return
+        current.walk.saving.delete(step)
+        const value = walkValue(current)
+        if (result.ok && value) current.walk.read = { status: 'ready', value: withSaving({ ...value, understood: result.understood }, current.walk.saving) }
+        else if (!result.ok) {
+          setUnderstood(current, step, !on)
+          tell(result.message, 'danger')
+        }
+        paint()
+      },
+      error => {
+        if (state !== current) return
+        current.walk.saving.delete(step)
+        setUnderstood(current, step, !on)
+        tell(messageOf(error), 'danger')
+      }
+    )
+  },
+  setOpen: (step, open) => {
+    const current = state
+    if (!current) return
+    if (open) current.walk.open.add(step)
+    else current.walk.open.delete(step)
+    paint()
+  },
+  view: (path, line) => revealLine(path, line),
+  open: url => openUrl(url),
+  fileOf: path => changedFileOf(path),
+  diff: (file, hunk) => walkDiff(file, hunk)
+}
+
+function changedFileOf(path: string): ChangedFile | null {
+  const wanted = normalPath(path)
+  return state?.review?.files.find(file => file.path === wanted || file.path === path) ?? null
+}
+
+/** A step's hunk diff: the whole file around the hunk, read once per file version. */
+function walkDiff(file: ChangedFile, hunk: WalkthroughHunk): Loaded<FileDiff> {
+  const current = state
+  if (!current) return { status: 'loading' }
+  const key = `${file.path}\u0000${file.revision ?? ''}`
+  const kept = current.walkDiffs.get(key)
+  if (kept) return kept
+  current.walkDiffs.set(key, { status: 'loading' })
+  const request = { ...current.ref, path: file.path, context: WHOLE_FILE, focus: { side: 'new' as const, line: hunk.startLine } }
+  orca.plugin.request('reviews.diff', request, LONG_WAIT).then(
+    value => {
+      if (state !== current) return
+      current.walkDiffs.set(key, { status: 'ready', value })
+      if (current.section === 'walkthrough') paint()
+    },
+    error => {
+      if (state !== current) return
+      current.walkDiffs.set(key, { status: 'failed', message: messageOf(error) })
+      if (current.section === 'walkthrough') paint()
+    }
+  )
+  return { status: 'loading' }
+}
+
+/** Opens a file in Files and scrolls to a new-side line, showing the whole file when the diff around the changes leaves it out. */
+function revealLine(path: string, line: number | null): void {
+  const current = state
+  const file = changedFileOf(path)
+  if (!current || !file) {
+    tell("That file isn't in this pull request's changes.", 'info')
+    return
+  }
+  current.section = 'files'
+  current.recalled = false
+  current.file = file.path
+  for (const folder of foldersOf(file.path)) current.collapsed.delete(folder)
+  if (line !== null) {
+    const shown = diffs.get(diffKey(file))
+    const rows = shown?.text ? parseDiff(shown.text) : []
+    if (!rows.some(row => row.new === line && row.kind !== 'del')) current.expanded.set(file.path, { context: WHOLE_FILE, focus: { side: 'new', line } })
+    current.reveal = { path: file.path, line }
+  }
+  rememberMemo(current)
+  paint()
+}
+
+/** Moves j/k or n/p between the walkthrough's steps. */
+function stepWalk(current: State, direction: 1 | -1): void {
+  const steps = walkValue(current)?.walkthrough?.steps.length ?? 0
+  if (steps === 0) return
+  const at = current.walk.current
+  const next = at === null ? (direction === 1 ? 0 : steps - 1) : at + direction
+  if (next < 0 || next >= steps) return
+  current.walk.current = next
+  paint()
+  body.querySelector<HTMLElement>(`[data-step="${next}"]`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
 }
 
 function retryContext(current: State, review: PrReview): void {
@@ -770,7 +1022,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null }, walkFor: null, walkDiffs: new Map() }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)
@@ -830,6 +1082,11 @@ function onKey(event: KeyboardEvent): void {
     return
   }
   const review = current.review
+  if (review && current.section === 'walkthrough' && action !== 'toggleViewed') {
+    event.preventDefault()
+    stepWalk(current, action === 'nextFile' || action === 'nextChange' ? 1 : -1)
+    return
+  }
   if (!review || current.section !== 'files') return
   event.preventDefault()
   if (action === 'nextFile') stepFile(current, review, 1)
@@ -854,6 +1111,13 @@ async function start(): Promise<void> {
     // The run left the workspace dialog behind: read the plan from the new workspace.
     if (wasWaiting && change.status.phase !== 'waiting') refetchRun(current)
     paint()
+  })
+  orca.plugin.on('reviews.walkthroughChanged', change => {
+    const current = state
+    if (!current || current.ref.org !== change.org || current.ref.repoId !== change.repoId || current.ref.prId !== change.prId) return
+    // A new walkthrough starts with no ticks and every step unfolded.
+    if (change.status === 'running') current.walk.open.clear()
+    void refetchWalk(current)
   })
   orca.plugin.on('workspace.armChanged', arm => {
     const current = state

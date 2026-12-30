@@ -20,6 +20,8 @@ export interface ActionsHandlers {
   checkout(): void
   cancelCheckout(): void
   share(): void
+  /** Opens the Walkthrough section, and starts one when there is none yet. */
+  walkthrough(): void
 }
 
 const VOTES: readonly { choice: VoteChoice; label: string; value: number }[] = [
@@ -99,6 +101,10 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
     checkout.append(document.createTextNode(checking ? 'Checking out…' : 'Check out in Orca'))
     more.append(checkout)
   }
+  const walk = button('Walk me through', handlers.walkthrough, 'button secondary small')
+  walk.dataset.key = 'walkthrough'
+  walk.title = 'Have your default agent walk you through this pull request, step by step'
+  more.append(walk)
   const share = button('Share…', handlers.share, 'button secondary small')
   share.dataset.key = 'share'
   share.title = 'Send this pull request to a Teams chat or channel, or add reviewers'

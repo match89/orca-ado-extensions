@@ -99,11 +99,12 @@ export function header(model: HeaderModel, actions: HeaderActions): HTMLElement 
   return node
 }
 
-export const SECTIONS: readonly Section[] = ['overview', 'files', 'comments', 'commits']
+export const SECTIONS: readonly Section[] = ['overview', 'walkthrough', 'files', 'comments', 'commits']
 
 export function sectionLabel(section: Section, review: PrReview | null): string {
   if (section === 'overview') return 'Overview'
   if (section === 'commits') return 'Commits'
+  if (section === 'walkthrough') return 'Walkthrough'
   if (!review) return section === 'files' ? 'Files' : 'Comments'
   if (section === 'files') return `Files ${review.files.length}${review.moreFiles ? '+' : ''}`
   return `Comments ${review.threadCount}`

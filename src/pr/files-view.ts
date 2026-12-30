@@ -12,6 +12,8 @@ export type DiffState = { path: string } & ({ status: 'loading' } | { status: 'r
 
 export type DiffMode = 'unified' | 'split'
 
+export type Reveal = { path: string; threadId: number } | { path: string; line: number }
+
 export interface FilesModel {
   files: readonly ChangedFile[]
   moreFiles: boolean
@@ -28,8 +30,8 @@ export interface FilesModel {
   threads: readonly ReviewThread[]
   /** The open box for a new comment on the selected file; line null for the whole file. */
   composer: { path: string; line: number | null } | null
-  /** A thread to scroll to once its file shows. */
-  reveal: { path: string; threadId: number } | null
+  /** A thread, or a new-side line, to scroll to once its file shows. */
+  reveal: Reveal | null
   /** Changes whenever threads, drafts or writes change, so the diff redraws its comments. */
   commentsVersion: number
 }
@@ -522,6 +524,14 @@ export function createFilesView(handlers: FilesHandlers) {
   function revealThread(model: FilesModel): void {
     const reveal = model.reveal
     if (!reveal || readyPath !== reveal.path) return
+    if ('line' in reveal) {
+      if (model.diff?.status !== 'ready' || model.diff.path !== reveal.path) return
+      const row = diffBody.querySelector<HTMLElement>(`tr[data-new="${reveal.line}"]`)
+      row?.scrollIntoView?.({ block: 'center' })
+      row?.classList.add('flash-row')
+      handlers.revealed()
+      return
+    }
     const card = diffBody.querySelector<HTMLElement>(`[data-thread="${reveal.threadId}"]`)
     card?.scrollIntoView?.({ block: 'center' })
     card?.classList.add('flash')

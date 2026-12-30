@@ -1,4 +1,4 @@
-export type Section = 'overview' | 'files' | 'comments' | 'commits'
+export type Section = 'overview' | 'walkthrough' | 'files' | 'comments' | 'commits'
 
 /** What a pull request tab showed, kept per pull request so it opens the same way again. */
 export interface PrMemo {
@@ -37,7 +37,7 @@ export interface PrMemory {
   sweep(): Promise<void>
 }
 
-const isSection = (value: unknown): value is Section => value === 'overview' || value === 'files' || value === 'comments' || value === 'commits'
+const isSection = (value: unknown): value is Section => value === 'overview' || value === 'walkthrough' || value === 'files' || value === 'comments' || value === 'commits'
 
 const isStored = (value: unknown): value is Stored =>
   typeof value === 'object' && value !== null && typeof (value as Stored).at === 'number' && isSection((value as Stored).section)

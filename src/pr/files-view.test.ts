@@ -362,3 +362,15 @@ test('a thread to reveal in the shown file is scrolled to and flashed, then repo
     const elsewhere = draw({ selected: A, diff: ready(), threads: LINE_THREADS, reveal: { path: B.path, threadId: 7 } })
     assert.deepEqual(elsewhere.calls, [], 'not until that file shows')
   }))
+
+test('a line to reveal is scrolled to and marked once its file shows, then reported', () =>
+  withFakeDom(() => {
+    const { node, calls } = draw({ selected: A, diff: ready(), reveal: { path: A.path, line: 3 } })
+    const row = find(node, item => item.tagName === 'tr' && item.dataset.new === '3')!
+    assert.equal(row.scrolledIntoView, 1)
+    assert.ok(has('flash-row')(row))
+    assert.deepEqual(calls, ['revealed'])
+
+    const loading = draw({ selected: A, diff: { path: A.path, status: 'loading' }, reveal: { path: A.path, line: 3 } })
+    assert.deepEqual(loading.calls, [], 'not until the diff is ready')
+  }))

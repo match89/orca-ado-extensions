@@ -72,12 +72,13 @@ test('section tabs show their counts, mark the current one and choose on click',
     const bar = fake(sectionBar('files', reviewOf({ files, threadCount: 4 }), section => chosen.push(section)))
     assert.deepEqual(labels(bar), [
       ['Overview', 'false'],
+      ['Walkthrough', 'false'],
       ['Files 3', 'true'],
       ['Comments 4', 'false'],
       ['Commits', 'false']
     ])
-    assert.deepEqual(labels(fake(sectionBar('overview', reviewOf({ files, moreFiles: true }), () => {}))).map(([label]) => label)[1], 'Files 3+')
-    assert.deepEqual(labels(fake(sectionBar('overview', null, () => {}))).map(([label]) => label), ['Overview', 'Files', 'Comments', 'Commits'])
+    assert.deepEqual(labels(fake(sectionBar('overview', reviewOf({ files, moreFiles: true }), () => {}))).map(([label]) => label)[2], 'Files 3+')
+    assert.deepEqual(labels(fake(sectionBar('overview', null, () => {}))).map(([label]) => label), ['Overview', 'Walkthrough', 'Files', 'Comments', 'Commits'])
     fire(byKey(bar, 'section-comments')!, 'click')
     assert.deepEqual(chosen, ['comments'])
   }))

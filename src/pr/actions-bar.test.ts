@@ -22,7 +22,8 @@ function draw(over: Partial<ActionsModel> = {}, busy: ActionKind[] = []) {
     autoComplete: () => calls.push('autoComplete'),
     checkout: () => calls.push('checkout'),
     cancelCheckout: () => calls.push('cancelCheckout'),
-    share: () => calls.push('share')
+    share: () => calls.push('share'),
+    walkthrough: () => calls.push('walkthrough')
   }
   const node = fake(actionsBar({ review: reviewOf(), busy: new Set(busy), confirmingReject: false, armed: null, ...over }, handlers))
   return { node, calls }
@@ -52,7 +53,7 @@ test('the four vote buttons mark my vote, and Reject asks first instead of votin
       assert.equal(byKey(node, key)!.title, 'Your current vote')
     }
     const { node, calls } = draw()
-    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'auto-complete', 'checkout', 'share'])
+    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'auto-complete', 'checkout', 'walkthrough', 'share'])
     assert.deepEqual(VOTE_KEYS.map(k => byKey(node, k)!.attributes.get('aria-pressed')), ['false', 'false', 'false', 'false'])
     assert.deepEqual(VOTE_KEYS.map(k => textOf(byKey(node, k)!)), ['Approve', 'Approve with suggestions', 'Wait for author', 'Reject'])
     for (const key of VOTE_KEYS) fire(byKey(node, key)!, 'click')
@@ -62,7 +63,7 @@ test('the four vote buttons mark my vote, and Reject asks first instead of votin
 test('confirming a reject shows Reject, which votes, and Cancel', () =>
   withFakeDom(() => {
     const { node, calls } = draw({ confirmingReject: true })
-    assert.deepEqual(keysOf(node), ['reject-confirm', 'reject-cancel', 'auto-complete', 'checkout', 'share'])
+    assert.deepEqual(keysOf(node), ['reject-confirm', 'reject-cancel', 'auto-complete', 'checkout', 'walkthrough', 'share'])
     assert.equal(find(node, n => n.attributes.get('role') === 'alertdialog')!.attributes.get('aria-label'), 'Confirm reject')
     fire(byKey(node, 'reject-confirm')!, 'click')
     fire(byKey(node, 'reject-cancel')!, 'click')
@@ -81,14 +82,15 @@ test('votes are disabled with the reason as their title when off, and no auto-co
     assert.equal(byKey(draw({ review: withPr({ autoComplete: true }) }).node, 'auto-complete'), undefined)
   }))
 
-test('auto-complete and check out call their handlers, and while armed Cancel stops the checkout', () =>
+test('auto-complete, check out and Walk me through call their handlers, and while armed Cancel stops the checkout', () =>
   withFakeDom(() => {
     const { node, calls } = draw()
     assert.equal(textOf(byKey(node, 'checkout')!), 'Check out in Orca')
     fire(byKey(node, 'auto-complete')!, 'click')
     fire(byKey(node, 'checkout')!, 'click')
+    fire(byKey(node, 'walkthrough')!, 'click')
     fire(byKey(node, 'share')!, 'click')
-    assert.deepEqual(calls, ['autoComplete', 'checkout', 'share'])
+    assert.deepEqual(calls, ['autoComplete', 'checkout', 'walkthrough', 'share'])
 
     const armed = draw({ armed: { message: 'Open a workspace for this repo.' } })
     assert.equal(byKey(armed.node, 'checkout'), undefined)
