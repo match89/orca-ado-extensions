@@ -319,6 +319,10 @@ Implement work item #{{item.id}} on {{branch}}, using the details in {{contextDi
 Commit and push your work.
 ```
 
+### Walkthrough
+
+The pull request tab's built-in walkthrough uses the same hand-back, with its own JSON shape: a summary, the acceptance criteria with a status, steps with the lines they cover, and flags. It isn't an `output` for action files. It writes `pr.md`, `changes.md`, `diff.md` and `work-items.md` to `.orca-ado/context/walkthrough-pr-<id>` and shows in the pull request tab, not with the drafts.
+
 ## Custom agents
 
 - **Copilot:** the plugin adds `--agent <name>` to the command Orca starts Copilot with. Copilot looks for the agent in the repository's `.github/agents` and in `~/.copilot/agents`.

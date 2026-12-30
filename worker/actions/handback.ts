@@ -132,5 +132,5 @@ function isRecord(value: unknown): value is HandbackRecord {
   const record = value as Partial<HandbackRecord>
   return typeof record.id === 'string' && typeof record.workspaceId === 'string' && typeof record.workspacePath === 'string' &&
     typeof record.contextDir === 'string' && record.contextDir.startsWith(`${TAB_FOLDER}/`) && typeof record.startedAt === 'number' &&
-    (record.output === 'reviewComments' || record.output === 'pullRequestDraft' || record.output === 'actionFiles') && typeof record.target === 'object' && record.target !== null
+    (record.output === 'reviewComments' || record.output === 'pullRequestDraft' || record.output === 'actionFiles' || record.output === 'walkthrough') && typeof record.target === 'object' && record.target !== null
 }

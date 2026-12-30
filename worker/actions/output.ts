@@ -3,6 +3,20 @@ import type { DraftComment, HandbackDraft, HandbackOutput, PrDraft, PrSpec, Revi
 import { MAX_SIBLING_REPOS } from '../../src/shared/work'
 import { MAX_REVIEW_COMMENT, type VoteChoice } from '../../src/shared/reviews'
 import type { ActionFilesDraft, ProposedFile } from '../../src/shared/setup'
+import {
+  MAX_STEP_HUNKS,
+  MAX_WALKTHROUGH_CRITERIA,
+  MAX_WALKTHROUGH_FLAGS,
+  MAX_WALKTHROUGH_STEPS,
+  MAX_WALKTHROUGH_TEXT,
+  type CriterionStatus,
+  type FlagKind,
+  type Walkthrough,
+  type WalkthroughCriterion,
+  type WalkthroughFlag,
+  type WalkthroughHunk,
+  type WalkthroughStep
+} from '../../src/shared/walkthrough'
 import { MAX_ACTION_BYTES, SETUP_INSTRUCTIONS_FILE } from './catalog'
 import { actionIdOf } from './definition'
 
@@ -87,6 +101,29 @@ Don't create or change files in .github/ado-actions or ~/.orca-azure-devops/acti
 
 \`where\` is "project" for the repository's .github/ado-actions, shared with the team, or "user" for the user's own folder. \`name\` is the file name: letters, digits, dots, dashes or underscores, ending in .md. Using the name of an existing file proposes a new version of it. At most ${MAX_PROPOSED_FILES} files of up to ${MAX_ACTION_BYTES / 1024} KB each.`
 
+const WALKTHROUGH_CONTRACT = `## Hand back the walkthrough
+
+Don't post anything to Azure DevOps and don't change any files. When you are done, write the walkthrough as JSON to \`{{outputFile}}\` (relative to the workspace root); the user reads it in Orca's pull request tab.
+
+\`\`\`json
+{
+  "summary": "Markdown: what this pull request achieves for the PBI",
+  "criteria": [{ "text": "An acceptance criterion", "status": "met", "note": "Optional: how, or what is missing" }],
+  "steps": [
+    {
+      "title": "Short title",
+      "what": "Markdown: what changes",
+      "why": "Markdown: why it is needed",
+      "ties": "Markdown: how it serves the Task or PBI",
+      "hunks": [{ "file": "/src/a.ts", "startLine": 10, "endLine": 40 }]
+    }
+  ],
+  "flags": [{ "kind": "risk", "text": "Markdown", "file": "/src/a.ts", "line": 3 }]
+}
+\`\`\`
+
+\`status\` is met, partial or not-addressed. \`kind\` is risk, question or outOfScope; \`file\` and \`line\` are optional. Write paths as the pull request shows them, starting with /; lines count in the new version of the file. \`criteria\`, \`hunks\` and \`flags\` may be empty. At most ${MAX_WALKTHROUGH_STEPS} steps, ${MAX_WALKTHROUGH_CRITERIA} criteria, ${MAX_WALKTHROUGH_FLAGS} flags and ${MAX_STEP_HUNKS} hunks per step; each text at most ${MAX_WALKTHROUGH_TEXT.toLocaleString('en-US')} characters.`
+
 /** Appended after the Repositories section when a pull request draft's work spans repositories. */
 export function multiRepoContract(): string {
   return MULTI_PR_CONTRACT
@@ -95,6 +132,7 @@ export function multiRepoContract(): string {
 /** Appended to the action's prompt; `{{outputFile}}` is filled in like the prompt's own variables. */
 export function outputContract(output: HandbackOutput): string {
   if (output === 'actionFiles') return FILES_CONTRACT
+  if (output === 'walkthrough') return WALKTHROUGH_CONTRACT
   return output === 'reviewComments' ? REVIEW_CONTRACT : PR_CONTRACT
 }
 
@@ -114,6 +152,7 @@ export function parseOutput(output: HandbackOutput, text: string): ParsedOutput 
   if (!isObject(data)) return { problem: `${OUTPUT_FILE} must hold a JSON object.` }
   try {
     if (output === 'actionFiles') return { draft: filesDraft(data) }
+    if (output === 'walkthrough') return { draft: walkthroughOf(data) }
     return { draft: output === 'reviewComments' ? reviewDraft(data) : prDraft(data) }
   } catch (error) {
     if (error instanceof Invalid) return { problem: error.message }
@@ -205,6 +244,79 @@ function proposedFile(value: unknown, number: number): ProposedFile {
   if (typeof value.text !== 'string' || value.text.trim() === '') throw new Invalid(`${where}: text is required.`)
   if (Buffer.byteLength(value.text) > MAX_ACTION_BYTES) throw new Invalid(`${where}: text is larger than ${MAX_ACTION_BYTES / 1024} KB.`)
   return { name, source, reason, text: value.text.endsWith('\n') ? value.text : `${value.text}\n` }
+}
+
+const STATUSES: readonly CriterionStatus[] = ['met', 'partial', 'not-addressed']
+const FLAG_KINDS: readonly FlagKind[] = ['risk', 'question', 'outOfScope']
+
+function walkthroughOf(data: Record<string, unknown>): Walkthrough {
+  const summary = requiredText(data.summary, 'summary', MAX_WALKTHROUGH_TEXT)
+  const steps = listOf(data.steps, 'steps', 'Step', MAX_WALKTHROUGH_STEPS, stepOf)
+  if (steps.length === 0) throw new Invalid('The walkthrough has no steps.')
+  return {
+    kind: 'walkthrough',
+    summary,
+    criteria: listOf(data.criteria, 'criteria', 'Criterion', MAX_WALKTHROUGH_CRITERIA, criterionOf),
+    steps,
+    flags: listOf(data.flags, 'flags', 'Flag', MAX_WALKTHROUGH_FLAGS, flagOf)
+  }
+}
+
+function listOf<T>(value: unknown, key: string, label: string, max: number, each: (value: Record<string, unknown>, where: string) => T, prefix = ''): T[] {
+  const list = value === undefined || value === null ? [] : value
+  if (!Array.isArray(list)) throw new Invalid(`${prefix}${key} must be a list.`)
+  if (list.length > max) throw new Invalid(`${prefix}There are ${list.length} ${key}; at most ${max} can be handed back.`)
+  return list.map((item, index) => {
+    const where = `${prefix}${label} ${index + 1}`
+    if (!isObject(item)) throw new Invalid(`${where} must be an object.`)
+    return each(item, where)
+  })
+}
+
+function criterionOf(value: Record<string, unknown>, where: string): WalkthroughCriterion {
+  const text = requiredText(value.text, `${where}: text`, MAX_WALKTHROUGH_TEXT)
+  const status = value.status as CriterionStatus
+  if (!STATUSES.includes(status)) throw new Invalid(`${where}: status must be met, partial or not-addressed.`)
+  return { text, status, note: optionalText(value.note, `${where}: note`, MAX_WALKTHROUGH_TEXT) }
+}
+
+function stepOf(value: Record<string, unknown>, where: string): WalkthroughStep {
+  return {
+    title: requiredText(value.title, `${where}: title`, MAX_WALKTHROUGH_TEXT),
+    what: requiredText(value.what, `${where}: what`, MAX_WALKTHROUGH_TEXT),
+    why: optionalText(value.why, `${where}: why`, MAX_WALKTHROUGH_TEXT) ?? '',
+    ties: optionalText(value.ties, `${where}: ties`, MAX_WALKTHROUGH_TEXT) ?? '',
+    hunks: listOf(value.hunks, 'hunks', 'hunk', MAX_STEP_HUNKS, hunkOf, `${where}: `)
+  }
+}
+
+function hunkOf(value: Record<string, unknown>, where: string): WalkthroughHunk {
+  const file = pathOf(requiredText(value.file, `${where}: file`, 1000))
+  const startLine = lineOf(value.startLine, `${where}: startLine`)
+  const endLine = lineOf(value.endLine, `${where}: endLine`)
+  if (startLine === null || endLine === null) throw new Invalid(`${where}: startLine and endLine are required.`)
+  if (endLine < startLine) throw new Invalid(`${where}: endLine comes before startLine.`)
+  return { file, startLine, endLine }
+}
+
+function flagOf(value: Record<string, unknown>, where: string): WalkthroughFlag {
+  const kind = value.kind as FlagKind
+  if (!FLAG_KINDS.includes(kind)) throw new Invalid(`${where}: kind must be risk, question or outOfScope.`)
+  const text = requiredText(value.text, `${where}: text`, MAX_WALKTHROUGH_TEXT)
+  const raw = optionalText(value.file, `${where}: file`, 1000)
+  const line = lineOf(value.line, `${where}: line`)
+  if (line !== null && raw === null) throw new Invalid(`${where}: a line needs a file.`)
+  return { kind, text, file: raw === null ? null : pathOf(raw), line }
+}
+
+function pathOf(file: string): string {
+  return file.startsWith('/') ? file : `/${file}`
+}
+
+function lineOf(value: unknown, key: string): number | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new Invalid(`${key} must be a whole number from 1 up.`)
+  return value
 }
 
 function requiredText(value: unknown, key: string, max: number): string {

@@ -385,7 +385,8 @@ export function handbackReadyTitle(actionTitle: string): string {
   return `${actionTitle}: draft ready`
 }
 
-export function handbackReadyBody(output: 'reviewComments' | 'pullRequestDraft' | 'actionFiles', place: string): string {
+export function handbackReadyBody(output: 'reviewComments' | 'pullRequestDraft' | 'actionFiles' | 'walkthrough', place: string): string {
+  if (output === 'walkthrough') return `The walkthrough of ${place} is ready. Open the pull request in Azure DevOps to read it.`
   if (output === 'actionFiles') return `The setup agent's proposed action files are ready. Open ${place} in Azure DevOps to check them and write the ones you want.`
   return output === 'reviewComments'
     ? `The agent's review of ${place} is ready. Open the pull request in Azure DevOps to check it and publish.`
@@ -598,6 +599,16 @@ export function cloneRootUnsafe(root: string): string {
 export function noRepoWorkspace(repo: string): string {
   return `Open a local workspace of ${repo} first.`
 }
+
+export function walkthroughNoWorkspace(repo: string): string {
+  return `Open or clone ${repo} in Orca first.`
+}
+
+export const WALKTHROUGH_TITLE = 'Walkthrough'
+export const WALKTHROUGH_STARTING = 'The walkthrough is already starting.'
+export const WALKTHROUGH_WORKSPACE_GONE = "The walkthrough's workspace is no longer in Orca. Walk me through again."
+export const WALKTHROUGH_NOT_WRITTEN = "The agent stopped without writing the walkthrough. Ask it to finish, or walk me through again."
+export const WALKTHROUGH_NO_STEP = 'That step is no longer in the walkthrough.'
 
 export function fileNotFound(path: string, repo: string): string {
   return `Couldn't find ${path} in your local workspaces of ${repo}.`

@@ -60,7 +60,13 @@ export async function branchWorkspace(deps: Omit<CheckoutDeps, 'arm'>, key: Revi
   return found.find(entry => onBranch(entry.workspace, pr.source))?.workspace ?? null
 }
 
-async function rankedWorkspaces(deps: Omit<CheckoutDeps, 'arm'>, key: ReviewKey, pr: PrSummary) {
+/** The best local workspace of the pull request's repository, one on its source branch first, or null. Nothing is checked out. */
+export async function repoWorkspace(deps: Omit<CheckoutDeps, 'arm' | 'pullRequest'>, key: ReviewKey, raw: RawPullRequest): Promise<WorkspaceEntry | null> {
+  const { found } = await rankedWorkspaces(deps, key, toPrSummary(raw, key.org))
+  return found[0]?.workspace ?? null
+}
+
+async function rankedWorkspaces(deps: Omit<CheckoutDeps, 'arm' | 'pullRequest'>, key: ReviewKey, pr: PrSummary) {
   const listed = await listWorkspaces(deps.call)
   const focused = await focusedWorkspace(deps.call, listed)
   const target = { org: key.org, project: pr.projectName, repo: pr.repoName }

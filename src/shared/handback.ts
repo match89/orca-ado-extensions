@@ -1,12 +1,13 @@
 import type { ActionTarget } from './actions'
 import type { VoteChoice } from './reviews'
 import type { ActionFilesDraft, ProjectTarget } from './setup'
+import type { Walkthrough } from './walkthrough'
 
 /** What an action file's agent hands back, in `output.json` of its context folder. */
 export type ActionOutput = 'pullRequestDraft' | 'reviewComments'
 
-/** Action files' outputs, and the setup agent's proposed action files. */
-export type HandbackOutput = ActionOutput | 'actionFiles'
+/** Action files' outputs, the setup agent's proposed action files, and a pull request's walkthrough. */
+export type HandbackOutput = ActionOutput | 'actionFiles' | 'walkthrough'
 
 export type HandbackTarget = ActionTarget | ProjectTarget
 
@@ -54,7 +55,7 @@ export interface PrPlace {
   created: { prId: number; url: string } | null
 }
 
-export type HandbackDraft = ReviewDraft | PrDraft | ActionFilesDraft
+export type HandbackDraft = ReviewDraft | PrDraft | ActionFilesDraft | Walkthrough
 
 /** The index of the summary among `posted`; comments count from 0. */
 export const SUMMARY_INDEX = -1

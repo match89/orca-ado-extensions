@@ -8,6 +8,7 @@ import type { RunChange, RunStatus, RunView as PrRunView, RunWriteResult } from 
 import type { PipelinesOverview, ReleasesOverview } from './shared/overview'
 import type { ChangesView } from './shared/changes'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
+import type { WalkthroughChange, WalkthroughStartResult, WalkthroughState, WalkthroughUnderstoodInput } from './shared/walkthrough'
 import type { CheckoutResult, DiffRequest, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
 import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates, WorkChange } from './shared/sprints'
@@ -123,6 +124,11 @@ declare module 'orca' {
     'reviews.showRun': { input: ReviewKey; output: { focused: boolean; message?: string } }
     'reviews.runInstall': { input: { install: boolean }; output: { ok: true } }
     'reviews.writeRunFile': { input: ReviewKey; output: RunWriteResult }
+    'reviews.walkthrough': { input: ReviewKey; output: WalkthroughState }
+    'reviews.walkthroughStart': { input: ReviewKey; output: WalkthroughStartResult }
+    'reviews.walkthroughUnderstood': { input: WalkthroughUnderstoodInput; output: { ok: true; understood: number[] } | { ok: false; message: string } }
+    'reviews.walkthroughCancel': { input: ReviewKey; output: { ok: true } }
+    'reviews.walkthroughShow': { input: ReviewKey; output: { focused: boolean; message?: string } }
     'wiki.list': { input: { org: string }; output: WikiRef[] }
     'wiki.pages': { input: WikiPageRef; output: WikiLevel }
     'wiki.page': { input: WikiPageRef; output: WikiPage }
@@ -203,5 +209,6 @@ declare module 'orca' {
     'work.agentWorking': { org: string; itemId: number }
     'actions.handbackChanged': HandbackTarget
     'reviews.runChanged': RunChange
+    'reviews.walkthroughChanged': WalkthroughChange
   }
 }

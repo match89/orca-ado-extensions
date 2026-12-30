@@ -5,7 +5,7 @@ import { fixture, ORG, PROJECT, REPO } from '../boards/fake-ado'
 import type { ArmedBranch } from '../workspace/arm'
 import type { HostCall, WorkspaceEntry } from '../workspace/focused'
 import type { AdoRemote } from '../workspace/remotes'
-import { checkoutPr, type CheckoutDeps } from './checkout'
+import { checkoutPr, repoWorkspace, type CheckoutDeps } from './checkout'
 
 const KEY: ReviewKey = { org: ORG, projectId: PROJECT, repoId: REPO, prId: 4110 }
 const SOURCE = 'hotfix/1211-login-redirect'
@@ -197,4 +197,23 @@ test('a failed pull request read reaches the panel and touches nothing', async (
   const gone = new Error("That pull request no longer exists, or you can't see it.")
   await assert.rejects(checkoutPr({ ...d.deps, pullRequest: async () => Promise.reject(gone) }, KEY), gone)
   assert.deepEqual([d.steps, d.armed], [[], []])
+})
+
+test('the walkthrough workspace prefers the source branch, takes any other of the repository, and opens or arms nothing', async () => {
+  const raw = fixture<RawPullRequest>('pull-request-4110')
+  const web = workspace('web-app', { branch: 'feature/1204-search' })
+  const folder = workspace('web-app-folder', { kind: 'folder', branch: null })
+  const review = workspace('web-app-review', { kind: 'folder', branch: SOURCE })
+  const api = workspace('api', { branch: SOURCE })
+  const remotes = { [web.path]: [WEB], [folder.path]: [WEB], [review.path]: [WEB], [api.path]: [API] }
+  const onBranch = desk({ workspaces: [api, web, folder, review], focused: web, remotes })
+  assert.equal((await repoWorkspace(onBranch.deps, KEY, raw))?.id, 'web-app-review', 'a folder on the branch beats a worktree elsewhere')
+  assert.deepEqual([onBranch.opened, onBranch.armed], [[], []])
+  assert.ok(!onBranch.steps.some(step => step.startsWith('pullRequest')), 'the pull request already read is used')
+
+  const elsewhere = desk({ workspaces: [api, folder, web], remotes })
+  assert.equal((await repoWorkspace(elsewhere.deps, KEY, raw))?.id, 'web-app', 'off the branch, a worktree ranks first')
+
+  const none = desk({ workspaces: [api, workspace('web-app', { hostId: 'ssh:build-box' })], remotes })
+  assert.equal(await repoWorkspace(none.deps, KEY, raw), null)
 })

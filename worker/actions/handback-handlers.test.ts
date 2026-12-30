@@ -19,6 +19,7 @@ const ITEM = { kind: 'workItem', org: 'contoso', id: 1204 } as const satisfies A
 const BRANCH = 'feature/1204-search'
 const REVIEW_DIR = '.orca-ado/context/review-pr-77'
 const IMPLEMENT_DIR = '.orca-ado/context/implement-1204'
+const WALK_DIR = '.orca-ado/context/walkthrough-pr-77'
 
 function rawPr(over: Partial<RawPullRequest>): RawPullRequest {
   return {
@@ -58,6 +59,7 @@ async function deskOf(dir: string) {
   await handbacks.record(draft)
 
   const comments: { input: Record<string, unknown>; orGeneral?: boolean }[] = []
+  const walked: { id: string; status: string }[] = []
   const notes: { title: string; body: string }[] = []
   const requests: AdoRequest[] = []
   const pushed = new Set(['main'])
@@ -95,14 +97,15 @@ async function deskOf(dir: string) {
     remoteSets: async folder => ({ ado: [{ remote: 'origin', org: 'contoso', project: 'Fabrikam Web', repo: folder === api.path ? 'api' : 'web-app' }], other: null }),
     links: { siblings: () => linked },
     notify: async note => void notes.push(note),
-    log: () => {}
+    log: () => {},
+    walkthroughDone: async (record, state) => void walked.push({ id: record.id, status: state.status })
   }
   const w = await mountWorker({ default: orca => registerHandbackHandlers(orca, deps) })
   const write = (folder: string, data: unknown) => fs.writeFile(path.join(workspace.path, folder, 'output.json'), typeof data === 'string' ? data : JSON.stringify(data))
   const files = (folder: string) => fs.readdir(path.join(workspace.path, folder)).then(names => names.sort())
   const list = (target: ActionTarget): Promise<Handback[]> => w.request('actions.handbacks', { target })
   const done = () => w.emit('agent.status.changed', { workspaceId: workspace.id, paneKey: 'p', state: 'done', receivedAt: T0 })
-  return { w, write, files, list, done, comments, notes, requests, pushed, linked, failing }
+  return { w, write, files, list, done, comments, notes, requests, pushed, linked, failing, handbacks, base, walked }
 }
 
 test("a draft is waited for, offered once the agent writes it, and its agent finishing notifies once", () =>
@@ -247,4 +250,16 @@ test('a dismissed draft is set aside and no longer offered', () =>
     await w.request('actions.dismissHandback', { target: ITEM, id: handback.id })
     assert.deepEqual(await list(ITEM), [])
     assert.deepEqual(await files(IMPLEMENT_DIR), ['output.dismissed.json'])
+  }))
+
+test('a walkthrough hand-back goes to the pull request tab, not to the drafts', () =>
+  setup(async ({ w, write, list, done, handbacks, base, walked }) => {
+    await fs.mkdir(path.join(base.workspacePath, WALK_DIR), { recursive: true })
+    await handbacks.record({ ...base, target: PR, actionTitle: 'Walkthrough', output: 'walkthrough', contextDir: WALK_DIR })
+    await write(WALK_DIR, { summary: 'S', steps: [{ title: 'T', what: 'W' }] })
+    assert.deepEqual((await list(PR)).map(handback => handback.actionTitle), ['Review'])
+    const posted = w.posts.length
+    await done()
+    assert.deepEqual(walked, [{ id: `ws-1:${WALK_DIR}`, status: 'ready' }])
+    assert.equal(w.posts.slice(posted).filter(post => post.event === 'actions.handbackChanged' && (post.payload as ActionTarget).kind === 'pullRequest').length, 1, 'only the review posts')
   }))

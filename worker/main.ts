@@ -64,7 +64,9 @@ import { watchPrSettings } from './prs/settings'
 import { prShareSource } from './prs/share-source'
 import { createReviewActions } from './reviews/actions'
 import type { ReviewKey } from '../src/shared/reviews'
-import { branchWorkspace, checkoutPr, checkoutPrAt } from './reviews/checkout'
+import { branchWorkspace, checkoutPr, checkoutPrAt, repoWorkspace } from './reviews/checkout'
+import { createWalkthroughs } from './reviews/walkthrough'
+import { createWalkthroughStore } from './reviews/walkthrough-store'
 import { registerReviewHandlers } from './reviews/handlers'
 import { createReviews } from './reviews/service'
 import { createRuns, type Runs } from './run/engine'
@@ -480,13 +482,28 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   runArmChanged = (current, taken) => runs.armChanged(current, taken)
   orca.events.on('workspace.created', event => void runs.created(event).catch(error => log(`Run: couldn't start in the new workspace: ${messageOf(error)}`)))
   void runs.resume().catch(error => log(`Run: couldn't resume: ${messageOf(error)}`))
+  const walkthroughs = createWalkthroughs({
+    ...setupAgent,
+    http,
+    fs,
+    handbacks,
+    store: await createWalkthroughStore(store, Date.now),
+    pullRequest: key => reviews.pullRequest(key),
+    review: key => reviews.open(key),
+    fileDiff: input => reviews.diff(input),
+    commits: key => reviews.commits(key),
+    workspace: (key, raw) => repoWorkspace(checkoutDeps, key, raw),
+    post: change => orca.panels.post('reviews.walkthroughChanged', change),
+    now: Date.now
+  })
   registerReviewHandlers(host, {
     reviews,
     actions: reviewActions,
     checkout: key => checkoutPr(checkoutDeps, key),
     openTab: input => openPrTab({ call, fs, now: Date.now }, input),
     runs,
-    writeRunFile: key => writeRunFile({ ...setupAgent, branchWorkspace: input => branchWorkspace(checkoutDeps, input) }, key)
+    writeRunFile: key => writeRunFile({ ...setupAgent, branchWorkspace: input => branchWorkspace(checkoutDeps, input) }, key),
+    walkthroughs
   })
   registerHandbackHandlers(host, {
     handbacks,
@@ -497,7 +514,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     remoteSets,
     links: workLinks,
     notify: showNotification,
-    log
+    log,
+    walkthroughDone: (record, state) => walkthroughs.done(record, state)
   })
   const drafts = createDrafts({ store, fs, call, wiki, now: Date.now, log })
   registerWikiHandlers(host, {

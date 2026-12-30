@@ -662,7 +662,8 @@ async function launchAgent(deps: SubjectDeps, input: { workspaceId: string; agen
   return { terminalId }
 }
 
-async function diffOf(deps: SubjectDeps, key: ReviewKey, review: PrReview): Promise<{ files: FileDiffText[]; omitted: string[] }> {
+/** The diff of the pull request's files, cut to fit a context file; the rest are named in `omitted`. */
+export async function diffOf(deps: Pick<ObjectSources, 'fileDiff'>, key: ReviewKey, review: PrReview): Promise<{ files: FileDiffText[]; omitted: string[] }> {
   const wanted = review.files.slice(0, MAX_DIFF_FILES)
   const read = await mapLimit(wanted, READS_AT_ONCE, async (file): Promise<FileDiffText> => {
     try {

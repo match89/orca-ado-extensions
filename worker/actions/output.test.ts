@@ -92,3 +92,63 @@ test('proposed action files are read with their folder, and bad names or duplica
   assert.equal(problem({ files: [] }), 'The draft has no files and no notes.')
   assert.deepEqual(parseOutput('actionFiles', JSON.stringify({ notes: 'Nothing to add.' })), { draft: { kind: 'actionFiles', notes: 'Nothing to add.', files: [] } })
 })
+
+test('a walkthrough hands back its summary, criteria, steps with hunks, and flags', () => {
+  const text = JSON.stringify({
+    summary: ' Adds search. ',
+    criteria: [{ text: 'Results show', status: 'met' }, { text: 'Paging', status: 'not-addressed', note: 'Later.' }],
+    steps: [
+      { title: 'Types', what: 'A query type.', why: 'Shared by both.', ties: 'Task #5', hunks: [{ file: 'src/a.ts', startLine: 1, endLine: 4 }] },
+      { title: 'Tests', what: 'Covers it.' }
+    ],
+    flags: [{ kind: 'risk', text: 'Slow on big lists.', file: '/src/a.ts', line: 3 }, { kind: 'outOfScope', text: 'Renames a style.' }]
+  })
+  assert.deepEqual(parseOutput('walkthrough', text), {
+    draft: {
+      kind: 'walkthrough',
+      summary: 'Adds search.',
+      criteria: [
+        { text: 'Results show', status: 'met', note: null },
+        { text: 'Paging', status: 'not-addressed', note: 'Later.' }
+      ],
+      steps: [
+        { title: 'Types', what: 'A query type.', why: 'Shared by both.', ties: 'Task #5', hunks: [{ file: '/src/a.ts', startLine: 1, endLine: 4 }] },
+        { title: 'Tests', what: 'Covers it.', why: '', ties: '', hunks: [] }
+      ],
+      flags: [
+        { kind: 'risk', text: 'Slow on big lists.', file: '/src/a.ts', line: 3 },
+        { kind: 'outOfScope', text: 'Renames a style.', file: null, line: null }
+      ]
+    }
+  })
+  const contract = outputContract('walkthrough')
+  for (const part of ['{{outputFile}}', 'met, partial or not-addressed', 'risk, question or outOfScope', 'At most 30 steps, 30 criteria, 20 flags and 10 hunks per step', '4,000 characters']) {
+    assert.ok(contract.includes(part), part)
+  }
+})
+
+test('a walkthrough that breaks the contract or its limits is reported', () => {
+  const step = { title: 'T', what: 'W' }
+  const base = { summary: 'S', steps: [step] }
+  const problem = (data: unknown) => {
+    const parsed = parseOutput('walkthrough', JSON.stringify(data))
+    return 'problem' in parsed ? parsed.problem : null
+  }
+  assert.equal(problem(base), null)
+  assert.equal(problem({ steps: [step] }), 'summary is required.')
+  assert.equal(problem({ summary: 'S' }), 'The walkthrough has no steps.')
+  assert.equal(problem({ ...base, steps: {} }), 'steps must be a list.')
+  assert.equal(problem({ ...base, steps: [{ title: 'T' }] }), 'Step 1: what is required.')
+  assert.equal(problem({ ...base, steps: Array.from({ length: 31 }, () => step) }), 'There are 31 steps; at most 30 can be handed back.')
+  assert.equal(problem({ ...base, criteria: Array.from({ length: 31 }, () => ({ text: 'c', status: 'met' })) }), 'There are 31 criteria; at most 30 can be handed back.')
+  assert.equal(problem({ ...base, flags: Array.from({ length: 21 }, () => ({ kind: 'risk', text: 'f' })) }), 'There are 21 flags; at most 20 can be handed back.')
+  const hunks = Array.from({ length: 11 }, () => ({ file: '/a', startLine: 1, endLine: 1 }))
+  assert.equal(problem({ ...base, steps: [{ ...step, hunks }] }), 'Step 1: There are 11 hunks; at most 10 can be handed back.')
+  assert.equal(problem({ ...base, summary: 'x'.repeat(4001) }), 'summary is longer than 4,000 characters.')
+  assert.equal(problem({ ...base, criteria: [{ text: 'c', status: 'done' }] }), 'Criterion 1: status must be met, partial or not-addressed.')
+  assert.equal(problem({ ...base, flags: [{ kind: 'bug', text: 'f' }] }), 'Flag 1: kind must be risk, question or outOfScope.')
+  assert.equal(problem({ ...base, flags: [{ kind: 'risk', text: 'f', line: 2 }] }), 'Flag 1: a line needs a file.')
+  assert.equal(problem({ ...base, steps: [{ ...step, hunks: [{ file: '/a', startLine: 5, endLine: 2 }] }] }), 'Step 1: hunk 1: endLine comes before startLine.')
+  assert.equal(problem({ ...base, steps: [{ ...step, hunks: [{ file: '/a', startLine: 0, endLine: 2 }] }] }), 'Step 1: hunk 1: startLine must be a whole number from 1 up.')
+  assert.equal(problem({ ...base, steps: [{ ...step, hunks: [{ file: '/a', startLine: 1 }] }] }), 'Step 1: hunk 1: startLine and endLine are required.')
+})

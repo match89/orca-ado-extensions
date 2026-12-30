@@ -4,6 +4,7 @@ import type { RunWriteResult } from '../../src/shared/run'
 import type { Runs } from '../run/engine'
 import type { ReviewActions } from './actions'
 import type { Reviews } from './service'
+import type { Walkthroughs } from './walkthrough'
 
 export interface ReviewHandlerDeps {
   reviews: Reviews
@@ -12,9 +13,10 @@ export interface ReviewHandlerDeps {
   openTab: (input: ReviewKey & { title: string }) => Promise<{ opened: boolean; message?: string }>
   runs: Runs
   writeRunFile: (key: ReviewKey) => Promise<RunWriteResult>
+  walkthroughs: Walkthroughs
 }
 
-export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, checkout, openTab, runs, writeRunFile }: ReviewHandlerDeps): void {
+export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, checkout, openTab, runs, writeRunFile, walkthroughs }: ReviewHandlerDeps): void {
   orca.panels.handle('reviews.open', input => reviews.open(input))
   orca.panels.handle('reviews.diff', input => reviews.diff(input))
   orca.panels.handle('reviews.stats', input => reviews.stats(input))
@@ -32,4 +34,9 @@ export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, 
   orca.panels.handle('reviews.showRun', input => runs.show(input))
   orca.panels.handle('reviews.runInstall', input => runs.setInstall(input.install))
   orca.panels.handle('reviews.writeRunFile', input => writeRunFile(input))
+  orca.panels.handle('reviews.walkthrough', input => walkthroughs.state(input))
+  orca.panels.handle('reviews.walkthroughStart', input => walkthroughs.start(input))
+  orca.panels.handle('reviews.walkthroughUnderstood', input => walkthroughs.understood(input))
+  orca.panels.handle('reviews.walkthroughCancel', input => walkthroughs.cancel(input))
+  orca.panels.handle('reviews.walkthroughShow', input => walkthroughs.show(input))
 }

@@ -6,6 +6,7 @@ import {
   type Handback,
   type HandbackDraft,
   type HandbackResult,
+  type HandbackState,
   type HandbackTarget,
   type PrDraft,
   type PrPlace,
@@ -58,6 +59,8 @@ export interface HandbackDeps {
   links: Pick<LinkStore, 'siblings'>
   notify: (note: { title: string; body: string }) => Promise<unknown>
   log: (message: string) => void
+  /** Takes a walkthrough's hand-back once its agent is done; walkthroughs show in the pull request tab, not with drafts. */
+  walkthroughDone?: (record: HandbackRecord, state: HandbackState) => Promise<void>
 }
 
 export function registerHandbackHandlers(orca: OrcaWorkerApi, deps: HandbackDeps): void {
@@ -97,12 +100,16 @@ async function detect(orca: OrcaWorkerApi, deps: HandbackDeps, workspaceId: stri
       await deps.handbacks.update(record.id, { seen: state.hash })
       await deps.notify({ title: handbackReadyTitle(record.actionTitle), body: handbackReadyBody(record.output, placeOf(record.target)) })
     }
+    if (record.output === 'walkthrough') {
+      await deps.walkthroughDone?.(record, state)
+      continue
+    }
     orca.panels.post('actions.handbackChanged', record.target)
   }
 }
 
 async function listHandbacks(deps: HandbackDeps, target: HandbackTarget): Promise<Handback[]> {
-  const records = deps.handbacks.of(target)
+  const records = deps.handbacks.of(target).filter(record => record.output !== 'walkthrough')
   if (records.length === 0) return []
   const listed = new Map((await listWorkspaces(deps.call)).map(entry => [entry.id, entry]))
   await deps.handbacks.drop(records.filter(record => !listed.has(record.workspaceId)).map(record => record.id))
