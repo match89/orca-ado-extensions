@@ -78,6 +78,8 @@ export interface Runs {
   armChanged(current: ArmIdentity | null, taken?: ArmedBranch): void
   /** Starts the run waiting for a workspace on this branch, if any. */
   created(workspace: CreatedWorkspace): Promise<void>
+  /** Checkout created the pull request's workspace itself; a run waiting for it starts there. */
+  checkedOut(key: ReviewKey, workspace: Pick<WorkspaceEntry, 'id' | 'path'>): Promise<void>
   /** Picks up the Install checks of runs a previous worker started. */
   resume(): Promise<void>
   dispose(): void
@@ -361,6 +363,14 @@ export function createRuns(deps: RunsDeps): Runs {
         }
         unwait(id)
         const status = await startIn(id, entry.key, entry.install, target).catch((error: unknown) => refused(RUN.openFailed(messageOf(error))))
+        if (status.phase === 'idle') post(entry.key, status)
+      }),
+    checkedOut: (key, workspace) =>
+      serial(async () => {
+        const id = runId(key)
+        const entry = unwait(id)
+        if (!entry) return
+        const status = await startIn(id, entry.key, entry.install, workspace).catch((error: unknown) => refused(RUN.openFailed(messageOf(error))))
         if (status.phase === 'idle') post(entry.key, status)
       }),
     resume: () =>

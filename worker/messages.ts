@@ -610,7 +610,13 @@ export function noRepoWorkspace(repo: string): string {
   return `Open a local workspace of ${repo} first.`
 }
 
+export function walkthroughNoBranchWorkspace(branch: string, reason: string): string {
+  return `Couldn't create a workspace on ${branch}: ${reason.trim().replace(/[.\s]+$/, '')}. Check the branch out in Orca, then press Walk me through again.`
+}
+
 export const WALKTHROUGH_AFTER_CHECKOUT = 'Then press Walk me through again.'
+
+export const NOT_IN_ORCA_PROJECT = "the repository's workspace isn't in an Orca project"
 
 export const WALKTHROUGH_TITLE = 'Walkthrough'
 export const WALKTHROUGH_STARTING = 'The walkthrough is already starting.'

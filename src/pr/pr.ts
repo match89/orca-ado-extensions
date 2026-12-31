@@ -591,6 +591,8 @@ function startWalk(): void {
 
 /** Starts the pull request's Run as its Run button does, with the saved Install choice. */
 function runAfterWalk(current: State): void {
+  // A Run already waiting or going needs no second start; a waiting one starts in the workspace checkout made.
+  if (['waiting', 'installing', 'running'].includes(current.run.status.phase)) return
   runRequest(
     sending =>
       runWithSavedInstall({

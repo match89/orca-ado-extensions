@@ -261,4 +261,25 @@ test("a workspace Orca made on <branch>-2 counts as on the branch, so the next c
   assert.deepEqual([again.result.status, again.workspace?.id, again.created], ['opened', 'ws-new', undefined])
   assert.equal((await branchWorkspace(deps, KEY))?.id, 'ws-new')
   assert.equal(d.created.length, 1, 'no second workspace is created')
+
+  renamed.branch = `${SOURCE}-2/other`
+  assert.equal((await branchWorkspace(deps, KEY))?.id, undefined, 'switched to another branch, it no longer counts')
+})
+
+test('two checkouts of one pull request at once share a single create, and the walkthrough checkout never arms', async () => {
+  const web = workspace('web-app', { branch: 'feature/1204-search', projectId: 'proj-web' })
+  const fresh = workspace('ws-new', { branch: SOURCE, projectId: 'proj-web' })
+  const d = desk({ workspaces: [web], remotes: { [web.path]: [WEB] }, create: fresh })
+  const heard: string[] = []
+  const deps = { ...d.deps, checkedOut: async (_key: ReviewKey, made: WorkspaceEntry) => void heard.push(`${made.id} ${d.disarmed.length}`) }
+  const [one, two] = await Promise.all([checkoutPrAt(deps, KEY), checkoutPrAt(deps, KEY, { arm: false })])
+  assert.deepEqual([one.workspace?.id, two.workspace?.id, d.created.length], ['ws-new', 'ws-new', 1])
+  assert.deepEqual(heard, ['ws-new 0'], 'a waiting Run hears of the workspace before the arm is dropped')
+
+  const failing = desk({ workspaces: [web], remotes: { [web.path]: [WEB] }, create: new Error('denied') })
+  assert.deepEqual((await checkoutPrAt(failing.deps, KEY, { arm: false })).result, {
+    status: 'refused',
+    message: `Couldn't create a workspace on ${SOURCE}: denied. Check the branch out in Orca, then press Walk me through again.`
+  })
+  assert.deepEqual(failing.armed, [])
 })

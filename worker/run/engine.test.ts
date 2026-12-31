@@ -278,6 +278,17 @@ test('an armed checkout waits, then runs in the workspace Orca creates on the br
   assert.equal(of('terminal.create').length, 2, 'only once')
 })
 
+test('a waiting run starts in the workspace a later checkout created, before its arm is dropped', async () => {
+  const { runs, of, posts } = desk({ checkout: ARMED })
+  await runs.run({ ...KEY, install: false })
+  await runs.checkedOut({ ...KEY, prId: 999 }, { id: 'ws-9', path: '/repos/new' })
+  assert.deepEqual(of('terminal.create'), [], 'another pull request')
+  await runs.checkedOut(KEY, { id: 'ws-9', path: '/repos/new' })
+  runs.armChanged(null)
+  assert.deepEqual(of('terminal.create').map(each => each.workspaceId), ['ws-9', 'ws-9'])
+  assert.deepEqual(posts.map(post => post.status.phase), ['running'], 'no "wasn\'t created" message')
+})
+
 test('a waiting run gives up when the arm expires, moves on, or its workspace never comes', async () => {
   const dropped = desk({ checkout: ARMED })
   await dropped.runs.run({ ...KEY, install: true })

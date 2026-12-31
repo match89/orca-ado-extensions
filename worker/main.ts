@@ -92,7 +92,7 @@ import { createPublisher } from './wiki/publish'
 import { createReader } from './wiki/reader'
 import { createWikiService } from './wiki/service'
 import { createArm } from './workspace/arm'
-import type { HostCall } from './workspace/focused'
+import type { HostCall, WorkspaceEntry } from './workspace/focused'
 import { registerWorkspaceHandlers } from './workspace/handlers'
 import { createStartFiles } from './workspace/start-files'
 
@@ -465,7 +465,17 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerWorkHandlers(host, { boards, http, call })
   registerSprintHandlers(host, { http, orgs: () => connections.list(), call, swr })
   registerPrHandlers(host, { prs, actions: prActions, clipboard })
-  const checkoutDeps = { call, remotes, arm, creating, made: await createMadeWorkspaces(store), pullRequest: (input: ReviewKey) => reviews.pullRequest(input), log }
+  const checkoutDeps = {
+    call,
+    remotes,
+    arm,
+    creating,
+    made: await createMadeWorkspaces(store),
+    // A Run waiting for this pull request's branch starts in the workspace checkout created.
+    checkedOut: (key: ReviewKey, workspace: WorkspaceEntry) => runs.checkedOut(key, workspace),
+    pullRequest: (input: ReviewKey) => reviews.pullRequest(input),
+    log
+  }
   const runs = createRuns({
     call,
     store,
@@ -492,7 +502,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     review: key => reviews.open(key),
     fileDiff: input => reviews.diff(input),
     commits: key => reviews.commits(key),
-    checkout: key => checkoutPrAt(checkoutDeps, key),
+    checkout: key => checkoutPrAt(checkoutDeps, key, { arm: false }),
     post: change => orca.panels.post('reviews.walkthroughChanged', change),
     now: Date.now
   })
