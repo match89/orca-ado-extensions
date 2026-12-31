@@ -610,6 +610,18 @@ export function noRepoWorkspace(repo: string): string {
   return `Open a local workspace of ${repo} first.`
 }
 
+export function noLocalCopy(repo: string, project: string): string {
+  return `No local copy of ${repo} found. Clone it into a folder project in Orca that's linked to the Azure DevOps project ${project}, or open it in Orca as a project, then try again.`
+}
+
+export function openedClone(workspace: string, folder: string, source: string): string {
+  return `Opened ${workspace}. ${folder} is already on ${source}.`
+}
+
+export function checkedOutIn(source: string, folder: string, workspace: string, movedFrom?: string): string {
+  return `Checked out ${source} in ${folder}${movedFrom ? `, moved from ${movedFrom}` : ''}. Opened ${workspace}.`
+}
+
 export function walkthroughNoBranchWorkspace(branch: string, reason: string): string {
   return `Couldn't create a workspace on ${branch}: ${reason.trim().replace(/[.\s]+$/, '')}. Check the branch out in Orca, then press Walk me through again.`
 }

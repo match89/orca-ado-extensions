@@ -24,7 +24,8 @@ function writer(over: Partial<RunWriterDeps> = {}) {
     platform: 'darwin',
     log: () => {},
     chat: null,
-    branchWorkspace: async () => WORKSPACE,
+    branchWorkspace: async () => ({ workspace: WORKSPACE, root: WORKSPACE.path, repo: 'web-app', branch: 'feature/x' }),
+    home: '/Users/ada',
     ...over
   }
   return { deps, calls, agentNames }
@@ -77,4 +78,16 @@ test('without a workspace on the branch, with a bad agent or a refused launch, n
     }
   })
   assert.equal((await writeRunFile(denied.deps, KEY)).status, 'refused')
+})
+
+test('with the checkout in a folder of the workspace, the agent is told to write the run file there, and may reach it', async () => {
+  const work: WorkspaceEntry = { id: 'work', kind: 'folder', name: 'work', path: '/Users/ada/work', branch: null, hostId: null }
+  const root = '/Users/ada/work/web-app_pr-review'
+  const { deps, calls, agentNames } = writer({ defaultAgent: () => 'claude', branchWorkspace: async () => ({ workspace: work, root, repo: 'web-app', branch: 'feature/x' }) })
+  assert.deepEqual(await writeRunFile(deps, KEY), { status: 'sent', agent: 'claude', workspace: '~/work/web-app_pr-review' })
+  const launch = calls.find(call => call.method === 'agent.launch')?.params
+  assert.equal(launch.workspaceId, 'work')
+  assert.ok(launch.prompt.startsWith(runFilePrompt()))
+  for (const part of ['## Where to work', root, 'feature/x', 'Write .orca/run.md there']) assert.ok(launch.prompt.includes(part), part)
+  assert.equal(agentNames.commandFor({ agent: 'claude', workspaceId: 'work', command: 'claude' }), `claude --add-dir '${root}'`, 'the agent may reach the checkout')
 })

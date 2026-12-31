@@ -52,8 +52,8 @@ export function isLive(status: RunStatus): boolean {
 
 export interface RunView {
   plan: RunPlan
-  /** The workspace on the pull request's branch the plan was read from. */
-  workspace: { id: string; name: string } | null
+  /** The workspace on the pull request's branch the plan was read from; `folder` names the checkout in it the run uses, when it isn't the workspace itself. */
+  workspace: { id: string; name: string; folder?: string } | null
   status: RunStatus
   /** The remembered Install dependencies choice. */
   install: boolean

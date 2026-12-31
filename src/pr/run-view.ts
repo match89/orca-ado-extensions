@@ -97,7 +97,7 @@ function planPart(model: RunModel): HTMLElement[] {
   if (model.failure) return [el('p', 'muted small', model.failure)]
   if (!model.view) return [el('p', 'muted small', 'Reading how this pull request runs…')]
   const { plan, workspace } = model.view
-  const parts: HTMLElement[] = [el('p', 'muted small', workspace ? `${sourceLabel(plan)} · ${workspace.name}` : sourceLabel(plan))]
+  const parts: HTMLElement[] = [el('p', 'muted small', workspace ? `${sourceLabel(plan)} · ${workspace.folder ?? workspace.name}` : sourceLabel(plan))]
   for (const problem of plan.problems) {
     parts.push(el('p', 'write-result danger small', problem.line ? `Line ${problem.line}: ${problem.message}` : problem.message))
   }

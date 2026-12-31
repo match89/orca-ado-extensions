@@ -26,6 +26,7 @@ import { launchSetupAgent, promptTooLong, setupAgentPrompt, type SetupAgentDeps 
 import { validAgent } from '../workspace/command'
 import { listWorkspaces } from '../workspace/focused'
 import type { CheckedOut } from './checkout'
+import { placeDirs, placeName, placeSection, type BranchPlace } from './pr-place'
 import { readWalkItems, WORK_ITEMS_FILE, workItemsMarkdown } from './walkthrough-items'
 import { sameKey, statusOf, walkthroughState, type WalkthroughStore } from './walkthrough-store'
 
@@ -43,7 +44,9 @@ export interface WalkthroughDeps extends SetupAgentDeps {
   fileDiff: (input: ReviewKey & { path: string }) => Promise<FileDiff>
   commits: (key: ReviewKey) => Promise<PrCommits>
   /** Checks the pull request out: a local workspace on its source branch, created when there is none. */
-  checkout: (key: ReviewKey) => Promise<Pick<CheckedOut, 'result' | 'workspace' | 'created'>>
+  checkout: (key: ReviewKey) => Promise<Pick<CheckedOut, 'result' | 'workspace' | 'root' | 'created'>>
+  /** The home folder, shown as `~` in folder names. */
+  home: string
   post: (change: WalkthroughChange) => void
   now: () => number
 }
@@ -153,13 +156,18 @@ async function start(deps: WalkthroughDeps, key: ReviewKey, changed: (key: Revie
   if (!validAgent(cli)) return refused(BAD_AGENT)
   // Each run gets its own folder, so a cancelled agent's late file can't pass for the new one.
   const contextDir = contextDirOf(WALKTHROUGH_ACTION, `pr-${pr.prId}-${deps.now().toString(36)}`)
-  const prompt = setupAgentPrompt(deps, { cli, name: null }, walkthroughPrompt(pr, contextDir))
-  if (promptTooLong(deps, prompt)) return refused(ACTION_PROMPT_TOO_LONG)
+  const asked = setupAgentPrompt(deps, { cli, name: null }, walkthroughPrompt(pr, contextDir))
+  if (promptTooLong(deps, asked)) return refused(ACTION_PROMPT_TOO_LONG)
   const checkout = await deps.checkout(key)
   // Armed, the branch waits for a workspace the user creates in Orca; the walkthrough doesn't wait with it.
   if (checkout.result.status === 'armed') return refused(`${checkout.result.message} ${WALKTHROUGH_AFTER_CHECKOUT}`)
   const workspace = checkout.workspace
   if (checkout.result.status === 'refused' || !workspace) return refused(checkout.result.message)
+  // The context files stay in the workspace the agent opens in; the code may be a checkout inside it.
+  const place: BranchPlace = { workspace, root: checkout.root ?? workspace.path, repo: pr.repoName, branch: pr.source }
+  const where = placeSection(place, 'Read the code there. Keep the context files where they are.')
+  const prompt = where ? `${asked}\n\n${where}` : asked
+  if (promptTooLong(deps, prompt)) return refused(ACTION_PROMPT_TOO_LONG)
 
   const review = await deps.review(key)
   const diff = await diffOf(deps, key, review)
@@ -176,7 +184,7 @@ async function start(deps: WalkthroughDeps, key: ReviewKey, changed: (key: Revie
     return refused(contextNotWritten(messageOf(error)))
   }
 
-  const launched = await launchSetupAgent(deps, workspace, { cli, name: null }, prompt)
+  const launched = await launchSetupAgent(deps, workspace, { cli, name: null }, prompt, placeDirs(place))
   if ('status' in launched) return refused(launched.message)
   const target: PrTarget = { kind: 'pullRequest', org: key.org, projectId: key.projectId, repoId: key.repoId, prId: key.prId }
   const older = walkthroughRecords(deps, key)
@@ -191,15 +199,16 @@ async function start(deps: WalkthroughDeps, key: ReviewKey, changed: (key: Revie
     contextDir,
     startedAt: deps.now()
   })
+  const shown = placeName(place, deps.home)
   await deps.store.started(key, {
     agent: cli,
     workspaceId: workspace.id,
-    workspaceName: workspace.name,
+    workspaceName: shown,
     madeAt: raw.lastMergeSourceCommit?.commitId?.toLowerCase() ?? null,
     startedAt: deps.now()
   })
   changed(key)
-  return { status: 'sent', agent: cli, workspace: workspace.name, ...(checkout.created ? { created: true as const } : {}), ...(launched.chat ? { chat: true as const } : {}) }
+  return { status: 'sent', agent: cli, workspace: shown, ...(checkout.created ? { created: true as const } : {}), ...(launched.chat ? { chat: true as const } : {}) }
 }
 
 /** What the agent is asked; the context files hold the pull request and its work items. */

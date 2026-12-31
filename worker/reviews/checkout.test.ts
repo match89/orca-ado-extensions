@@ -1,11 +1,15 @@
 import { assert, test } from 'orca/testing'
 import type { ReviewKey } from '../../src/shared/reviews'
 import type { RawPullRequest } from '../ado/pullrequests'
-import { fixture, ORG, PROJECT, REPO } from '../boards/fake-ado'
+import { BOARDS, fixture, ORG, PROJECT, REPO } from '../boards/fake-ado'
 import type { ArmedBranch } from '../workspace/arm'
 import type { HostCall, WorkspaceEntry } from '../workspace/focused'
 import type { AdoRemote } from '../workspace/remotes'
+import path from 'node:path'
+import type { Link } from '../../src/shared/links'
+import type { GitRun } from '../actions/folder-worktree'
 import { memoryStore } from '../test-support'
+import type { PlaceDeps } from './pr-place'
 import { branchWorkspace, checkoutPr, checkoutPrAt, createMadeWorkspaces, type CheckoutDeps } from './checkout'
 
 const KEY: ReviewKey = { org: ORG, projectId: PROJECT, repoId: REPO, prId: 4110 }
@@ -15,7 +19,8 @@ const WEB: AdoRemote = { remote: 'origin', org: 'contoso', project: 'Fabrikam We
 const API: AdoRemote = { ...WEB, repo: 'api' }
 const CLOSED = 'This pull request is no longer active.'
 const FORK = "This pull request comes from a fork. Check it out from the fork's repository instead."
-const NO_WORKSPACE = 'Open a local workspace of web-app first.'
+const NO_WORKSPACE =
+  "No local copy of web-app found. Clone it into a folder project in Orca that's linked to the Azure DevOps project Fabrikam Web, or open it in Orca as a project, then try again."
 const FOLDER_ONLY =
   "This repository is open in Orca only as a folder, which can't create worktrees. Open it as a git project in Orca, then press Check out in Orca again."
 const ANY_PROJECT = 'Create it before any other new workspace: the next one, in any project, gets this branch.'
@@ -40,9 +45,56 @@ interface Desk {
   openFails?: Error
   /** What `workspace.create` does: adds this workspace to the list, or throws. */
   create?: WorkspaceEntry | Error | 'unlisted'
+  /** Git checkouts on disk, by folder, with their branch; set, git is there. */
+  disk?: Record<string, DiskEntry>
+  /** The folder projects linked to the pull request's Azure DevOps project. */
+  linked?: string[]
 }
 
-function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails, create }: Desk) {
+interface DiskEntry { branch: string; remotes?: AdoRemote[]; worktreeOf?: string }
+
+/** A stand-in for the disk and git: folders, checkouts with their branch, and their worktrees. */
+function fakeDisk(disk: Record<string, DiskEntry>) {
+  const dirs = new Set<string>(['/'])
+  const addDir = (folder: string) => {
+    for (let at = folder; at !== '/' && !dirs.has(at); at = path.dirname(at)) dirs.add(at)
+  }
+  for (const folder of Object.keys(disk)) addDir(folder)
+  const stat = (dir: boolean) => ({ isDirectory: () => dir, isFile: () => !dir, uid: 0 })
+  const gitCalls: string[] = []
+  const fs = {
+    lstat: async (at: string) => {
+      if (dirs.has(at)) return stat(true)
+      if (path.basename(at) === '.git' && disk[path.dirname(at)]) return stat(!disk[path.dirname(at)].worktreeOf)
+      throw Object.assign(new Error(`ENOENT ${at}`), { code: 'ENOENT' })
+    },
+    readdir: async (at: string) => [...dirs].filter(dir => dir !== '/' && path.dirname(dir) === at).map(dir => ({ name: path.basename(dir), isDirectory: () => true })),
+    realpath: async (at: string) => at,
+    mkdir: async (at: string) => void addDir(at)
+  } as unknown as PlaceDeps['fs'] & PlaceDeps['folders']['fs']
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+  const git: GitRun = async (folder, args) => {
+    gitCalls.push(`${folder}: ${args.join(' ')}`)
+    if (args[0] === 'branch') return disk[folder] ? ok(`${disk[folder].branch}\n`) : { code: 128, stdout: '', stderr: 'not a git repository' }
+    if (args[0] === 'worktree' && args[1] === 'list') {
+      const repo = disk[folder]?.worktreeOf ?? folder
+      const all = Object.entries(disk).filter(([at, entry]) => (entry.worktreeOf ?? at) === repo)
+      return ok(all.map(([at, entry]) => `worktree ${at}\nHEAD 0000\nbranch refs/heads/${entry.branch}\n`).join('\n'))
+    }
+    if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return disk[folder] ? ok(folder) : { code: 128, stdout: '', stderr: 'not a git repository' }
+    if (args[0] === 'rev-parse') return { code: 1, stdout: '', stderr: '' }
+    if (args[0] === 'worktree' && args[1] === 'add') {
+      const at = args.indexOf('-b')
+      disk[args[at + 2]] = { branch: args[at + 1], worktreeOf: disk[folder]?.worktreeOf ?? folder, remotes: disk[folder]?.remotes }
+      addDir(args[at + 2])
+      return ok()
+    }
+    return ok()
+  }
+  return { fs, git, gitCalls }
+}
+
+function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails, create, disk, linked = [] }: Desk) {
   const steps: string[] = []
   const opened: unknown[] = []
   const read: string[] = []
@@ -69,6 +121,8 @@ function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails, c
     opened.push(params)
     return { opened: true }
   }
+  const fake = fakeDisk(disk ?? {})
+  const link: Link = { org: ORG, ...BOARDS }
   const deps: CheckoutDeps = {
     call,
     remotes: async path => {
@@ -77,6 +131,12 @@ function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails, c
       if (known instanceof Error) throw known
       return known
     },
+    remoteSets: async folder => ({ ado: disk?.[folder]?.remotes ?? [], other: null }),
+    projects: { linkOf: async () => (linked.length > 0 ? link : null), foldersOf: async () => linked },
+    folders: { fs: fake.fs, uid: 0, topLevel: async folder => folder, hasHead: async () => true, remotes: async folder => disk?.[folder]?.remotes ?? [] },
+    home: '/Users/ada',
+    git: disk ? fake.git : null,
+    fs: fake.fs,
     arm: {
       arm: value => {
         armed.push(value)
@@ -97,7 +157,7 @@ function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails, c
     },
     log: message => void logs.push(message)
   }
-  return { deps, steps, opened, read, armed, logs, created, disarmed, held, holding: () => holding }
+  return { deps, steps, opened, read, armed, logs, created, disarmed, held, holding: () => holding, gitCalls: fake.gitCalls, disk }
 }
 
 test('checkout opens a workspace that is already on the source branch', async () => {
@@ -227,7 +287,7 @@ test('checkout creates and opens a workspace on the source branch in the reposit
   const fresh = workspace('ws-new', { name: SOURCE, branch: SOURCE, projectId: 'proj-web' })
   const d = desk({ workspaces: [web], focused: web, remotes: { [web.path]: [WEB] }, create: fresh })
   const out = await checkoutPrAt(d.deps, KEY)
-  assert.deepEqual(out, { result: { status: 'opened', message: `Created a workspace on ${SOURCE} and opened it.` }, workspace: fresh, created: true })
+  assert.deepEqual(out, { result: { status: 'opened', message: `Created a workspace on ${SOURCE} and opened it.` }, workspace: fresh, root: fresh.path, created: true })
   assert.deepEqual(d.created, [{ params: { projectId: 'proj-web', name: SOURCE, baseBranch: `origin/${SOURCE}`, open: true }, held: true }], 'the arm hook is held off the create')
   assert.deepEqual([d.held, d.holding()], [[SOURCE], 0])
   assert.deepEqual([d.armed, d.opened], [[], []])
@@ -259,11 +319,11 @@ test("a workspace Orca made on <branch>-2 counts as on the branch, so the next c
   assert.equal((await checkoutPrAt(deps, KEY)).created, true)
   const again = await checkoutPrAt(deps, KEY)
   assert.deepEqual([again.result.status, again.workspace?.id, again.created], ['opened', 'ws-new', undefined])
-  assert.equal((await branchWorkspace(deps, KEY))?.id, 'ws-new')
+  assert.equal((await branchWorkspace(deps, KEY))?.workspace.id, 'ws-new')
   assert.equal(d.created.length, 1, 'no second workspace is created')
 
   renamed.branch = `${SOURCE}-2/other`
-  assert.equal((await branchWorkspace(deps, KEY))?.id, undefined, 'switched to another branch, it no longer counts')
+  assert.equal((await branchWorkspace(deps, KEY))?.workspace.id, undefined, 'switched to another branch, it no longer counts')
 })
 
 test('two checkouts of one pull request at once share a single create, and the walkthrough checkout never arms', async () => {
@@ -282,4 +342,79 @@ test('two checkouts of one pull request at once share a single create, and the w
     message: `Couldn't create a workspace on ${SOURCE}: denied. Check the branch out in Orca, then press Walk me through again.`
   })
   assert.deepEqual(failing.armed, [])
+})
+
+const WORK = '/Users/ada/work'
+const HOST = workspace('work', { kind: 'folder', path: WORK, branch: null })
+
+test('a clone already on the source branch in a linked folder project opens that folder, with the clone as the root', async () => {
+  const clone = `${WORK}/web-app_pr-review`
+  const d = desk({
+    workspaces: [HOST],
+    linked: [WORK],
+    disk: {
+      [`${WORK}/web-app`]: { branch: 'main', remotes: [WEB] },
+      [clone]: { branch: SOURCE, remotes: [WEB] },
+      [`${WORK}/api`]: { branch: SOURCE, remotes: [API] }
+    }
+  })
+  const out = await checkoutPrAt(d.deps, KEY)
+  assert.deepEqual(out.result, { status: 'opened', message: `Opened work. ~/work/web-app_pr-review is already on ${SOURCE}.` })
+  assert.deepEqual([out.workspace?.id, out.root, out.created], ['work', clone, undefined])
+  assert.deepEqual(d.opened, [{ workspaceId: 'work' }])
+  assert.ok(!d.gitCalls.some(call => call.includes('worktree add')), 'nothing is created')
+  assert.ok(!d.gitCalls.some(call => call.startsWith(`${WORK}/api:`)), "another repository's clone isn't asked for its branch")
+  const place = await branchWorkspace(d.deps, KEY)
+  assert.deepEqual([place?.workspace.id, place?.root, place?.branch], ['work', clone, SOURCE])
+})
+
+test('with no checkout on the branch, a linked clone gets a worktree in the folder project, fetched from its remote', async () => {
+  const main = `${WORK}/web-app`
+  const d = desk({ workspaces: [HOST], linked: [WORK], disk: { [main]: { branch: 'main', remotes: [WEB] } } })
+  const out = await checkoutPrAt(d.deps, KEY, { arm: false })
+  const made = `${WORK}/web-app-worktrees/hotfix-1211-login-redirect`
+  assert.deepEqual(out.result, { status: 'opened', message: `Checked out ${SOURCE} in ~/work/web-app-worktrees/hotfix-1211-login-redirect. Opened work.` })
+  assert.deepEqual([out.workspace?.id, out.root, out.worktree?.made], ['work', made, true])
+  assert.ok(d.gitCalls.includes(`${main}: fetch origin ${SOURCE}`), d.gitCalls.join('\n'))
+  assert.ok(d.gitCalls.includes(`${main}: worktree add --track -b ${SOURCE} ${made} origin/${SOURCE}`), d.gitCalls.join('\n'))
+  assert.deepEqual([d.held, d.holding(), d.armed, d.created], [[SOURCE], 0, [], []])
+
+  const place = await branchWorkspace(d.deps, KEY)
+  assert.deepEqual([place?.workspace.id, place?.root], ['work', made], 'Run finds the worktree without making another')
+  const again = await checkoutPrAt(d.deps, KEY)
+  assert.deepEqual([again.result.message, again.root], [`Opened work. ~/work/web-app-worktrees/hotfix-1211-login-redirect is already on ${SOURCE}.`, made])
+  assert.equal(d.gitCalls.filter(call => call.includes('worktree add')).length, 1)
+})
+
+test('with no clone in the linked folders, or no linked folder, checkout says how to get a local copy', async () => {
+  const unlinked = desk({ workspaces: [HOST], disk: { [`${WORK}/web-app`]: { branch: 'main', remotes: [WEB] } } })
+  assert.deepEqual(await checkoutPr(unlinked.deps, KEY), { status: 'refused', message: NO_WORKSPACE })
+  const empty = desk({ workspaces: [HOST], linked: [WORK], disk: { [`${WORK}/api`]: { branch: SOURCE, remotes: [API] } } })
+  assert.deepEqual(await checkoutPr(empty.deps, KEY), { status: 'refused', message: NO_WORKSPACE })
+  assert.deepEqual([empty.opened, empty.armed], [[], []])
+})
+
+test('worktrees of a bare repository, deeper in a linked folder, are found on the source branch too', async () => {
+  const bare = `${WORK}/web-app.git`
+  const deep = `${WORK}/web-app-worktrees/hotfix-1211-login-redirect`
+  const d = desk({
+    workspaces: [HOST],
+    linked: [WORK],
+    disk: {
+      [`${WORK}/web-app-dev`]: { branch: 'main', remotes: [WEB], worktreeOf: bare },
+      [deep]: { branch: SOURCE, remotes: [WEB], worktreeOf: bare }
+    }
+  })
+  const place = await branchWorkspace(d.deps, KEY)
+  assert.deepEqual([place?.workspace.id, place?.root], ['work', deep])
+  assert.ok(!d.gitCalls.some(call => call.includes('worktree add')))
+})
+
+test("a worktree of the linked clone on the source branch outside the linked folders is used in place, so Run's view finds it too", async () => {
+  const outside = '/Volumes/ext/hotfix'
+  const d = desk({ workspaces: [HOST], linked: [WORK], disk: { [`${WORK}/web-app`]: { branch: 'main', remotes: [WEB] }, [outside]: { branch: SOURCE, remotes: [WEB], worktreeOf: `${WORK}/web-app` } } })
+  const out = await checkoutPrAt(d.deps, KEY)
+  assert.deepEqual([out.result.status, out.workspace?.id, out.root], ['opened', 'work', outside])
+  assert.equal((await branchWorkspace(d.deps, KEY))?.root, outside)
+  assert.ok(!d.gitCalls.some(call => / worktree (add|move) /.test(` ${call.split(': ')[1]} `)), d.gitCalls.join('\n'))
 })

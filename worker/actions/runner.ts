@@ -17,7 +17,7 @@ import { readCatalog, trustScope, type ActionFs, type ActionTrust, type LoadedAc
 import { contextDirOf, contextFileNames, writeContext } from './context'
 import { agentsFound, choicesToKeep, effectiveOf, fileValues, inputVariables, missingInputs, rememberedOf, type ActionChoiceStore, type Effective } from './customize'
 import { render, workspacesOf, type ActionDef, type AgentCli, type Variables } from './definition'
-import { ensureWorktree } from './folder-worktree'
+import { ensureWorktree, worktreeSection } from './folder-worktree'
 import type { ModelCatalog } from './model-catalog'
 import { clearOutput, type HandbackFs, type Handbacks } from './handback'
 import { multiRepoContract, outputContract } from './output'
@@ -286,15 +286,6 @@ async function runAction(deps: ActionDeps, { target, key, hash, trust, custom }:
     ? { worktree: { branch: worktree.branch, folder: shownPath(worktree.path, deps.home), ...(worktree.movedFrom ? { movedFrom: shownPath(worktree.movedFrom, deps.home) } : {}) } }
     : {}
   return { status: 'sent', agent: cli, workspace: refOf(workspace), ...inWorktree, ...asChat }
-}
-
-function worktreeSection({ repo, branch, path: folder }: { repo: string; branch: string; path: string }): string {
-  const shown = (text: string) => text.replace(/[\u0000-\u001f\u007f`]/g, "'")
-  return [
-    '## Where to work',
-    `The code is in a git worktree of ${shown(repo)} at \`${shown(folder)}\`, on branch \`${shown(branch)}\`. It is not this folder.`,
-    'Read, change, build, commit and push there. Keep the context files of this action where they are.'
-  ].join('\n\n')
 }
 
 async function findAction(deps: ActionDeps, subject: Subject, key: string): Promise<LoadedAction | null> {

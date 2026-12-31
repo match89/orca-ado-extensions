@@ -65,7 +65,7 @@ function memoryStore(data: Record<string, unknown> = {}): StorePort & { data: Re
 
 interface Desk {
   files?: Record<string, string>
-  checkout?: { result: CheckoutResult; workspace?: WorkspaceEntry; armed?: typeof ARMED.armed }
+  checkout?: { result: CheckoutResult; workspace?: WorkspaceEntry; root?: string; armed?: typeof ARMED.armed }
   store?: ReturnType<typeof memoryStore>
   shell?: string
 }
@@ -78,6 +78,7 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
   const posts: RunChange[] = []
   const disarmed: unknown[] = []
   let listed: WorkspaceEntry | null | undefined
+  const roots: string[] = []
   const time = fakeClock()
   const deps: RunsDeps = {
     call: async (method, params: any) => {
@@ -99,15 +100,22 @@ function desk({ files = { '.orca/run.md': RUN_MD }, checkout = { result: OPENED,
     store,
     checkout: async () => checkout,
     disarm: only => disarmed.push(only),
-    branchWorkspace: async () => (listed !== undefined ? listed : checkout.workspace ?? null),
-    files: () => repo(files),
+    branchWorkspace: async () => {
+      const workspace = listed !== undefined ? listed : (checkout.workspace ?? null)
+      return workspace && { workspace, root: workspace === checkout.workspace ? (checkout.root ?? workspace.path) : workspace.path }
+    },
+    home: '/Users/ada',
+    files: root => {
+      roots.push(root)
+      return repo(files)
+    },
     shell: { platform: 'darwin', shell },
     clock: time.clock,
     post: change => posts.push(change),
     log: () => {}
   }
   const of = (method: string) => calls.filter(call => call.method === method).map(call => call.params)
-  return { deps, runs: createRuns(deps), store, time, posts, open, of, disarmed, setLines: (value: string[]) => (lines = value), list: (entry: WorkspaceEntry | null) => (listed = entry) }
+  return { deps, runs: createRuns(deps), store, time, posts, open, of, disarmed, roots, setLines: (value: string[]) => (lines = value), list: (entry: WorkspaceEntry | null) => (listed = entry) }
 }
 
 test('commands quote the folder, chain the installs and end in an exit marker', () => {
@@ -347,4 +355,26 @@ test('Cancel while waiting disarms the checkout, and a refusal in the new worksp
   broken.list(NEW_ENTRY)
   await broken.runs.created(NEW_WORKSPACE)
   assert.deepEqual(broken.posts.map(post => post.status.message), ['Fix the problems in .orca/run.md first.'])
+})
+
+test('a run in a checkout inside a folder workspace reads the plan there, cds into it, and runs once per checkout', async () => {
+  const work: WorkspaceEntry = { id: 'work', kind: 'folder', name: 'work', path: '/Users/ada/work', branch: null, hostId: null }
+  const clone = '/Users/ada/work/web-app_pr-review'
+  const { runs, of, roots } = desk({ checkout: { result: OPENED, workspace: work, root: clone } })
+  const view = await runs.view(KEY)
+  assert.deepEqual(view.workspace, { id: 'work', name: 'work', folder: '~/work/web-app_pr-review' })
+  assert.deepEqual(roots, [clone])
+  assert.equal((await runs.run({ ...KEY, install: false })).phase, 'running')
+  assert.deepEqual(roots, [clone, clone], 'the plan is read from the checkout, not the folder')
+  assert.deepEqual(of('terminal.create'), [
+    { workspaceId: 'work', title: 'Api · PR 4110', command: `cd '${clone}/api' && (\nmvn spring-boot:run\n)` },
+    { workspaceId: 'work', title: 'Web · PR 4110', command: `cd '${clone}/web' && (\nnpm start\n)` }
+  ])
+
+  const shared = desk({ checkout: { result: OPENED, workspace: work, root: clone } })
+  assert.equal((await shared.runs.run({ ...KEY, install: false })).phase, 'running')
+  shared.deps.checkout = async () => ({ result: OPENED, workspace: work, root: '/Users/ada/work/web-app-worktrees/feature-y' })
+  assert.equal((await shared.runs.run({ ...OTHER, install: false })).phase, 'running', 'another checkout in the same folder workspace runs too')
+  shared.deps.checkout = async () => ({ result: OPENED, workspace: work, root: clone })
+  assert.equal((await shared.runs.run({ ...KEY, prId: 4112, install: false })).message, 'Pull Request 4110 is running in this workspace. Stop it first.')
 })

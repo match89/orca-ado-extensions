@@ -2,13 +2,14 @@ import path from 'node:path'
 import type { Link } from '../../src/shared/links'
 import type { StartRefused } from '../../src/shared/work'
 import type { Links } from '../links/links'
-import { CHECKOUT_GONE } from '../messages'
+import { CHECKOUT_GONE, noRepoWorkspace, noTabHome } from '../messages'
 import type { FolderDeps } from '../workspace/clone'
 import { checkoutsIn } from '../workspace/folder-checkouts'
 import { isLocalWorkspace, listWorkspaces, type HostCall, type WorkspaceEntry } from '../workspace/focused'
 import { refuse } from '../workspace/launch'
 import { sameRepo, type AdoRepo, type RemoteSets } from '../workspace/remotes'
 import { localRepos, type LocalRepo } from '../workspace/repo-candidates'
+import type { RepoWorkspace } from '../workspace/repo-workspaces'
 import { checkoutFolder } from '../workspace/start-siblings'
 import { PROJECT_ACTIONS_FOLDER } from './catalog'
 import type { GitRun } from './folder-worktree'
@@ -24,6 +25,12 @@ export interface LinkedDeps {
   /** Runs git, for the worktrees agents work in; null when git wasn't found. */
   git: GitRun | null
 }
+
+/**
+ * Where a plain git worktree of the repository goes: made from `clone`, in `parent`, with the agent's tab
+ * in `host`; `remote` is the clone's remote of the repository.
+ */
+export interface FolderSpot { host: WorkspaceEntry; clone: string; parent: string; repo: string; remote: string }
 
 /** A repository that is only a clone in a linked project folder, not in Orca yet. */
 export interface LinkedClone { repo: LocalRepo; link: Link; remote: string }
@@ -104,4 +111,21 @@ export async function tabHome(
 function isInside(folder: string, inner: string): boolean {
   const relative = path.relative(folder.normalize('NFC').toLowerCase(), inner.normalize('NFC').toLowerCase())
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
+/** The checkout a worktree is made from, and the Orca workspace the agent's tab opens in. */
+export async function folderSpot(
+  deps: Pick<LinkedDeps, 'call' | 'projects' | 'folders' | 'home'>,
+  target: { org: string; project: string; repo: string },
+  home: RepoWorkspace | null,
+  clone: LinkedClone | null
+): Promise<FolderSpot | StartRefused> {
+  const checkout = home ? { path: home.workspace.path, remote: home.remote.remote } : clone ? { path: await cloneFolder(deps, clone), remote: clone.remote } : null
+  if (!checkout) return refuse(noRepoWorkspace(target.repo), 'warning')
+  if (typeof checkout.path !== 'string') return checkout.path
+  const host = await tabHome(deps, { org: target.org, project: target.project, checkout: checkout.path }, home?.workspace ?? null)
+  if (!host) return refuse(noTabHome(target.repo), 'warning')
+  // Inside a project folder, so Orca's explorer shows it; never inside another checkout.
+  const parent = host.kind === 'folder' ? host.path : path.dirname(checkout.path)
+  return { host, clone: checkout.path, parent, repo: target.repo, remote: checkout.remote }
 }

@@ -19,7 +19,6 @@ import {
   NO_ITEM_WORKSPACE,
   NO_PROJECT,
   noRepoWorkspace,
-  noTabHome,
   prNoWorkspace,
   RELEASE_NO_REPO,
   RELEASE_NOT_A_BRANCH,
@@ -47,7 +46,7 @@ import { globMatches, type ActionDef, type FailedTestSource, type PrWhen, type R
 import { MAX_DIFF_CONTEXT_BYTES, MAX_LINKED_ITEMS, MAX_RELATED_ITEMS, prContextFiles, type FileDiffText, type RelatedPr } from './pr-context'
 import { FAILED_LOG_TAIL_LINES, failuresMarkdown, fitLogs, logsMarkdown, MAX_FAILED_LOGS, runContextFiles, runMarkdown, type FailedLog } from './run-context'
 import { worktreeSubPath } from './folder-worktree'
-import { actionsHome, cloneFolder, linkedClone, tabHome, type LinkedClone, type LinkedDeps } from './linked-clone'
+import { actionsHome, folderSpot, linkedClone, type FolderSpot, type LinkedDeps } from './linked-clone'
 import { collectScreenshots, releaseMarkdown, releaseTitle, testsMarkdown } from './test-context'
 
 /** Where pull request and run data comes from; main wires these to the review and run services. */
@@ -85,7 +84,7 @@ export interface CreatePlan { projectId: string | null; name: string; baseBranch
  * Work on `name` in a plain git worktree of `clone` made in `parent` (from `baseBranch` when the
  * branch is new), with the agent in a new tab of `host`. Nothing is added to Orca.
  */
-export interface FolderPlan { host: WorkspaceEntry; clone: string; parent: string; repo: string; name: string; baseBranch: string; fresh?: boolean }
+export interface FolderPlan extends Omit<FolderSpot, 'remote'> { name: string; baseBranch: string; fresh?: boolean }
 
 export type Where = { workspace: WorkspaceEntry } | { create: CreatePlan } | { folder: FolderPlan } | StartRefused
 
@@ -600,23 +599,6 @@ async function builtBranch(deps: SubjectDeps, org: string, projectId: string, ru
 }
 
 /** The repository's local workspaces, worktrees and the focused one first. */
-/** The checkout a worktree is made from, and the Orca workspace the agent's tab opens in. */
-async function folderSpot(
-  deps: SubjectDeps,
-  target: { org: string; project: string; repo: string },
-  home: RepoWorkspace | null,
-  clone: LinkedClone | null
-): Promise<Omit<FolderPlan, 'name' | 'baseBranch' | 'fresh'> & { remote: string } | StartRefused> {
-  const checkout = home ? { path: home.workspace.path, remote: home.remote.remote } : clone ? { path: await cloneFolder(deps, clone), remote: clone.remote } : null
-  if (!checkout) return refuse(noRepoWorkspace(target.repo), 'warning')
-  if (typeof checkout.path !== 'string') return checkout.path
-  const host = await tabHome(deps, { org: target.org, project: target.project, checkout: checkout.path }, home?.workspace ?? null)
-  if (!host) return refuse(noTabHome(target.repo), 'warning')
-  // Inside a project folder, so Orca's explorer shows it; never inside another checkout.
-  const parent = host.kind === 'folder' ? host.path : path.dirname(checkout.path)
-  return { host, clone: checkout.path, parent, repo: target.repo, remote: checkout.remote }
-}
-
 async function repoWorkspaces(
   deps: SubjectDeps,
   target: { org: string; project: string; repo: string }

@@ -3,10 +3,12 @@ import type { ReviewKey } from '../../src/shared/reviews'
 import { messageOf } from '../../src/shared/messages'
 import { BAD_AGENT, RUN } from '../messages'
 import { launchSetupAgent, setupAgentOf, setupAgentPrompt, type SetupAgentDeps } from '../setup/agent-launch'
-import type { WorkspaceEntry } from '../workspace/focused'
+import { placeDirs, placeName, placeSection, type BranchPlace } from '../reviews/pr-place'
 
 export interface RunWriterDeps extends SetupAgentDeps {
-  branchWorkspace: (key: ReviewKey) => Promise<WorkspaceEntry | null>
+  branchWorkspace: (key: ReviewKey) => Promise<BranchPlace | null>
+  /** The home folder, shown as `~` in folder names. */
+  home: string
 }
 
 export const RUN_FILE_EXAMPLE = [
@@ -53,15 +55,15 @@ Rules:
 - When you aren't sure which command or profile is right, pick the likeliest and say why in a note.`
 }
 
-/** Asks the setup agent, in the workspace on the pull request's branch, to write `.orca/run.md`. */
+/** Asks the setup agent, in the workspace on the pull request's branch, to write `.orca/run.md` in the checkout on it. */
 export async function writeRunFile(deps: RunWriterDeps, key: ReviewKey): Promise<RunWriteResult> {
-  const workspace = await deps.branchWorkspace(key)
-  if (!workspace) return { status: 'refused', message: RUN.writerNoWorkspace }
+  const place = await deps.branchWorkspace(key)
+  if (!place) return { status: 'refused', message: RUN.writerNoWorkspace }
   const agent = setupAgentOf(deps)
   if (!agent) return { status: 'refused', message: BAD_AGENT }
-  const launched = await launchSetupAgent(deps, workspace, agent, setupAgentPrompt(deps, agent, runFilePrompt())).catch(
-    (error: unknown) => ({ status: 'refused' as const, message: messageOf(error) })
-  )
+  const where = placeSection(place, `Write ${RUN_FILE} there, at the root of that checkout, not in this folder.`)
+  const prompt = setupAgentPrompt(deps, agent, where ? `${runFilePrompt()}\n\n${where}` : runFilePrompt())
+  const launched = await launchSetupAgent(deps, place.workspace, agent, prompt, placeDirs(place)).catch((error: unknown) => ({ status: 'refused' as const, message: messageOf(error) }))
   if ('status' in launched) return { status: 'refused', message: launched.message }
-  return { status: 'sent', agent: agent.cli, workspace: workspace.name, ...(launched.chat ? { chat: true as const } : {}) }
+  return { status: 'sent', agent: agent.cli, workspace: placeName(place, deps.home), ...(launched.chat ? { chat: true as const } : {}) }
 }

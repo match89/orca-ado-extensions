@@ -48,12 +48,15 @@ export async function launchSetupAgent(
   deps: SetupAgentDeps,
   workspace: { id: string; path: string },
   agent: SetupAgent,
-  prompt: string
+  prompt: string,
+  /** More folders the agent works in, such as the checkout it's told about. */
+  dirs: readonly string[] = []
 ): Promise<{ chat: boolean } | StartRefused> {
   const chat = deps.chat ? await deps.chat({ path: workspace.path, agent: agent.cli, prompt, model: null }) : null
   if (chat && 'failed' in chat) deps.log(`Couldn't open ${agent.cli} as a chat, so it opens in a terminal: ${chat.failed}`)
   if (chat === null || 'failed' in chat) {
-    if (agent.cli === 'copilot' && agent.name) deps.agentNames.expect(workspace.id, 'copilot', { name: agent.name })
+    const name = agent.cli === 'copilot' ? agent.name : null
+    if (name || dirs.length > 0) deps.agentNames.expect(workspace.id, agent.cli, { name, dirs })
     let terminalId: string
     try {
       ;({ terminalId } = await deps.call('agent.launch', { workspaceId: workspace.id, agent: agent.cli, prompt }))

@@ -12,6 +12,7 @@ import type { ArmedBranch } from '../workspace/arm'
 import type { HostCall, WorkspaceEntry } from '../workspace/focused'
 import { unsupportedShell, type ShellHost } from '../workspace/shell'
 import { planFor, type RepoFiles } from './plan'
+import { placeName, samePath, type PrPlace } from '../reviews/pr-place'
 
 export const RUNS_KEY = 'prRuns'
 export const INSTALL_KEY = 'runInstall'
@@ -29,6 +30,8 @@ interface Terminal { title: string; command: string }
 export interface RunRecord {
   key: ReviewKey
   workspaceId: string
+  /** The checkout the run is in, when it isn't the workspace's own folder. */
+  root?: string
   phase: Exclude<RunPhase, 'idle' | 'waiting'>
   installTerminal: string | null
   terminals: string[]
@@ -58,9 +61,12 @@ export interface CreatedWorkspace {
 export interface RunsDeps {
   call: HostCall
   store: StorePort
-  checkout: (key: ReviewKey) => Promise<{ result: CheckoutResult; workspace?: WorkspaceEntry; armed?: ArmedBranch }>
+  checkout: (key: ReviewKey) => Promise<{ result: CheckoutResult; workspace?: WorkspaceEntry; root?: string; armed?: ArmedBranch }>
   disarm: (only: ArmIdentity) => void
-  branchWorkspace: (key: ReviewKey) => Promise<WorkspaceEntry | null>
+  /** Where the pull request's branch is checked out already, without checking it out. */
+  branchWorkspace: (key: ReviewKey) => Promise<PrPlace | null>
+  /** The home folder, shown as `~` in folder names. */
+  home: string
   files: (root: string) => RepoFiles
   shell: ShellHost
   clock: Clock
@@ -257,7 +263,7 @@ export function createRuns(deps: RunsDeps): Runs {
     if (await live(id)) return refused(RUN.already)
     const shell = unsupportedShell(deps.shell)
     if (shell) return refused(shell)
-    const { result, workspace, armed } = await deps.checkout(key)
+    const { result, workspace, root, armed } = await deps.checkout(key)
     unwait(id)
     if (result.status === 'refused') return refused(result.message)
     if (result.status === 'armed' && armed) {
@@ -266,14 +272,16 @@ export function createRuns(deps: RunsDeps): Runs {
       return WAITING
     }
     if (!workspace) return refused(result.message)
-    return startIn(id, key, withInstall, workspace)
+    return startIn(id, key, withInstall, { id: workspace.id, path: root ?? workspace.path })
   }
 
-  /** Runs the plan in a workspace already on the pull request's branch. */
+  /** Runs the plan at `path`, the checkout on the pull request's branch, in terminals of workspace `id`. */
   const startIn = async (id: string, key: ReviewKey, withInstall: boolean, workspace: Pick<WorkspaceEntry, 'id' | 'path'>): Promise<RunStatus> => {
     if (PATH_CONTROL.test(workspace.path)) return refused(RUN.controlCharacter)
     for (const [other, record] of Object.entries(await load())) {
-      if (other !== id && record.workspaceId === workspace.id && (await live(other))) return refused(RUN.busy(record.key.prId))
+      // A folder workspace holds many checkouts; one run each, so two runs never start the same app twice.
+      const same = record.root !== undefined ? samePath(record.root, workspace.path) : record.workspaceId === workspace.id
+      if (other !== id && same && (await live(other))) return refused(RUN.busy(record.key.prId))
     }
     const plan = await planFor(deps.files(workspace.path))
     if (plan.run.length === 0) return refused(plan.note ?? RUN.fixPlan)
@@ -285,6 +293,7 @@ export function createRuns(deps: RunsDeps): Runs {
     const record: RunRecord = {
       key,
       workspaceId: workspace.id,
+      root: workspace.path,
       phase: 'running',
       installTerminal: null,
       terminals: [],
@@ -300,11 +309,12 @@ export function createRuns(deps: RunsDeps): Runs {
 
   return {
     async view(key) {
-      const workspace = await deps.branchWorkspace(key)
-      const plan: RunPlan = workspace ? await planFor(deps.files(workspace.path)) : { source: 'none', install: [], run: [], problems: [], note: RUN.noWorkspace }
+      const place = await deps.branchWorkspace(key)
+      const plan: RunPlan = place ? await planFor(deps.files(place.root)) : { source: 'none', install: [], run: [], problems: [], note: RUN.noWorkspace }
       const record = await serial(() => reconcile(runId(key)))
       const status = waiting.has(runId(key)) ? WAITING : statusOf(record)
-      return { plan, workspace: workspace ? { id: workspace.id, name: workspace.name } : null, status, install: await install() }
+      const shown = place && { id: place.workspace.id, name: place.workspace.name, ...(samePath(place.root, place.workspace.path) ? {} : { folder: placeName(place, deps.home) }) }
+      return { plan, workspace: shown, status, install: await install() }
     },
     run: input => serial(() => start(input)),
     stop: key =>
@@ -356,7 +366,7 @@ export function createRuns(deps: RunsDeps): Runs {
         const [id, entry] = found
         const target = { id: workspace.workspaceListId ?? workspace.workspaceId, path: workspace.path }
         const own = await deps.branchWorkspace(entry.key).catch(() => null)
-        if (!own || (own.id !== target.id && own.path !== target.path)) {
+        if (!own || (own.workspace.id !== target.id && own.root !== target.path)) {
           const left = unwait(id)
           if (left) post(left.key, refused(RUN.otherRepo))
           return

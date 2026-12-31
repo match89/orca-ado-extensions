@@ -10,6 +10,7 @@ import type { AdoHttp, AdoRequest } from '../ado/http'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
 import { fixture } from '../boards/fake-ado'
 import { memoryStore } from '../test-support'
+import { shownPath } from '../workspace/clone'
 import type { WorkspaceEntry } from '../workspace/focused'
 import type { CheckedOut } from './checkout'
 import { createWalkthroughs, type WalkthroughDeps } from './walkthrough'
@@ -72,6 +73,7 @@ async function walkthroughsIn(dir: string, over: Over) {
     checkout: async () => ({ result: { status: 'opened', message: 'Opened web-app.' }, workspace }),
     post: change => posts.push(change),
     now: () => 1,
+    home: os.homedir(),
     ...(typeof over === 'function' ? over(workspace) : over)
   }
   const output = path.join(workspace.path, DIR, 'output.json')
@@ -100,6 +102,19 @@ test('a walkthrough runs in the workspace its checkout created on the source bra
     assert.equal(calls.find(call => call.method === 'agent.launch')?.params.workspaceId, workspace.id)
     await fs.access(path.join(workspace.path, DIR, 'pr.md'))
   }, workspace => ({ checkout: async () => ({ result: { status: 'opened', message: 'Created web-app.' }, workspace, created: true }) }))
+})
+
+test('with the checkout in a folder of the workspace, the agent reads the code there and keeps its context in the workspace', async () => {
+  await setup(async ({ walks, calls, workspace }) => {
+    const root = path.join(workspace.path, 'web-app_pr-review')
+    const out = await walks.start(KEY)
+    assert.equal(out.status, 'sent')
+    assert.equal(out.status === 'sent' && out.workspace, shownPath(root, os.homedir()))
+    const launch = calls.find(call => call.method === 'agent.launch')?.params
+    assert.equal(launch.workspaceId, workspace.id)
+    for (const part of ['## Where to work', root, toPrSummary(RAW, 'contoso').source, 'Read the code there']) assert.ok(launch.prompt.includes(part), part)
+    await fs.access(path.join(workspace.path, DIR, 'pr.md'))
+  }, workspace => ({ checkout: async () => ({ result: { status: 'opened', message: 'Opened web-app.' }, workspace, root: path.join(workspace.path, 'web-app_pr-review') }) }))
 })
 
 test('a walkthrough writes the context files, launches the Default agent, and takes its hand-back', async () => {

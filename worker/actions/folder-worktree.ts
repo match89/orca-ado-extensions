@@ -38,6 +38,22 @@ export interface Worktree {
 
 const MAX_SUFFIX = 20
 
+/**
+ * The prompt section that tells an agent its code is in another folder than the one it opens in:
+ * a worktree the plugin made, or a `clone` already on the branch. `doing` says what to do there.
+ */
+export function worktreeSection(
+  { repo, branch, path: folder, clone = false }: { repo: string; branch: string; path: string; clone?: boolean },
+  doing = 'Read, change, build, commit and push there. Keep the context files of this action where they are.'
+): string {
+  const shown = (text: string) => text.replace(/[\u0000-\u001f\u007f`]/g, "'")
+  return [
+    '## Where to work',
+    `The code is in a ${clone ? 'checkout' : 'git worktree'} of ${shown(repo)} at \`${shown(folder)}\`, on branch \`${shown(branch)}\`. It is not this folder.`,
+    doing
+  ].join('\n\n')
+}
+
 /** The worktrees `git worktree list --porcelain` names, with their branch. */
 export function worktreesOf(porcelain: string): { path: string; branch: string | null }[] {
   const found: { path: string; branch: string | null }[] = []

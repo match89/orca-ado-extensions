@@ -64,7 +64,7 @@ import { watchPrSettings } from './prs/settings'
 import { prShareSource } from './prs/share-source'
 import { createReviewActions } from './reviews/actions'
 import type { ReviewKey } from '../src/shared/reviews'
-import { branchWorkspace, checkoutPr, checkoutPrAt, createMadeWorkspaces } from './reviews/checkout'
+import { branchWorkspace, checkoutPr, checkoutPrAt, createMadeWorkspaces, type CheckoutDeps } from './reviews/checkout'
 import { createWalkthroughs } from './reviews/walkthrough'
 import { createWalkthroughStore } from './reviews/walkthrough-store'
 import { registerReviewHandlers } from './reviews/handlers'
@@ -92,7 +92,9 @@ import { createPublisher } from './wiki/publish'
 import { createReader } from './wiki/reader'
 import { createWikiService } from './wiki/service'
 import { createArm } from './workspace/arm'
-import type { HostCall, WorkspaceEntry } from './workspace/focused'
+import type { HostCall } from './workspace/focused'
+import type { FolderDeps } from './workspace/clone'
+import type { GitRun } from './actions/folder-worktree'
 import { registerWorkspaceHandlers } from './workspace/handlers'
 import { createStartFiles } from './workspace/start-files'
 
@@ -405,6 +407,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const uid = process.getuid?.() ?? -1
   const repoLists = new WeakMap<Table<RepoRecord[]>, CodeRepos>()
   const handbacks = await createHandbacks(store, Date.now)
+  const git: GitRun | null = gitPath ? (folder, args) => runCommand(gitPath, ['-C', folder, ...args], { timeoutMs: GIT_WORKTREE_MS }) : null
+  const folders: FolderDeps = {
+    fs,
+    uid,
+    topLevel: gitTopLevel(runCommand, gitPath),
+    hasHead: gitHasHead(runCommand, gitPath),
+    remotes: async folder => (await remoteSets(folder, { fresh: true })).ado
+  }
   const { links: workLinks, setupAgent, creating } = await registerWorkspaceHandlers(host, {
     boards,
     store,
@@ -415,7 +425,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     team: async org => (await connections.list()).find(status => status.org === org)?.boards?.teamId ?? null,
     home,
     hasGit: gitPath !== null,
-    git: gitPath ? (folder, args) => runCommand(gitPath, ['-C', folder, ...args], { timeoutMs: GIT_WORKTREE_MS }) : null,
+    git,
     chat: orcaPath ? createChatLaunch(args => runCommand(orcaPath, args, { timeoutMs: CHAT_LAUNCH_MS })) : null,
     models: orcaPath ? createModelCatalog(args => runCommand(orcaPath, args, { timeoutMs: MODEL_LIST_MS }), Date.now) : null,
     root: { fs, uid },
@@ -425,13 +435,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       repoLists.set(table, list)
       return list
     },
-    folders: {
-      fs,
-      uid,
-      topLevel: gitTopLevel(runCommand, gitPath),
-      hasHead: gitHasHead(runCommand, gitPath),
-      remotes: async folder => (await remoteSets(folder, { fresh: true })).ado
-    },
+    folders,
     log,
     shell: { platform: process.platform, shell: process.env.SHELL },
     files: createStartFiles({ home, fs, now: Date.now, uid }),
@@ -465,14 +469,20 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerWorkHandlers(host, { boards, http, call })
   registerSprintHandlers(host, { http, orgs: () => connections.list(), call, swr })
   registerPrHandlers(host, { prs, actions: prActions, clipboard })
-  const checkoutDeps = {
+  const checkoutDeps: CheckoutDeps = {
     call,
     remotes,
+    remoteSets,
+    projects: linkStore,
+    folders,
+    home,
+    git,
+    fs,
     arm,
     creating,
     made: await createMadeWorkspaces(store),
     // A Run waiting for this pull request's branch starts in the workspace checkout created.
-    checkedOut: (key: ReviewKey, workspace: WorkspaceEntry) => runs.checkedOut(key, workspace),
+    checkedOut: (key, workspace) => runs.checkedOut(key, workspace),
     pullRequest: (input: ReviewKey) => reviews.pullRequest(input),
     log
   }
@@ -482,6 +492,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     checkout: key => checkoutPrAt(checkoutDeps, key),
     disarm: only => arm.disarm(only),
     branchWorkspace: key => branchWorkspace(checkoutDeps, key),
+    home,
     files: root => repoFilesAt(fs, root),
     shell: { platform: process.platform, shell: process.env.SHELL },
     clock: realClock,
@@ -503,6 +514,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     fileDiff: input => reviews.diff(input),
     commits: key => reviews.commits(key),
     checkout: key => checkoutPrAt(checkoutDeps, key, { arm: false }),
+    home,
     post: change => orca.panels.post('reviews.walkthroughChanged', change),
     now: Date.now
   })
@@ -512,7 +524,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     checkout: key => checkoutPr(checkoutDeps, key),
     openTab: input => openPrTab({ call, fs, now: Date.now }, input),
     runs,
-    writeRunFile: key => writeRunFile({ ...setupAgent, branchWorkspace: input => branchWorkspace(checkoutDeps, input) }, key),
+    writeRunFile: key => writeRunFile({ ...setupAgent, home, branchWorkspace: input => branchWorkspace(checkoutDeps, input) }, key),
     walkthroughs
   })
   registerHandbackHandlers(host, {
