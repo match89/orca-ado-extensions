@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../board/fake-dom'
 import { IDLE, type RunPlan, type RunStatus, type RunView } from '../shared/run'
-import { phaseLine, runCard, sourceLabel, writerSent, type RunHandlers, type RunModel } from './run-view'
+import { phaseLine, runCard, runWithSavedInstall, sourceLabel, writerSent, type RunHandlers, type RunModel } from './run-view'
 
 const fake = (node: HTMLElement) => node as unknown as FakeNode
 const byKey = (root: FakeNode, key: string) => find(root, node => node.dataset.key === key)
@@ -64,6 +64,17 @@ test('an idle plan lists its steps and offers Run and the Install choice', () =>
     fire(box, 'change')
     assert.deepEqual(calls, ['run', 'install false'])
   }))
+
+test('a Run after a walkthrough uses the loaded Install choice, or reads the saved one first', async () => {
+  const sent: string[] = []
+  const run = async (install: boolean) => {
+    sent.push(`run ${install}`)
+    return IDLE
+  }
+  await runWithSavedInstall({ view: viewOf(), install: false, readView: async () => { sent.push('read'); return viewOf() }, run })
+  await runWithSavedInstall({ view: null, install: true, readView: async () => { sent.push('read'); return { ...viewOf(), install: false } }, run })
+  assert.deepEqual(sent, ['run false', 'read', 'run false'])
+})
 
 test('before the plan loads, Run and the Install choice stay off', () =>
   withFakeDom(() => {

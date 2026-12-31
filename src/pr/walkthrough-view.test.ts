@@ -41,6 +41,7 @@ function draw(read: WalkModel['read'], over: Partial<WalkModel> = {}, diff: Load
   const calls: string[] = []
   const handlers: WalkHandlers = {
     start: () => calls.push('start'),
+    alsoRun: on => calls.push(`alsoRun ${on}`),
     cancel: () => calls.push('cancel'),
     show: () => calls.push('show'),
     reread: () => calls.push('reread'),
@@ -54,7 +55,7 @@ function draw(read: WalkModel['read'], over: Partial<WalkModel> = {}, diff: Load
       return diff
     }
   }
-  const node = fake(walkthroughSection({ read, busy: false, open: new Set(), saving: new Map(), current: null, ...over }, handlers))
+  const node = fake(walkthroughSection({ read, busy: false, open: new Set(), saving: new Map(), current: null, alsoRun: false, ...over }, handlers))
   return { node, calls }
 }
 
@@ -95,14 +96,23 @@ test('with no walkthrough it explains itself and offers to start one', () =>
     const { node, calls } = draw(ready({ status: 'none', walkthrough: undefined }))
     const text = textOf(node)
     assert.ok(text.includes('Product Backlog Item'))
-    assert.ok(text.includes('nothing is checked out'))
+    assert.ok(text.includes('source branch'))
     assert.equal(textOf(byKey(node, 'walk-start')!), START_LABEL)
     fire(byKey(node, 'walk-start')!, 'click')
-    assert.deepEqual(calls, ['start'])
+    const box = byKey(node, 'walk-also-run')!
+    assert.equal(box.checked, false)
+    box.checked = true
+    fire(box, 'change')
+    assert.deepEqual(calls, ['start', 'alsoRun true'])
 
-    const busy = draw(ready({ status: 'none', walkthrough: undefined }), { busy: true })
+    const busy = draw(ready({ status: 'none', walkthrough: undefined }), { busy: true, alsoRun: true })
     assert.ok(off(byKey(busy.node, 'walk-start')))
     fire(byKey(busy.node, 'walk-start')!, 'click')
+    const busyBox = byKey(busy.node, 'walk-also-run')!
+    assert.ok(off(busyBox))
+    busyBox.checked = false
+    fire(busyBox, 'change')
+    assert.equal(busyBox.checked, true, 'the choice stays while a start is on its way')
     assert.deepEqual(busy.calls, [])
   }))
 

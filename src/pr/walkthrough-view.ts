@@ -18,10 +18,13 @@ export interface WalkModel {
   saving: ReadonlyMap<number, boolean>
   /** The step j and k last moved to. */
   current: number | null
+  /** Starting a walkthrough also starts the pull request's Run. */
+  alsoRun: boolean
 }
 
 export interface WalkHandlers {
   start(): void
+  alsoRun(on: boolean): void
   cancel(): void
   show(): void
   reread(): void
@@ -41,6 +44,7 @@ export const HUNK_CONTEXT = 2
 
 export const START_LABEL = 'Walk me through this pull request'
 export const AGAIN_LABEL = 'Walk me through again'
+export const ALSO_RUN_LABEL = 'Also run it'
 
 const CRITERION: Record<CriterionStatus, { label: string; glyph: string }> = {
   met: { label: 'Met', glyph: '✓' },
@@ -99,6 +103,29 @@ function pressable(label: string, onClick: () => void, key: string, off: boolean
   return node
 }
 
+/** The "Also run it" choice next to a Walk me through button. */
+export function alsoRunCheck(on: boolean, busy: boolean, change: (on: boolean) => void, key: string): HTMLElement {
+  const check = el('label', 'handback-check')
+  const box = el('input')
+  box.type = 'checkbox'
+  box.dataset.key = key
+  box.checked = on
+  if (busy) box.setAttribute('aria-disabled', 'true')
+  box.addEventListener('change', () => {
+    if (box.getAttribute('aria-disabled') === 'true') box.checked = on
+    else change(box.checked)
+  })
+  check.title = "Once the walkthrough starts, start this pull request's Run too, with your Install choice"
+  check.append(box, el('span', '', ALSO_RUN_LABEL))
+  return check
+}
+
+function startRow(button: HTMLElement, model: WalkModel, handlers: WalkHandlers, key: string): HTMLElement {
+  const row = el('div', 'action-row')
+  row.append(button, alsoRunCheck(model.alsoRun, model.busy, handlers.alsoRun, key))
+  return row
+}
+
 function rich(markdown: string, open: (url: string) => void, className = 'rich'): HTMLElement {
   const node = el('div', className)
   node.append(renderRich(markdown, open))
@@ -119,9 +146,9 @@ function emptyPart(model: WalkModel, handlers: WalkHandlers): HTMLElement {
     el(
       'p',
       'muted',
-      'Your default agent reads the changes and the linked work items — the Task, its Product Backlog Item and the PBI’s other tasks — and writes a step-by-step walkthrough: what each change does, why, and how it serves the work item. It runs in a local workspace of this repository; nothing is checked out.'
+      'Your default agent reads the changes and the linked work items — the Task, its Product Backlog Item and the PBI’s other tasks — and writes a step-by-step walkthrough: what each change does, why, and how it serves the work item. It runs in a local workspace on the pull request’s source branch, created in Orca when you have none.'
     ),
-    pressable(START_LABEL, handlers.start, 'walk-start', model.busy, 'button')
+    startRow(pressable(START_LABEL, handlers.start, 'walk-start', model.busy, 'button'), model, handlers, 'walk-also-run')
   )
   return node
 }
@@ -317,7 +344,7 @@ function walkthroughPart(walkthrough: Walkthrough, state: WalkthroughState, mode
   if (flags) parts.push(flags)
   if (state.status !== 'running') {
     const again = el('div', 'walk-footer')
-    again.append(pressable(AGAIN_LABEL, handlers.start, 'walk-again', model.busy))
+    again.append(startRow(pressable(AGAIN_LABEL, handlers.start, 'walk-again', model.busy), model, handlers, 'walk-also-run'))
     parts.push(again)
   }
   return parts

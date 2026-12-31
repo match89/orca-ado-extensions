@@ -9,9 +9,9 @@ import { createHandbacks } from '../actions/handback'
 import type { AdoHttp, AdoRequest } from '../ado/http'
 import { toPrSummary, type RawPullRequest } from '../ado/pullrequests'
 import { fixture } from '../boards/fake-ado'
-import { walkthroughNoWorkspace } from '../messages'
 import { memoryStore } from '../test-support'
 import type { WorkspaceEntry } from '../workspace/focused'
+import type { CheckedOut } from './checkout'
 import { createWalkthroughs, type WalkthroughDeps } from './walkthrough'
 import { createWalkthroughStore } from './walkthrough-store'
 
@@ -21,7 +21,9 @@ const MADE = RAW.lastMergeSourceCommit?.commitId ?? ''
 const DIR = '.orca-ado/context/_walkthrough-pr-4110-1'
 const VALID = { summary: 'Fixes the redirect.', steps: [{ title: 'Guard', what: 'Adds a guard.' }, { title: 'Test', what: 'Covers it.' }] }
 
-async function setup(run: (w: Awaited<ReturnType<typeof walkthroughsIn>>) => Promise<void>, over: Partial<WalkthroughDeps> = {}): Promise<void> {
+type Over = Partial<WalkthroughDeps> | ((workspace: WorkspaceEntry) => Partial<WalkthroughDeps>)
+
+async function setup(run: (w: Awaited<ReturnType<typeof walkthroughsIn>>) => Promise<void>, over: Over = {}): Promise<void> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ado-walkthrough-')))
   try {
     await run(await walkthroughsIn(dir, over))
@@ -30,8 +32,8 @@ async function setup(run: (w: Awaited<ReturnType<typeof walkthroughsIn>>) => Pro
   }
 }
 
-async function walkthroughsIn(dir: string, over: Partial<WalkthroughDeps>) {
-  const workspace: WorkspaceEntry = { id: 'ws-1', kind: 'folder', name: 'web-app', path: path.join(dir, 'web-app'), branch: 'refs/heads/main', hostId: null }
+async function walkthroughsIn(dir: string, over: Over) {
+  const workspace: WorkspaceEntry = { id: 'ws-1', kind: 'folder', name: 'web-app', path: path.join(dir, 'web-app'), branch: `refs/heads/${toPrSummary(RAW, 'contoso').source}`, hostId: null }
   await fs.mkdir(workspace.path)
   const calls: { method: string; params: any }[] = []
   const posts: WalkthroughChange[] = []
@@ -67,22 +69,37 @@ async function walkthroughsIn(dir: string, over: Partial<WalkthroughDeps>) {
     review: async key => ({ key, pr: toPrSummary(RAW, 'contoso'), description: 'Fixes it.', myVote: 0, files: [], moreFiles: false, threads: [], threadCount: 0, loadedAt: 1 }),
     fileDiff: async () => { throw new Error('no files') },
     commits: async () => ({ commits: [{ id: 'new2' }, { id: 'new1' }, { id: MADE.toLowerCase() }] }) as any,
-    workspace: async () => workspace,
+    checkout: async () => ({ result: { status: 'opened', message: 'Opened web-app.' }, workspace }),
     post: change => posts.push(change),
     now: () => 1,
-    ...over
+    ...(typeof over === 'function' ? over(workspace) : over)
   }
   const output = path.join(workspace.path, DIR, 'output.json')
   return { walks: createWalkthroughs(deps), deps, calls, posts, requests, handbacks, workspace, output, setCommit: (id: string) => { commit = id } }
 }
 
-test('without a local workspace of the repository the walkthrough is refused, and nothing is launched', async () => {
+test('a refused or armed checkout refuses the walkthrough, and nothing is launched', async () => {
+  const noWorkspace = 'Open a local workspace of web-app first.'
   await setup(async ({ walks, calls, posts }) => {
-    assert.deepEqual(await walks.start(KEY), { status: 'refused', message: walkthroughNoWorkspace(RAW.repository.name) })
+    assert.deepEqual(await walks.start(KEY), { status: 'refused', message: noWorkspace })
     assert.deepEqual(calls, [])
     assert.deepEqual(posts, [])
     assert.equal((await walks.state(KEY)).status, 'none')
-  }, { workspace: async () => null })
+  }, { checkout: async () => ({ result: { status: 'refused', message: noWorkspace } }) })
+
+  const armed: CheckedOut = { result: { status: 'armed', message: "Now create a new workspace in Orca. Couldn't create it automatically: denied.", armedUntil: 5 } }
+  await setup(async ({ walks, calls, posts }) => {
+    assert.deepEqual(await walks.start(KEY), { status: 'refused', message: `${armed.result.message} Then press Walk me through again.` })
+    assert.deepEqual([calls, posts], [[], []], "the walkthrough doesn't wait for the workspace")
+  }, { checkout: async () => armed })
+})
+
+test('a walkthrough runs in the workspace its checkout created on the source branch', async () => {
+  await setup(async ({ walks, calls, workspace }) => {
+    assert.deepEqual(await walks.start(KEY), { status: 'sent', agent: 'codex', workspace: 'web-app', created: true })
+    assert.equal(calls.find(call => call.method === 'agent.launch')?.params.workspaceId, workspace.id)
+    await fs.access(path.join(workspace.path, DIR, 'pr.md'))
+  }, workspace => ({ checkout: async () => ({ result: { status: 'opened', message: 'Created web-app.' }, workspace, created: true }) }))
 })
 
 test('a walkthrough writes the context files, launches the Default agent, and takes its hand-back', async () => {

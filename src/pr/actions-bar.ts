@@ -1,5 +1,6 @@
 import type { PrReview, VoteChoice } from '../shared/reviews'
 import { button, el } from './view'
+import { alsoRunCheck } from './walkthrough-view'
 
 export type ActionKind = 'vote' | 'autoComplete' | 'checkout'
 
@@ -10,6 +11,8 @@ export interface ActionsModel {
   confirmingReject: boolean
   /** Set while Check out waits for a workspace to open the pull request in. */
   armed: { message: string } | null
+  /** Walk me through also starts the pull request's Run. */
+  alsoRun: boolean
 }
 
 export interface ActionsHandlers {
@@ -22,6 +25,7 @@ export interface ActionsHandlers {
   share(): void
   /** Opens the Walkthrough section, and starts one when there is none yet. */
   walkthrough(): void
+  alsoRun(on: boolean): void
 }
 
 const VOTES: readonly { choice: VoteChoice; label: string; value: number }[] = [
@@ -96,7 +100,7 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
   } else {
     const checkout = button('', handlers.checkout, 'button small')
     checkout.dataset.key = 'checkout'
-    checkout.title = 'Open the source branch in an Orca workspace'
+    checkout.title = 'Open the source branch in an Orca workspace, created on it when you have none'
     checkout.disabled = checking
     checkout.append(document.createTextNode(checking ? 'Checking out…' : 'Check out in Orca'))
     more.append(checkout)
@@ -104,7 +108,7 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
   const walk = button('Walk me through', handlers.walkthrough, 'button secondary small')
   walk.dataset.key = 'walkthrough'
   walk.title = 'Have your default agent walk you through this pull request, step by step'
-  more.append(walk)
+  more.append(walk, alsoRunCheck(model.alsoRun, false, handlers.alsoRun, 'walkthrough-also-run'))
   const share = button('Share…', handlers.share, 'button secondary small')
   share.dataset.key = 'share'
   share.title = 'Send this pull request to a Teams chat or channel, or add reviewers'

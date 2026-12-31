@@ -29,6 +29,17 @@ export const MAX_MEMO_BYTES = 64 * 1024
 
 export const memoKey = (org: string, prId: number): string => `${PREFIX}${org}:${prId}`
 
+/** Whether Walk me through also starts the pull request's Run: one choice for every pull request, so the sweep leaves it. */
+export const ALSO_RUN_KEY = 'prTabAlsoRun'
+
+export async function recallAlsoRun(store: Pick<MemoStore, 'get'>): Promise<boolean> {
+  return (await store.get(ALSO_RUN_KEY).catch(() => null)) === true
+}
+
+export function rememberAlsoRun(store: Pick<MemoStore, 'set'>, on: boolean): Promise<void> {
+  return store.set(ALSO_RUN_KEY, on as never)
+}
+
 export interface PrMemory {
   recall(key: string): Promise<PrMemo | null>
   remember(key: string, memo: PrMemo): void

@@ -64,7 +64,7 @@ import { watchPrSettings } from './prs/settings'
 import { prShareSource } from './prs/share-source'
 import { createReviewActions } from './reviews/actions'
 import type { ReviewKey } from '../src/shared/reviews'
-import { branchWorkspace, checkoutPr, checkoutPrAt, repoWorkspace } from './reviews/checkout'
+import { branchWorkspace, checkoutPr, checkoutPrAt } from './reviews/checkout'
 import { createWalkthroughs } from './reviews/walkthrough'
 import { createWalkthroughStore } from './reviews/walkthrough-store'
 import { registerReviewHandlers } from './reviews/handlers'
@@ -405,7 +405,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const uid = process.getuid?.() ?? -1
   const repoLists = new WeakMap<Table<RepoRecord[]>, CodeRepos>()
   const handbacks = await createHandbacks(store, Date.now)
-  const { links: workLinks, setupAgent } = await registerWorkspaceHandlers(host, {
+  const { links: workLinks, setupAgent, creating } = await registerWorkspaceHandlers(host, {
     boards,
     store,
     call,
@@ -465,7 +465,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerWorkHandlers(host, { boards, http, call })
   registerSprintHandlers(host, { http, orgs: () => connections.list(), call, swr })
   registerPrHandlers(host, { prs, actions: prActions, clipboard })
-  const checkoutDeps = { call, remotes, arm, pullRequest: (input: ReviewKey) => reviews.pullRequest(input), log }
+  const checkoutDeps = { call, remotes, arm, creating, pullRequest: (input: ReviewKey) => reviews.pullRequest(input), log }
   const runs = createRuns({
     call,
     store,
@@ -492,7 +492,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     review: key => reviews.open(key),
     fileDiff: input => reviews.diff(input),
     commits: key => reviews.commits(key),
-    workspace: (key, raw) => repoWorkspace(checkoutDeps, key, raw),
+    checkout: key => checkoutPrAt(checkoutDeps, key),
     post: change => orca.panels.post('reviews.walkthroughChanged', change),
     now: Date.now
   })

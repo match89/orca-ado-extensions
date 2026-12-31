@@ -23,9 +23,10 @@ function draw(over: Partial<ActionsModel> = {}, busy: ActionKind[] = []) {
     checkout: () => calls.push('checkout'),
     cancelCheckout: () => calls.push('cancelCheckout'),
     share: () => calls.push('share'),
-    walkthrough: () => calls.push('walkthrough')
+    walkthrough: () => calls.push('walkthrough'),
+    alsoRun: on => calls.push(`alsoRun ${on}`)
   }
-  const node = fake(actionsBar({ review: reviewOf(), busy: new Set(busy), confirmingReject: false, armed: null, ...over }, handlers))
+  const node = fake(actionsBar({ review: reviewOf(), busy: new Set(busy), confirmingReject: false, armed: null, alsoRun: false, ...over }, handlers))
   return { node, calls }
 }
 
@@ -109,4 +110,14 @@ test('busy disables only the buttons of the running action', () =>
     const checking = draw({}, ['checkout']).node
     assert.deepEqual([disabled(checking), textOf(byKey(checking, 'checkout')!)], [['checkout'], 'Checking out…'])
     assert.deepEqual(disabled(draw({ armed: { message: 'Waiting.' } }, ['checkout']).node), ['checkout-cancel'])
+  }))
+
+test('"Also run it" sits next to Walk me through, shows the saved choice and sends a change', () =>
+  withFakeDom(() => {
+    const { node, calls } = draw({ alsoRun: true })
+    const box = byKey(node, 'walkthrough-also-run')!
+    assert.equal(box.checked, true)
+    box.checked = false
+    fire(box, 'change')
+    assert.deepEqual(calls, ['alsoRun false'])
   }))

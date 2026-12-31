@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { createPrMemory, fitViewed, KEEP_MS, MAX_KEPT, MAX_MEMO_BYTES, memoKey } from './tab-memory'
+import { createPrMemory, fitViewed, KEEP_MS, MAX_KEPT, MAX_MEMO_BYTES, memoKey, recallAlsoRun, rememberAlsoRun } from './tab-memory'
 
 const DAY = 24 * 60 * 60_000
 
@@ -136,4 +136,13 @@ test('pr memory: sweep drops old and surplus memos and leaves other keys alone',
   const memos = left.filter(key => key.startsWith('prTab:'))
   assert.equal(memos.length, MAX_KEPT)
   assert.deepEqual(['prTab:contoso:0', 'prTab:contoso:old', 'prTab:contoso:broken'].filter(key => memos.includes(key)), [], 'the oldest, expired and unreadable go')
+})
+
+test('the "Also run it" choice is kept for every pull request, and the sweep leaves it', async () => {
+  const { store, data } = storeOf()
+  assert.equal(await recallAlsoRun(store), false)
+  await rememberAlsoRun(store, true)
+  await createPrMemory(store, { now: () => 10 * KEEP_MS }).sweep()
+  assert.equal(await recallAlsoRun(store), true)
+  assert.equal(data.size, 1)
 })

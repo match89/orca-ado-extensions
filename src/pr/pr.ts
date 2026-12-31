@@ -16,8 +16,8 @@ import { normalPath, walkthroughSection, type WalkHandlers } from './walkthrough
 import type { WalkthroughHunk, WalkthroughState } from '../shared/walkthrough'
 import { keyAction } from './keys'
 import { parsePrRef } from './ref'
-import { createPrMemory, memoKey, type PrMemo, type Section } from './tab-memory'
-import { canWrite, runCard, writerSent, type RunHandlers, type RunModel } from './run-view'
+import { createPrMemory, memoKey, recallAlsoRun, rememberAlsoRun, type PrMemo, type Section } from './tab-memory'
+import { canWrite, runCard, runWithSavedInstall, writerSent, type RunHandlers, type RunModel } from './run-view'
 import { foldersOf } from './tree'
 import { createShareSheet } from './share-sheet'
 import { commentsSection, composer, GENERAL_SLOT, keepingFocus, lineSlot, threadSlot, type CommentTarget, type ThreadHandlers } from './threads-view'
@@ -83,6 +83,7 @@ interface WalkState {
   current: number | null
   /** Bumped by every read and start, so an older read that answers late is dropped. */
   seq: number
+  alsoRun: boolean
 }
 
 const READ_FAILED = "Couldn't read this pull request file."
@@ -97,6 +98,14 @@ const chrome = el('div', 'chrome')
 const body = el('main', 'body')
 body.setAttribute('role', 'tabpanel')
 const memory = createPrMemory(orca.storage, { now: Date.now })
+/** The saved "Also run it" choice, the same for every pull request. */
+let alsoRunChoice = false
+void recallAlsoRun(orca.storage).then(on => {
+  alsoRunChoice = on
+  if (!state) return
+  state.walk.alsoRun = on
+  paint()
+})
 /** Diffs by path and revision, so a refresh refetches only the files a push changed. */
 const diffs = new Map<string, FileDiff>()
 const diffFailures = new Map<string, string>()
@@ -248,7 +257,8 @@ const actionHandlers = {
         if (state === current) paint()
       })
   },
-  walkthrough: () => walkMeThrough()
+  walkthrough: () => walkMeThrough(),
+  alsoRun: (on: boolean) => setAlsoRun(on)
 }
 
 /** Runs one header action at a time per kind; its result shows as a note, and the pull request reads again. */
@@ -272,7 +282,7 @@ function paint(): void {
     { refresh: () => (current.loading ? undefined : void load()), copyLink, copyBranch, openInAdo: () => openUrl(current.review?.pr.url) }
   )
   const parts: HTMLElement[] = [head]
-  if (current.review) parts.push(actionsBar({ review: current.review, busy: current.busy, confirmingReject: current.confirmingReject, armed: current.armed }, actionHandlers))
+  if (current.review) parts.push(actionsBar({ review: current.review, busy: current.busy, confirmingReject: current.confirmingReject, armed: current.armed, alsoRun: current.walk.alsoRun }, actionHandlers))
   if (current.banner) parts.push(bannerNode(current.banner.text, current.banner.tone, dismissBanner))
   if (current.review?.message) parts.push(el('p', 'note muted', current.review.message))
   parts.push(sectionBar(current.section, current.review, choose))
@@ -420,8 +430,8 @@ function refetchRun(current: State): void {
   if (current.review) fetchRun(current, current.review)
 }
 
-/** Sends one Run or Stop at a time; the answer is the run's status, and the plan reads again. */
-function runRequest(send: (current: State) => Promise<RunModel['status']>): void {
+/** Sends one Run or Stop at a time; the answer is the run's status, and the plan reads again. `loud` shows a refusal as a banner too. */
+function runRequest(send: (current: State) => Promise<RunModel['status']>, loud = false): void {
   const current = state
   if (!current || current.run.busy) return
   current.run = { ...current.run, busy: true, status: { ...current.run.status, message: undefined } }
@@ -432,6 +442,7 @@ function runRequest(send: (current: State) => Promise<RunModel['status']>): void
       current.run = { ...current.run, busy: false, status }
       refetchRun(current)
       paint()
+      if (loud && status.phase === 'idle' && status.message) tell(status.message, 'danger')
     },
     error => {
       if (state !== current) return
@@ -567,6 +578,8 @@ function startWalk(): void {
       current.walk.open.clear()
       current.walk.current = null
       paint()
+      if (result.created) tell(`Created ${result.workspace} on the pull request's source branch.`, 'info')
+      if (current.walk.alsoRun) runAfterWalk(current)
     },
     error => {
       if (state !== current) return
@@ -574,6 +587,29 @@ function startWalk(): void {
       tell(messageOf(error), 'danger')
     }
   )
+}
+
+/** Starts the pull request's Run as its Run button does, with the saved Install choice. */
+function runAfterWalk(current: State): void {
+  runRequest(
+    sending =>
+      runWithSavedInstall({
+        view: sending.run.view,
+        install: sending.run.install,
+        readView: () => orca.plugin.request('reviews.runPlan', sending.ref, LONG_WAIT),
+        run: install => orca.plugin.request('reviews.run', { ...sending.ref, install }, LONG_WAIT)
+      }),
+    true
+  )
+}
+
+function setAlsoRun(on: boolean): void {
+  const current = state
+  if (!current) return
+  alsoRunChoice = on
+  current.walk.alsoRun = on
+  paint()
+  rememberAlsoRun(orca.storage, on).catch(error => state === current && tell(messageOf(error), 'danger'))
 }
 
 function setUnderstood(current: State, step: number, on: boolean): void {
@@ -587,6 +623,7 @@ function setUnderstood(current: State, step: number, on: boolean): void {
 
 const walkHandlers: WalkHandlers = {
   start: () => startWalk(),
+  alsoRun: on => setAlsoRun(on),
   cancel: () => {
     const current = state
     if (!current || current.walk.busy) return
@@ -1026,7 +1063,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0 }, walkFor: null, walkDiffs: new Map() }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)

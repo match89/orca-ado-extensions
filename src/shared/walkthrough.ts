@@ -68,7 +68,8 @@ export interface WalkthroughState {
   workspaceName?: string
 }
 
-export type WalkthroughStartResult = { status: 'sent'; agent: string; workspace: string; chat?: true } | { status: 'refused'; message: string }
+/** `created`: the walkthrough created `workspace` on the pull request's source branch. */
+export type WalkthroughStartResult = { status: 'sent'; agent: string; workspace: string; created?: true; chat?: true } | { status: 'refused'; message: string }
 
 export type WalkthroughUnderstoodInput = ReviewKey & { step: number; on: boolean }
 

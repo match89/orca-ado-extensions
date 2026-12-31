@@ -5,7 +5,7 @@ import { fixture, ORG, PROJECT, REPO } from '../boards/fake-ado'
 import type { ArmedBranch } from '../workspace/arm'
 import type { HostCall, WorkspaceEntry } from '../workspace/focused'
 import type { AdoRemote } from '../workspace/remotes'
-import { checkoutPr, repoWorkspace, type CheckoutDeps } from './checkout'
+import { checkoutPr, checkoutPrAt, type CheckoutDeps } from './checkout'
 
 const KEY: ReviewKey = { org: ORG, projectId: PROJECT, repoId: REPO, prId: 4110 }
 const SOURCE = 'hotfix/1211-login-redirect'
@@ -37,17 +37,31 @@ interface Desk {
   remotes?: Record<string, AdoRemote[] | Error>
   pr?: (raw: RawPullRequest) => RawPullRequest
   openFails?: Error
+  /** What `workspace.create` does: adds this workspace to the list, or throws. */
+  create?: WorkspaceEntry | Error | 'unlisted'
 }
 
-function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails }: Desk) {
+function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails, create }: Desk) {
   const steps: string[] = []
   const opened: unknown[] = []
   const read: string[] = []
   const armed: ArmedBranch[] = []
   const logs: string[] = []
+  const created: unknown[] = []
+  const disarmed: unknown[] = []
+  const held: string[] = []
+  let holding = 0
   const call: HostCall = async (method, params) => {
     steps.push(method)
     if (method === 'workspace.list') return { workspaces, truncated: false }
+    if (method === 'workspace.create') {
+      created.push({ params, held: holding > 0 })
+      if (!create) throw new Error('unexpected workspace.create')
+      if (create instanceof Error) throw create
+      if (create === 'unlisted') return { workspaceId: 'ghost' }
+      workspaces = [...workspaces, create]
+      return { workspaceId: create.id }
+    }
     if (method === 'workspace.readContext') return focused ? { branch: focused.branch ?? '', displayName: focused.name, terminals: [] } : null
     if (method !== 'workspace.open') throw new Error(`unexpected host call ${method}`)
     if (openFails) throw openFails
@@ -66,6 +80,14 @@ function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails }:
       arm: value => {
         armed.push(value)
         return UNTIL
+      },
+      disarm: only => void disarmed.push(only)
+    },
+    creating: {
+      hold: name => {
+        held.push(name)
+        holding++
+        return () => void holding--
       }
     },
     pullRequest: async key => {
@@ -74,7 +96,7 @@ function desk({ workspaces, focused, remotes = {}, pr = raw => raw, openFails }:
     },
     log: message => void logs.push(message)
   }
-  return { deps, steps, opened, read, armed, logs }
+  return { deps, steps, opened, read, armed, logs, created, disarmed, held, holding: () => holding }
 }
 
 test('checkout opens a workspace that is already on the source branch', async () => {
@@ -199,21 +221,32 @@ test('a failed pull request read reaches the panel and touches nothing', async (
   assert.deepEqual([d.steps, d.armed], [[], []])
 })
 
-test('the walkthrough workspace prefers the source branch, takes any other of the repository, and opens or arms nothing', async () => {
-  const raw = fixture<RawPullRequest>('pull-request-4110')
-  const web = workspace('web-app', { branch: 'feature/1204-search' })
-  const folder = workspace('web-app-folder', { kind: 'folder', branch: null })
-  const review = workspace('web-app-review', { kind: 'folder', branch: SOURCE })
-  const api = workspace('api', { branch: SOURCE })
-  const remotes = { [web.path]: [WEB], [folder.path]: [WEB], [review.path]: [WEB], [api.path]: [API] }
-  const onBranch = desk({ workspaces: [api, web, folder, review], focused: web, remotes })
-  assert.equal((await repoWorkspace(onBranch.deps, KEY, raw))?.id, 'web-app-review', 'a folder on the branch beats a worktree elsewhere')
-  assert.deepEqual([onBranch.opened, onBranch.armed], [[], []])
-  assert.ok(!onBranch.steps.some(step => step.startsWith('pullRequest')), 'the pull request already read is used')
-
-  const elsewhere = desk({ workspaces: [api, folder, web], remotes })
-  assert.equal((await repoWorkspace(elsewhere.deps, KEY, raw))?.id, 'web-app', 'off the branch, a worktree ranks first')
-
-  const none = desk({ workspaces: [api, workspace('web-app', { hostId: 'ssh:build-box' })], remotes })
-  assert.equal(await repoWorkspace(none.deps, KEY, raw), null)
+test('checkout creates and opens a workspace on the source branch in the repository\'s Orca project', async () => {
+  const web = workspace('web-app', { branch: 'feature/1204-search', projectId: 'proj-web' })
+  const fresh = workspace('ws-new', { name: SOURCE, branch: SOURCE, projectId: 'proj-web' })
+  const d = desk({ workspaces: [web], focused: web, remotes: { [web.path]: [WEB] }, create: fresh })
+  const out = await checkoutPrAt(d.deps, KEY)
+  assert.deepEqual(out, { result: { status: 'opened', message: `Created a workspace on ${SOURCE} and opened it.` }, workspace: fresh, created: true })
+  assert.deepEqual(d.created, [{ params: { projectId: 'proj-web', name: SOURCE, baseBranch: `origin/${SOURCE}`, open: true }, held: true }], 'the arm hook is held off the create')
+  assert.deepEqual([d.held, d.holding()], [[SOURCE], 0])
+  assert.deepEqual([d.armed, d.opened], [[], []])
+  assert.deepEqual(d.disarmed, [{ org: 'contoso', prId: 4110 }], "an earlier arm for this pull request isn't needed any more")
 })
+
+test('a failed create falls back to arming the branch, and says why', async () => {
+  const web = workspace('web-app', { branch: 'feature/1204-search', projectId: 'proj-web' })
+  const refusedCreate = desk({ workspaces: [web], remotes: { [web.path]: [WEB] }, create: new Error('Orca refused to create the workspace.') })
+  assert.deepEqual(await checkoutPr(refusedCreate.deps, KEY), {
+    status: 'armed',
+    message: `${armedText(`origin/${SOURCE}`)} Couldn't create it automatically: Orca refused to create the workspace.`,
+    armedUntil: UNTIL
+  })
+  assert.deepEqual(refusedCreate.armed, [{ org: 'contoso', branch: SOURCE, base: `origin/${SOURCE}`, prId: 4110 }])
+  assert.deepEqual([refusedCreate.opened, refusedCreate.disarmed, refusedCreate.holding()], [[{ workspaceId: 'web-app' }], [], 0])
+
+  const unlisted = desk({ workspaces: [web], remotes: { [web.path]: [WEB] }, create: 'unlisted' })
+  const result = await checkoutPr(unlisted.deps, KEY)
+  assert.equal(result.status, 'armed')
+  assert.ok(result.message.endsWith("Couldn't create it automatically: Orca didn't list the new workspace."), result.message)
+})
+

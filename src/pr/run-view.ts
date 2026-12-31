@@ -22,6 +22,11 @@ export interface RunHandlers {
   reread(): void
 }
 
+/** Starts the Run with the saved Install choice, reading the plan for it first when it isn't loaded yet. */
+export async function runWithSavedInstall(deps: { view: RunView | null; install: boolean; readView: () => Promise<RunView>; run: (install: boolean) => Promise<RunStatus> }): Promise<RunStatus> {
+  return deps.run(deps.view ? deps.install : (await deps.readView()).install)
+}
+
 export function sourceLabel(plan: RunPlan): string {
   if (plan.source === 'file') return `From ${RUN_FILE}`
   if (plan.source === 'detected') return `Detected. Add ${RUN_FILE} to choose the commands.`

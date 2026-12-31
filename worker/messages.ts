@@ -409,6 +409,16 @@ export function openedCheckout(name: string, source: string): string {
   return `Opened ${name}. It's already on ${source}.`
 }
 
+export const WORKSPACE_NOT_LISTED = "Orca didn't list the new workspace"
+
+export function createdCheckout(source: string): string {
+  return `Created a workspace on ${source} and opened it.`
+}
+
+export function autoCreateFailed(reason: string): string {
+  return `Couldn't create it automatically: ${reason.trim().replace(/[.\s]+$/, '')}.`
+}
+
 export function armedCheckout({ repo, branch, base, prId, target }: { repo: string; branch: string; base: string; prId: number; target: string }): string {
   return (
     `Now create a new workspace in Orca from the ${repo} project. It will check out ${branch} from ${base} (or ${branch}-2 if that name is taken), ` +
@@ -600,9 +610,7 @@ export function noRepoWorkspace(repo: string): string {
   return `Open a local workspace of ${repo} first.`
 }
 
-export function walkthroughNoWorkspace(repo: string): string {
-  return `Open or clone ${repo} in Orca first.`
-}
+export const WALKTHROUGH_AFTER_CHECKOUT = 'Then press Walk me through again.'
 
 export const WALKTHROUGH_TITLE = 'Walkthrough'
 export const WALKTHROUGH_STARTING = 'The walkthrough is already starting.'
