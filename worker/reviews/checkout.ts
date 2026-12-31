@@ -15,6 +15,7 @@ import {
   WORKSPACE_NOT_LISTED
 } from '../messages'
 import { messageOf } from '../../src/shared/messages'
+import type { StorePort } from '../connections'
 import type { Arm, ArmedBranch } from '../workspace/arm'
 import type { CreateGuard } from '../workspace/create-guard'
 import { focusedWorkspace, isLocalWorkspace, listWorkspaces, type HostCall, type WorkspaceEntry } from '../workspace/focused'
@@ -29,6 +30,28 @@ export interface CheckoutDeps {
   creating: Pick<CreateGuard, 'hold'>
   pullRequest: (key: ReviewKey) => Promise<RawPullRequest>
   log: (message: string) => void
+  /** The workspaces checkout created, for when Orca named the branch apart from the pull request's. */
+  made?: MadeWorkspaces
+}
+
+export interface MadeWorkspaces {
+  of(key: ReviewKey): string | null
+  remember(key: ReviewKey, workspaceId: string): Promise<void>
+}
+
+const MADE_KEY = 'prMadeWorkspaces'
+
+/** Remembers the workspace checkout created per pull request, in the plugin's storage. */
+export async function createMadeWorkspaces(store: StorePort): Promise<MadeWorkspaces> {
+  const made = (await store.get<Record<string, string>>(MADE_KEY)) ?? {}
+  const id = (key: ReviewKey) => `${key.org}/${key.repoId}/${key.prId}`
+  return {
+    of: key => made[id(key)] ?? null,
+    async remember(key, workspaceId) {
+      made[id(key)] = workspaceId
+      await store.set(MADE_KEY, made)
+    }
+  }
 }
 
 export interface CheckedOut {
@@ -58,7 +81,7 @@ export async function checkoutPrAt(deps: CheckoutDeps, key: ReviewKey): Promise<
   if (!first) return { result: refused(noRepoWorkspace(pr.repoName)) }
 
   const { workspace, remote } = first
-  if (onBranch(workspace, pr.source)) {
+  if (onBranch(workspace, pr.source, deps.made?.of(key))) {
     await deps.call('workspace.open', { workspaceId: workspace.id })
     return { result: { status: 'opened', message: openedCheckout(workspace.name, pr.source) }, workspace }
   }
@@ -69,6 +92,7 @@ export async function checkoutPrAt(deps: CheckoutDeps, key: ReviewKey): Promise<
     const created = await createOnBranch(deps, { projectId: workspace.projectId, branch: pr.source, base })
     if ('workspace' in created) {
       deps.arm.disarm({ org: key.org, prId: pr.prId })
+      await deps.made?.remember(key, created.workspace.id).catch((error: unknown) => deps.log(`Check out: couldn't remember the new workspace: ${messageOf(error)}`))
       return { result: { status: 'opened', message: createdCheckout(pr.source) }, workspace: created.workspace, created: true }
     }
     deps.log(`Check out: couldn't create a workspace on the pull request's branch: ${created.reason}`)
@@ -99,7 +123,7 @@ async function createOnBranch(deps: CheckoutDeps, { projectId, branch, base }: {
 export async function branchWorkspace(deps: Omit<CheckoutDeps, 'arm' | 'creating'>, key: ReviewKey): Promise<WorkspaceEntry | null> {
   const pr = toPrSummary(await deps.pullRequest(key), key.org)
   const { found } = await rankedWorkspaces(deps, key, pr)
-  return found.find(entry => onBranch(entry.workspace, pr.source))?.workspace ?? null
+  return found.find(entry => onBranch(entry.workspace, pr.source, deps.made?.of(key)))?.workspace ?? null
 }
 
 async function rankedWorkspaces(deps: Omit<CheckoutDeps, 'arm' | 'creating' | 'pullRequest'>, key: ReviewKey, pr: PrSummary) {
@@ -109,12 +133,17 @@ async function rankedWorkspaces(deps: Omit<CheckoutDeps, 'arm' | 'creating' | 'p
   const local = listed.filter(isLocalWorkspace)
   const found = await workspacesOfRepo(deps, local, target)
   const rank = (workspace: WorkspaceEntry) =>
-    (onBranch(workspace, pr.source) ? 0 : 4) + (workspace.kind === 'worktree' ? 0 : 2) + (workspace.id === focused?.id ? 0 : 1)
+    (onBranch(workspace, pr.source, deps.made?.of(key)) ? 0 : 4) + (workspace.kind === 'worktree' ? 0 : 2) + (workspace.id === focused?.id ? 0 : 1)
   return { found: found.sort((a, b) => rank(a.workspace) - rank(b.workspace)), focused }
 }
 
-function onBranch(workspace: WorkspaceEntry, branch: string): boolean {
-  return branchName(workspace.branch ?? '') === branch
+/**
+ * On the branch, or the workspace checkout made for it: Orca names the branch `<branch>-2` when a local
+ * branch of that name already exists, and it still holds the pull request's code while its name begins so.
+ */
+function onBranch(workspace: WorkspaceEntry, branch: string, made?: string | null): boolean {
+  const name = branchName(workspace.branch ?? '')
+  return name === branch || (workspace.id === made && name.startsWith(branch))
 }
 
 function refused(message: string): CheckoutResult {

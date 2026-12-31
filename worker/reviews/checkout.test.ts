@@ -5,7 +5,8 @@ import { fixture, ORG, PROJECT, REPO } from '../boards/fake-ado'
 import type { ArmedBranch } from '../workspace/arm'
 import type { HostCall, WorkspaceEntry } from '../workspace/focused'
 import type { AdoRemote } from '../workspace/remotes'
-import { checkoutPr, checkoutPrAt, type CheckoutDeps } from './checkout'
+import { memoryStore } from '../test-support'
+import { branchWorkspace, checkoutPr, checkoutPrAt, createMadeWorkspaces, type CheckoutDeps } from './checkout'
 
 const KEY: ReviewKey = { org: ORG, projectId: PROJECT, repoId: REPO, prId: 4110 }
 const SOURCE = 'hotfix/1211-login-redirect'
@@ -250,3 +251,14 @@ test('a failed create falls back to arming the branch, and says why', async () =
   assert.ok(result.message.endsWith("Couldn't create it automatically: Orca didn't list the new workspace."), result.message)
 })
 
+test("a workspace Orca made on <branch>-2 counts as on the branch, so the next checkout reuses it", async () => {
+  const web = workspace('web-app', { branch: 'feature/1204-search', projectId: 'proj-web' })
+  const renamed = workspace('ws-new', { branch: `${SOURCE}-2`, projectId: 'proj-web' })
+  const d = desk({ workspaces: [web], remotes: { [web.path]: [WEB], [renamed.path]: [WEB] }, create: renamed })
+  const deps = { ...d.deps, made: await createMadeWorkspaces(memoryStore().store) }
+  assert.equal((await checkoutPrAt(deps, KEY)).created, true)
+  const again = await checkoutPrAt(deps, KEY)
+  assert.deepEqual([again.result.status, again.workspace?.id, again.created], ['opened', 'ws-new', undefined])
+  assert.equal((await branchWorkspace(deps, KEY))?.id, 'ws-new')
+  assert.equal(d.created.length, 1, 'no second workspace is created')
+})

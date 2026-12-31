@@ -64,7 +64,7 @@ import { watchPrSettings } from './prs/settings'
 import { prShareSource } from './prs/share-source'
 import { createReviewActions } from './reviews/actions'
 import type { ReviewKey } from '../src/shared/reviews'
-import { branchWorkspace, checkoutPr, checkoutPrAt } from './reviews/checkout'
+import { branchWorkspace, checkoutPr, checkoutPrAt, createMadeWorkspaces } from './reviews/checkout'
 import { createWalkthroughs } from './reviews/walkthrough'
 import { createWalkthroughStore } from './reviews/walkthrough-store'
 import { registerReviewHandlers } from './reviews/handlers'
@@ -465,7 +465,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerWorkHandlers(host, { boards, http, call })
   registerSprintHandlers(host, { http, orgs: () => connections.list(), call, swr })
   registerPrHandlers(host, { prs, actions: prActions, clipboard })
-  const checkoutDeps = { call, remotes, arm, creating, pullRequest: (input: ReviewKey) => reviews.pullRequest(input), log }
+  const checkoutDeps = { call, remotes, arm, creating, made: await createMadeWorkspaces(store), pullRequest: (input: ReviewKey) => reviews.pullRequest(input), log }
   const runs = createRuns({
     call,
     store,
