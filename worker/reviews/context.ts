@@ -5,7 +5,7 @@ import { cutText } from '../ado/cut-text'
 import { htmlToMarkdown } from '../ado/html'
 import type { AdoHttp } from '../ado/http'
 import { orgWebUrl } from '../ado/org'
-import { isBlockingAndEnabled, isBuildPolicy, loadEvaluations, type RawEvaluation } from '../ado/policy'
+import { buildIdOf, isBlockingAndEnabled, isBuildPolicy, loadEvaluations, requeueOf } from '../ado/policy'
 import { pullRequestWorkItems } from '../ado/pullrequests'
 import { expectList, shaped } from '../ado/shape'
 import { readFields, textOr, workItemUrl, type RawWorkItem } from '../ado/workitems'
@@ -87,11 +87,6 @@ function statusOf(status: string): CheckStatus {
   }
 }
 
-const buildIdOf = (evaluation: RawEvaluation): number | null => {
-  const id = Number(evaluation.context?.buildId)
-  return Number.isSafeInteger(id) && id > 0 ? id : null
-}
-
 /** The policies on the pull request, with a link to each build check's run when it can be read. */
 export async function readChecks({ http, key, signal }: ContextLoad, builds: BuildCache): Promise<PrCheck[]> {
   const evaluations = (await loadEvaluations(http, key.org, key)).filter(evaluation => evaluation.configuration?.isEnabled !== false)
@@ -118,7 +113,9 @@ export async function readChecks({ http, key, signal }: ContextLoad, builds: Bui
       kind: build ? 'build' : 'policy',
       status: statusOf(evaluation.status),
       blocking: isBlockingAndEnabled(evaluation),
-      url: run && id !== null ? runWebUrl(key.org, run.project.name, id) : null
+      url: run && id !== null ? runWebUrl(key.org, run.project.name, id) : null,
+      evaluationId: typeof evaluation.evaluationId === 'string' && evaluation.evaluationId !== '' ? evaluation.evaluationId : null,
+      requeue: requeueOf(evaluation)
     }
   })
 }

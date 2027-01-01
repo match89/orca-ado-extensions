@@ -7,6 +7,7 @@ import type { AdoHttp } from './http'
 import { expectList, shaped } from './shape'
 
 export interface RawEvaluation {
+  evaluationId?: unknown
   status: string
   configuration?: {
     isBlocking?: boolean
@@ -14,8 +15,12 @@ export interface RawEvaluation {
     type?: { displayName?: string }
     settings?: { buildDefinitionId?: unknown; displayName?: unknown }
   }
-  context?: { buildId?: unknown }
+  /** Internal to Azure DevOps and undocumented; for build policies it names the run and whether it expired. */
+  context?: { buildId?: unknown; isExpired?: unknown }
 }
+
+/** What running a build check again does: queue a new run, queue its first one (manual builds), or nothing. */
+export type Requeue = 'requeue' | 'queue' | null
 
 type BuildState = PrChecks['build']
 type PolicyState = PrChecks['policies']
@@ -75,6 +80,27 @@ export function isBuildPolicy({ configuration }: RawEvaluation): boolean {
 
 export function isBlockingAndEnabled({ configuration }: RawEvaluation): boolean {
   return configuration?.isBlocking !== false && configuration?.isEnabled !== false
+}
+
+export function buildIdOf(evaluation: RawEvaluation): number | null {
+  const id = Number(evaluation.context?.buildId)
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+/**
+ * Whether an enabled build check may run again: a failed or expired one re-queues, a manual one that never ran queues.
+ * A build that is queued or running already, and every other policy, can't.
+ */
+export function requeueOf(evaluation: RawEvaluation): Requeue {
+  if (typeof evaluation.evaluationId !== 'string' || evaluation.evaluationId === '') return null
+  if (!isBuildPolicy(evaluation) || evaluation.configuration?.isEnabled === false) return null
+  const { status } = evaluation
+  // An expired build goes back to queued with its old build id; a live queued or running one isn't expired.
+  if (status !== 'running' && status !== 'notApplicable' && evaluation.context?.isExpired === true) return 'requeue'
+  if (status === 'queued' && buildIdOf(evaluation) === null) return 'queue'
+  if (status === 'queued' || status === 'running' || status === 'notApplicable') return null
+  if (status === 'rejected' || status === 'broken') return 'requeue'
+  return null
 }
 
 function buildStateFor(status: string): BuildState {

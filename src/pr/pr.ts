@@ -9,7 +9,7 @@ import { LONG_WAIT as ACTION_WAIT } from '../shared/start-flow'
 import { actionsBar, canCancelAutoComplete, canComplete, votesOff, writing, type ActionKind } from './actions-bar'
 import { actionsCard } from './actions-view'
 import { agentReviewCard, createPrHandback, type HandbackHandlers, type PrHandback, type ReviewChange } from './handback-view'
-import { checksCard, checksChip, commitsSection, workItemsCard, type ContextHandlers, type Loaded } from './context-view'
+import { checksCard, checksChip, commitsSection, workItemsCard, type CheckActions, type ContextHandlers, type Loaded } from './context-view'
 import { createFilesView, DEFAULT_CONTEXT, orderedFiles, WHOLE_FILE, type DiffMode, type DiffState, type Reveal } from './files-view'
 import { parseDiff } from './diff-model'
 import { normalPath, walkthroughSection, type WalkHandlers } from './walkthrough-view'
@@ -55,6 +55,8 @@ interface State {
   /** Work items and checks, and the load they were read for. */
   context: Loaded<PrContext> | null
   contextFor: number | null
+  /** Checks whose re-queue is running, by evaluation id. */
+  requeuing: Set<string>
   commits: Loaded<PrCommits> | null
   commitsFor: number | null
   busy: Set<ActionKind>
@@ -591,7 +593,7 @@ function sectionBody(review: PrReview, section: Exclude<Section, 'files'>): HTML
     return commitsSection(current?.commits ?? { status: 'loading' }, contextHandlers(() => current && retryCommits(current, review)))
   }
   const context = current?.context ?? { status: 'loading' }
-  const parts = contextHandlers(() => current && retryContext(current, review))
+  const parts = { ...contextHandlers(() => current && retryContext(current, review)), checks: review.pr.status === 'active' ? checkActions : undefined }
   const agent = current?.handback ? agentReviewCard(current.handback.state(), handbackHandlers, votesOff(review)) : null
   const actions = current?.actions ? actionsCard(current.actions.state(), customActionHandlers) : null
   if (current) fetchRun(current, review)
@@ -641,6 +643,27 @@ function contextHandlers(retry: () => void): ContextHandlers {
       else state?.openItems.delete(id)
     }
   }
+}
+
+const checkActions: CheckActions = {
+  requeue: evaluationId => void requeue(evaluationId),
+  busy: evaluationId => state?.requeuing.has(evaluationId) ?? false
+}
+
+/** Runs a build check again, then reads the pull request and its checks again; each check on its own. */
+async function requeue(evaluationId: string): Promise<void> {
+  const current = state
+  if (!current || current.requeuing.has(evaluationId) || current.review?.pr.status !== 'active') return
+  current.requeuing.add(evaluationId)
+  paint()
+  const result = await orca.plugin
+    .request('reviews.requeue', { ...current.ref, evaluationId }, LONG_WAIT)
+    .catch((error): ReviewResult => ({ ok: false, message: messageOf(error) }))
+  current.requeuing.delete(evaluationId)
+  if (state !== current) return
+  tell(result.message, result.ok ? 'success' : 'danger')
+  // The reload reads the checks again, so the row shows the queued build.
+  await load()
 }
 
 /** Work items and checks are read once per load, for the header's checks chip and for Overview. */
@@ -1328,7 +1351,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), complete: null, completing: false, confirmingReject: false, confirmingCancelAutoComplete: false, edits: {}, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, requeuing: new Set(), commits: null, commitsFor: null, busy: new Set(), complete: null, completing: false, confirmingReject: false, confirmingCancelAutoComplete: false, edits: {}, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)

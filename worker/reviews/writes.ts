@@ -3,11 +3,14 @@ import { MERGE_STRATEGY_LABELS, type AutoCompleteOptions } from '../../src/share
 import { MAX_PR_DESCRIPTION, MAX_PR_TITLE, type CompleteInput, type CompleteOptions, type CompleteResult, type PrEdit, type ReviewKey, type ReviewResult } from '../../src/shared/reviews'
 import type { AdoHttp } from '../ado/http'
 import { branchName } from '../ado/pr-links'
-import { canBypassPolicy, updatePullRequest } from '../ado/pr-writes'
+import { loadEvaluations, requeueOf } from '../ado/policy'
+import { canBypassPolicy, requeueEvaluation, updatePullRequest } from '../ado/pr-writes'
 import type { RawPullRequest } from '../ado/pullrequests'
 import {
   AUTO_COMPLETE_ALREADY_OFF,
   AUTO_COMPLETE_CANCELED,
+  BUILD_QUEUED,
+  CHECK_CHANGED,
   COMPLETE_BAD_STRATEGY,
   COMPLETE_DRAFT,
   COMPLETE_NEEDS_REASON,
@@ -38,6 +41,7 @@ export interface ReviewWrites {
   cancelAutoComplete(key: ReviewKey): Promise<ReviewResult>
   setDraft(input: ReviewKey & { draft: boolean }): Promise<ReviewResult>
   edit(input: ReviewKey & PrEdit): Promise<ReviewResult>
+  requeue(input: ReviewKey & { evaluationId: string }): Promise<ReviewResult>
 }
 
 export interface ReviewWritesDeps {
@@ -170,12 +174,30 @@ export function createReviewWrites({ http, reviews, settings, after, sleep = wai
     return { ok: true, message: title !== null ? TITLE_SAVED : DESCRIPTION_SAVED }
   }
 
+  async function requeue(input: ReviewKey & { evaluationId: string }): Promise<ReviewResult> {
+    const key = keyOf(input)
+    const id = typeof input.evaluationId === 'string' ? input.evaluationId.trim().toLowerCase() : ''
+    if (id === '') return { ok: false, message: CHECK_CHANGED }
+    const raw = await reviews.pullRequest(key)
+    if (raw.status !== 'active') return { ok: false, message: REVIEW_PR_CLOSED }
+    // The tab's list may be old: run only a check that is still on this pull request and still may run again.
+    const found = (await loadEvaluations(http, key.org, key)).find(evaluation => typeof evaluation.evaluationId === 'string' && evaluation.evaluationId.toLowerCase() === id)
+    if (!found || requeueOf(found) === null) return { ok: false, message: CHECK_CHANGED }
+    try {
+      await requeueEvaluation(http, key.org, key.projectId, found.evaluationId as string)
+    } finally {
+      after(key.org)
+    }
+    return { ok: true, message: BUILD_QUEUED }
+  }
+
   return {
     completeOptions,
     complete: input => serial(input, () => attempt(() => complete(input), message => refused(message))),
     cancelAutoComplete: input => serial(input, () => attempt(() => cancelAutoComplete(input), message => ({ ok: false, message }))),
     setDraft: input => serial(input, () => attempt(() => setDraft(input), message => ({ ok: false, message }))),
-    edit: input => serial(input, () => attempt(() => edit(input), message => ({ ok: false, message })))
+    edit: input => serial(input, () => attempt(() => edit(input), message => ({ ok: false, message }))),
+    requeue: input => serial(input, () => attempt(() => requeue(input), message => ({ ok: false, message })))
   }
 }
 

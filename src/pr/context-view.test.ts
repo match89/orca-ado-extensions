@@ -31,7 +31,7 @@ const ref = (id: number, over: Partial<PrWorkItemRef> = {}): PrWorkItemRef => ({
   ...over
 })
 const item = (id: number, over: Partial<PrWorkItem> = {}): PrWorkItem => ({ ...ref(id), acceptance: '', parent: null, ...over })
-const check = (name: string, status: PrCheck['status'], blocking = true, over: Partial<PrCheck> = {}): PrCheck => ({ name, kind: 'build', status, blocking, url: null, ...over })
+const check = (name: string, status: PrCheck['status'], blocking = true, over: Partial<PrCheck> = {}): PrCheck => ({ name, kind: 'build', status, blocking, url: null, evaluationId: null, requeue: null, ...over })
 const ready = (context: Partial<PrContext>): Loaded<PrContext> => ({ status: 'ready', value: { workItems: { value: [] }, checks: { value: [] }, ...context } })
 const commit = (n: number, over: Partial<PrCommit> = {}): PrCommit => ({ id: `${String(n).padStart(2, '0')}abcdef${'0'.repeat(30)}`, message: `Commit ${n}`, author: 'Ada', date: null, ...over })
 
@@ -102,6 +102,33 @@ test('the checks card lists checks with status and View run for linked runs', ()
     assert.deepEqual(calls, ['open https://run/1'])
     assert.ok(hasText(fake(checksCard(ready({}), h)), 'No policies apply to this pull request.'))
     assert.ok(hasText(fake(checksCard(ready({ checks: { error: 'No checks.' } }), h)), 'No checks.'))
+  }))
+
+test('the checks card offers Re-queue or Queue only on eligible rows of an active pull request, busy per row', () =>
+  withFakeDom(() => {
+    const { handlers: h } = handlers()
+    const asked: string[] = []
+    const busy = new Set<string>()
+    const checks = [
+      check('CI', 'rejected', true, { evaluationId: 'e1', requeue: 'requeue' }),
+      check('Manual', 'queued', true, { evaluationId: 'e2', requeue: 'queue' }),
+      check('Web', 'running', true, { evaluationId: 'e3' }),
+      check('Reviewers', 'approved', true, { kind: 'policy', evaluationId: 'e4' })
+    ]
+    const actions = { requeue: (id: string) => asked.push(id), busy: (id: string) => busy.has(id) }
+    const buttonsOf = (node: FakeNode) => findAll(node, n => n.tagName === 'button').map(n => [textOf(n), n.dataset.key, n.attributes.get('aria-disabled') ?? null])
+
+    const node = fake(checksCard(ready({ checks: { value: checks } }), { ...h, checks: actions }))
+    assert.deepEqual(buttonsOf(node), [
+      ['Re-queue', 'requeue:e1', null],
+      ['Queue', 'requeue:e2', null]
+    ])
+    fire(byText(node, 'Queue')!, 'click')
+    assert.deepEqual(asked, ['e2'])
+
+    busy.add('e1')
+    assert.deepEqual(buttonsOf(fake(checksCard(ready({ checks: { value: checks } }), { ...h, checks: actions })))[0], ['Queuing…', 'requeue:e1', 'true'])
+    assert.deepEqual(buttonsOf(fake(checksCard(ready({ checks: { value: checks } }), h))), [], 'no buttons once the pull request is closed')
   }))
 
 test('the checks chip sums the required checks, and is null when unknown or none are required', () => {

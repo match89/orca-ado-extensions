@@ -203,6 +203,10 @@ export interface PrCheck {
   blocking: boolean
   /** The build run, for build checks whose run can be read. */
   url: string | null
+  /** Azure DevOps' id for this policy on this pull request. */
+  evaluationId: string | null
+  /** Whether the build can run again: re-queue a failed or expired one, or queue a manual one that never ran. */
+  requeue: 'requeue' | 'queue' | null
 }
 
 export interface PrContext {

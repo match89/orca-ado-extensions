@@ -15,6 +15,14 @@ export interface ContextHandlers {
   /** Whether a work item's details are unfolded, so a redraw keeps them so. */
   isOpen(id: number): boolean
   setOpen(id: number, open: boolean): void
+  /** Running build checks again; absent once the pull request is closed. */
+  checks?: CheckActions
+}
+
+export interface CheckActions {
+  requeue(evaluationId: string): void
+  /** Whether that check's re-queue is running. */
+  busy(evaluationId: string): boolean
 }
 
 const TYPE_TONE: Record<string, string> = {
@@ -123,11 +131,26 @@ export function checksCard(loaded: Loaded<PrContext>, handlers: ContextHandlers)
           const url = check.url
           row.append(button('View run', () => handlers.open(url), 'link-button'))
         }
+        const again = requeueButton(check, handlers.checks)
+        if (again) row.append(again)
         list.append(row)
       }
       return list
     })
   )
+}
+
+function requeueButton(check: PrCheck, actions: CheckActions | undefined): HTMLElement | null {
+  const id = check.evaluationId
+  if (!actions || !check.requeue || !id) return null
+  const busy = actions.busy(id)
+  const label = busy ? 'Queuing…' : check.requeue === 'queue' ? 'Queue' : 'Re-queue'
+  const node = button(label, () => actions.requeue(id), 'button secondary small')
+  node.dataset.key = `requeue:${id}`
+  node.title = check.requeue === 'queue' ? `Queue a build for ${check.name}` : `Run ${check.name} again`
+  // aria-disabled keeps focus on the button while the build is queued.
+  if (busy) node.setAttribute('aria-disabled', 'true')
+  return node
 }
 
 /** A header chip summing the required checks, or null while unknown or when there are none. */

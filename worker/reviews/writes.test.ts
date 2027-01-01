@@ -4,7 +4,7 @@ import type { CompleteInput, CompleteResult, ReviewKey } from '../../src/shared/
 import type { OrgStatus } from '../../src/shared/types'
 import { createAdoHttp } from '../ado/http'
 import { json, ORG, ORG_URL, PROJECT, REPO, type AdoCall } from '../boards/fake-ado'
-import { ME } from '../prs/fake-prs'
+import { isEvaluations, ME } from '../prs/fake-prs'
 import { fakeReviews } from './fake-reviews'
 import { createReviews } from './service'
 import { COMPLETE_REREADS, createReviewWrites } from './writes'
@@ -313,5 +313,68 @@ test("edit passes on Azure DevOps' refusal and still refreshes the list", async 
   const { ado, writes, refreshed } = harness()
   ado.on(isPrPatch, () => json(403, { message: 'TF401027: You need the Git Contribute permission.' }))
   assert.deepEqual(await writes.edit({ ...KEY, title: 'New title' }), { ok: false, message: 'TF401027: You need the Git Contribute permission.' })
+  assert.deepEqual(refreshed, [ORG])
+})
+
+const FAILED_BUILD = 'c2d3e4f5-6666-4b7c-9d8e-0f1a2b3c4d5e'
+const isEvaluationPatch = (call: AdoCall) => call.method === 'PATCH' && call.path.includes('/_apis/policy/evaluations/')
+
+/** A harness whose pull request has one failed build check, and whose re-queue answers with the queued record. */
+function requeueHarness(evaluations: Record<string, unknown>[] = [failedBuild()]) {
+  const h = harness()
+  h.ado.on(isEvaluations, () => json(200, { count: evaluations.length, value: evaluations }))
+  h.ado.on(isEvaluationPatch, () => json(200, { ...failedBuild(), status: 'queued' }))
+  return h
+}
+
+function failedBuild(over: Record<string, unknown> = {}, context: Record<string, unknown> = { buildId: 4520 }): Record<string, unknown> {
+  return {
+    evaluationId: FAILED_BUILD,
+    status: 'rejected',
+    configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { buildDefinitionId: 42 } },
+    context,
+    ...over
+  }
+}
+
+test('requeue re-reads the checks, runs the still failed build again with an empty PATCH, and refreshes the list', async () => {
+  const { ado, writes, refreshed } = requeueHarness()
+  assert.deepEqual(await writes.requeue({ ...KEY, evaluationId: FAILED_BUILD.toUpperCase() }), { ok: true, message: 'Build queued.' })
+  const [patch, ...more] = writesIn(ado.calls)
+  assert.equal(more.length, 0)
+  assert.equal(patch.path, `/${ORG}/${PROJECT}/_apis/policy/evaluations/${FAILED_BUILD}`)
+  assert.equal(patch.query.get('api-version'), '7.1-preview.1')
+  assert.equal(patch.body, undefined)
+  assert.equal(ado.calls.findIndex(isEvaluations) < ado.calls.indexOf(patch), true, 'checks are read before the PATCH')
+  assert.deepEqual(refreshed, [ORG])
+
+  const manual = requeueHarness([failedBuild({ status: 'queued' }, {})])
+  assert.deepEqual(await manual.writes.requeue({ ...KEY, evaluationId: FAILED_BUILD }), { ok: true, message: 'Build queued.' })
+})
+
+test('requeue refuses a check that changed meanwhile, one that is not a build, and a closed pull request', async () => {
+  const changed = 'This check changed. Refresh to see it.'
+  const cases: [string, Record<string, unknown>[] | null, string, string][] = [
+    ['gone', [], FAILED_BUILD, changed],
+    ['running now', [failedBuild({ status: 'running' })], FAILED_BUILD, changed],
+    ['queued with a build', [failedBuild({ status: 'queued' })], FAILED_BUILD, changed],
+    ['passed', [failedBuild({ status: 'approved' })], FAILED_BUILD, changed],
+    ['disabled', [failedBuild({ configuration: { isEnabled: false, type: { displayName: 'Build' }, settings: { buildDefinitionId: 42 } } })], FAILED_BUILD, changed],
+    ['not a build', [failedBuild({ configuration: { isEnabled: true, type: { displayName: 'Minimum number of reviewers' }, settings: {} } })], FAILED_BUILD, changed],
+    ['no id', [failedBuild()], '  ', changed],
+    ['closed', null, FAILED_BUILD, 'This pull request is no longer active.']
+  ]
+  for (const [name, evaluations, evaluationId, message] of cases) {
+    const h = requeueHarness(evaluations ?? [failedBuild()])
+    if (evaluations === null) h.ado.review.pr!.status = 'completed'
+    assert.deepEqual(await h.writes.requeue({ ...KEY, evaluationId }), { ok: false, message }, name)
+    assert.deepEqual([writesIn(h.ado.calls), h.refreshed], [[], []], name)
+  }
+})
+
+test("requeue passes on Azure DevOps' refusal and still refreshes the list", async () => {
+  const { ado, writes, refreshed } = requeueHarness()
+  ado.on(isEvaluationPatch, () => json(403, { message: 'TF401027: You need the Contribute to pull requests permission.' }))
+  assert.deepEqual(await writes.requeue({ ...KEY, evaluationId: FAILED_BUILD }), { ok: false, message: 'TF401027: You need the Contribute to pull requests permission.' })
   assert.deepEqual(refreshed, [ORG])
 })

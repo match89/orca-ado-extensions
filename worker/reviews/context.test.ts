@@ -127,12 +127,12 @@ test('checks name, map and link each policy, skip disabled ones, and keep the bu
     })
   )
   const expected: PrCheck[] = [
-    { name: 'Minimum number of reviewers', kind: 'policy', status: 'approved', blocking: true, url: null },
-    { name: 'Web validation', kind: 'build', status: 'rejected', blocking: true, url: `${ORG_URL}/Fabrikam%20Web/_build/results?buildId=4520` },
-    { name: 'web-app-cd', kind: 'build', status: 'running', blocking: true, url: `${ORG_URL}/Fabrikam%20Web/_build/results?buildId=4520` },
-    { name: 'Build', kind: 'build', status: 'queued', blocking: false, url: null },
-    { name: 'Comment requirements', kind: 'policy', status: 'notApplicable', blocking: true, url: null },
-    { name: 'Build', kind: 'build', status: 'approved', blocking: true, url: null }
+    { name: 'Minimum number of reviewers', kind: 'policy', status: 'approved', blocking: true, url: null, evaluationId: null, requeue: null },
+    { name: 'Web validation', kind: 'build', status: 'rejected', blocking: true, url: `${ORG_URL}/Fabrikam%20Web/_build/results?buildId=4520`, evaluationId: null, requeue: null },
+    { name: 'web-app-cd', kind: 'build', status: 'running', blocking: true, url: `${ORG_URL}/Fabrikam%20Web/_build/results?buildId=4520`, evaluationId: null, requeue: null },
+    { name: 'Build', kind: 'build', status: 'queued', blocking: false, url: null, evaluationId: null, requeue: null },
+    { name: 'Comment requirements', kind: 'policy', status: 'notApplicable', blocking: true, url: null, evaluationId: null, requeue: null },
+    { name: 'Build', kind: 'build', status: 'approved', blocking: true, url: null, evaluationId: null, requeue: null }
   ]
   assert.deepEqual((await reviews.context(KEY)).checks, { value: expected })
   assert.deepEqual(ado.calls.filter(isBuildGet).map(buildIdOf).sort(), [4520, 4521], 'each run read once; the failed read leaves no link')
@@ -140,6 +140,49 @@ test('checks name, map and link each policy, skip disabled ones, and keep the bu
   const count = ado.calls.length
   assert.deepEqual((await reviews.context(KEY)).checks, { value: expected })
   assert.deepEqual(ado.calls.slice(count).filter(isBuildGet).map(buildIdOf), [4521], 'the read run is kept, the failed one is tried again')
+})
+
+test('checks offer to run an enabled build again when it failed or expired, and to queue a manual one that never ran', async () => {
+  const { ado, reviews } = harness()
+  const id = (n: number) => `0000000${n}-aaaa-4bbb-8ccc-dddddddddddd`
+  const withId = (n: number, status: string, configuration: Record<string, unknown>, context: Record<string, unknown> | null = null) => ({
+    ...evaluation(status, configuration, context),
+    evaluationId: id(n)
+  })
+  ado.on(isEvaluations, () =>
+    json(200, {
+      value: [
+        withId(1, 'rejected', buildPolicy({ displayName: 'Rejected' }), { buildId: 4520 }),
+        withId(2, 'broken', buildPolicy({ displayName: 'Broken' })),
+        withId(3, 'queued', buildPolicy({ displayName: 'Expired' }), { buildId: 4520, isExpired: true }),
+        withId(4, 'queued', buildPolicy({ displayName: 'Manual', manualQueueOnly: true }), { isExpired: false }),
+        withId(5, 'queued', buildPolicy({ displayName: 'Waiting' }), { buildId: 4520 }),
+        withId(6, 'running', buildPolicy({ displayName: 'Running' }), { buildId: 4520, isExpired: true }),
+        withId(7, 'approved', buildPolicy({ displayName: 'Passed' }), { buildId: 4520, isExpired: false }),
+        withId(8, 'rejected', { type: { displayName: 'Minimum number of reviewers' }, isEnabled: true, isBlocking: true }),
+        withId(9, 'rejected', buildPolicy({ displayName: 'Disabled' }, { isEnabled: false }), { buildId: 4520 }),
+        withId(10, 'notApplicable', buildPolicy({ displayName: 'Elsewhere' }), { isExpired: true }),
+        evaluation('rejected', buildPolicy({ displayName: 'No id' }), { buildId: 4520 })
+      ]
+    })
+  )
+  const context = await reviews.context(KEY)
+  assert.ok('value' in context.checks)
+  assert.deepEqual(
+    context.checks.value.map(check => [check.name, check.evaluationId, check.requeue]),
+    [
+      ['Rejected', id(1), 'requeue'],
+      ['Broken', id(2), 'requeue'],
+      ['Expired', id(3), 'requeue'],
+      ['Manual', id(4), 'queue'],
+      ['Waiting', id(5), null],
+      ['Running', id(6), null],
+      ['Passed', id(7), null],
+      ['Minimum number of reviewers', id(8), null],
+      ['Elsewhere', id(10), null],
+      ['No id', null, null]
+    ]
+  )
 })
 
 test('commits reads 101, drops malformed ids, keeps the first line, and says when there are more', async () => {

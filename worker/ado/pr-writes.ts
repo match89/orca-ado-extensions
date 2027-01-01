@@ -20,6 +20,20 @@ export async function updatePullRequest(http: AdoHttp, org: string, key: PrKey, 
 }
 
 /**
+ * Runs a policy evaluation again; for a build policy Azure DevOps queues a new build (cancelling a running one).
+ * The documented request has no body.
+ */
+export async function requeueEvaluation(http: AdoHttp, org: string, projectId: string, evaluationId: string): Promise<void> {
+  await http.json({
+    org,
+    project: projectId,
+    method: 'PATCH',
+    path: `/_apis/policy/evaluations/${encodeURIComponent(evaluationId)}`,
+    apiVersion: '7.1-preview.1'
+  })
+}
+
+/**
  * The security token of a branch: each name part is its UTF-16LE bytes in hex, slashes kept,
  * so "users/ada" becomes "refs/heads/75007300650072007300/610064006100/" after the repo.
  */
