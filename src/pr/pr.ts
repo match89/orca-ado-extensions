@@ -243,6 +243,8 @@ const actionHandlers = {
     void act(current, 'cancelAutoComplete', ref => orca.plugin.request('reviews.cancelAutoComplete', ref, LONG_WAIT))
     focusChrome('cancel-auto-complete')
   },
+  publish: () => setDraft(false),
+  markDraft: () => setDraft(true),
   checkout: () => {
     const current = state
     if (!current || current.busy.has('checkout')) return
@@ -416,6 +418,16 @@ function watchCompletion(current: State): void {
   next()
 }
 
+function setDraft(draft: boolean): void {
+  const current = state
+  if (!current || writing({ busy: current.busy, completing: current.completing })) return
+  void act(current, 'draft', ref => orca.plugin.request('reviews.setDraft', { ...ref, draft }, LONG_WAIT)).then(() => {
+    // Publish and Mark as draft swap places, so focus follows to whichever now shows.
+    if (state !== current || (document.activeElement && document.activeElement !== document.body)) return
+    focusChrome(current.review?.pr.isDraft ? 'publish' : 'mark-draft')
+  })
+}
+
 /** Runs one header action at a time per kind; its result shows as a note, and the pull request reads again. */
 async function act(current: State, kind: ActionKind, send: (ref: ReviewKey) => Promise<ReviewResult>): Promise<void> {
   if (current.busy.has(kind)) return
@@ -425,7 +437,7 @@ async function act(current: State, kind: ActionKind, send: (ref: ReviewKey) => P
   current.busy.delete(kind)
   if (state !== current) return
   tell(result.message, !result.ok ? 'danger' : result.warn ? 'info' : 'success')
-  void load()
+  await load()
 }
 
 function paint(): void {
@@ -435,6 +447,7 @@ function paint(): void {
   // Someone closed or drafted the pull request meanwhile: there is nothing left to complete.
   if (current.complete && current.review && !canComplete(current.review) && !current.busy.has('write')) current.complete = null
   if (current.review && !canCancelAutoComplete(current.review)) current.confirmingCancelAutoComplete = false
+  if (current.review && votesOff(current.review)) current.confirmingReject = false
   const chips = [checksChip(current.context), current.completing ? { text: 'Completing…', tone: 'info' } : null].filter(chip => chip !== null)
   const head = header(
     { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language, chips },

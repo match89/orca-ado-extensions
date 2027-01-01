@@ -205,3 +205,61 @@ test('cancelAutoComplete waits for a running complete and then finds the pull re
   assert.deepEqual(await canceling, { ok: false, message: 'This pull request is no longer active.' })
   assert.equal(writesIn(ado.calls).length, 1)
 })
+
+test('setDraft publishes a draft and marks an active pull request as draft, and says when it already is', async () => {
+  const publish = harness()
+  publish.ado.review.pr!.isDraft = true
+  assert.deepEqual(await publish.writes.setDraft({ ...KEY, draft: false }), { ok: true, message: 'Published — reviewers can vote now.' })
+  assert.deepEqual(writesIn(publish.ado.calls).map(call => call.body), [{ isDraft: false }])
+  assert.deepEqual(publish.refreshed, [ORG])
+
+  const mark = harness()
+  mark.ado.review.pr!.isDraft = false
+  assert.deepEqual(await mark.writes.setDraft({ ...KEY, draft: true }), { ok: true, message: 'Marked as draft.' })
+  assert.deepEqual(writesIn(mark.ado.calls).map(call => call.body), [{ isDraft: true }])
+  assert.deepEqual(mark.refreshed, [ORG])
+
+  const drafted = harness()
+  drafted.ado.review.pr!.isDraft = true
+  assert.deepEqual(await drafted.writes.setDraft({ ...KEY, draft: true }), { ok: true, message: 'Already a draft.' })
+  const published = harness()
+  published.ado.review.pr!.isDraft = false
+  assert.deepEqual(await published.writes.setDraft({ ...KEY, draft: false }), { ok: true, message: 'Already published.' })
+  assert.deepEqual([writesIn(drafted.ado.calls), drafted.refreshed, writesIn(published.ado.calls), published.refreshed], [[], [], [], []])
+})
+
+test("setDraft refuses on a closed pull request and passes on Azure DevOps' refusal", async () => {
+  const closed = harness()
+  Object.assign(closed.ado.review.pr!, { status: 'completed', isDraft: true })
+  assert.deepEqual(await closed.writes.setDraft({ ...KEY, draft: false }), { ok: false, message: 'This pull request is no longer active.' })
+  assert.deepEqual([writesIn(closed.ado.calls), closed.refreshed], [[], []])
+
+  const denied = harness()
+  denied.ado.review.pr!.isDraft = false
+  denied.ado.on(isPrPatch, () => json(403, { message: 'TF401027: You need the Git Contribute permission.' }))
+  assert.deepEqual(await denied.writes.setDraft({ ...KEY, draft: true }), { ok: false, message: 'TF401027: You need the Git Contribute permission.' })
+  assert.deepEqual(denied.refreshed, [ORG])
+})
+
+test('setDraft waits for a running cancel auto-complete, then reads the pull request afresh', async () => {
+  const { ado, writes } = harness()
+  Object.assign(ado.review.pr!, { isDraft: false, autoCompleteSetBy: { id: ME } })
+  let release!: () => void
+  const held = new Promise<void>(resolve => (release = resolve))
+  ado.on(isPrPatch, async call => {
+    if ('autoCompleteSetBy' in (call.body as Record<string, unknown>)) {
+      await held
+      ado.review.pr!.isDraft = true
+      delete ado.review.pr!.autoCompleteSetBy
+    }
+    return json(200, structuredClone(ado.review.pr))
+  })
+  const canceling = writes.cancelAutoComplete(KEY)
+  const drafting = writes.setDraft({ ...KEY, draft: true })
+  for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(writesIn(ado.calls).length, 1)
+  release()
+  assert.deepEqual(await canceling, { ok: true, message: 'Auto-complete canceled.' })
+  assert.deepEqual(await drafting, { ok: true, message: 'Already a draft.' })
+  assert.equal(writesIn(ado.calls).length, 1)
+})

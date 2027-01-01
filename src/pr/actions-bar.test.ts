@@ -3,7 +3,7 @@ import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../boar
 import { prOf } from '../panel/prs/fixtures'
 import { reviewOf } from './fixtures'
 import type { PrReview } from '../shared/reviews'
-import { actionsBar, canAutoComplete, canCancelAutoComplete, canComplete, votesOff, type ActionKind, type ActionsHandlers, type ActionsModel } from './actions-bar'
+import { actionsBar, canAutoComplete, canCancelAutoComplete, canComplete, canMarkDraft, canPublish, votesOff, type ActionKind, type ActionsHandlers, type ActionsModel } from './actions-bar'
 
 const fake = (node: HTMLElement) => node as unknown as FakeNode
 const byKey = (root: FakeNode, key: string) => find(root, node => node.dataset.key === key)
@@ -23,6 +23,8 @@ function draw(over: Partial<ActionsModel> = {}, busy: ActionKind[] = []) {
     askCancelAutoComplete: () => calls.push('askCancelAutoComplete'),
     keepAutoComplete: () => calls.push('keepAutoComplete'),
     cancelAutoComplete: () => calls.push('cancelAutoComplete'),
+    publish: () => calls.push('publish'),
+    markDraft: () => calls.push('markDraft'),
     complete: () => calls.push('complete'),
     checkout: () => calls.push('checkout'),
     cancelCheckout: () => calls.push('cancelCheckout'),
@@ -58,7 +60,7 @@ test('the four vote buttons mark my vote, and Reject asks first instead of votin
       assert.equal(byKey(node, key)!.title, 'Your current vote')
     }
     const { node, calls } = draw()
-    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'auto-complete', 'checkout', 'walkthrough', 'share'])
+    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'auto-complete', 'mark-draft', 'checkout', 'walkthrough', 'share'])
     assert.deepEqual(VOTE_KEYS.map(k => byKey(node, k)!.attributes.get('aria-pressed')), ['false', 'false', 'false', 'false'])
     assert.deepEqual(VOTE_KEYS.map(k => textOf(byKey(node, k)!)), ['Approve', 'Approve with suggestions', 'Wait for author', 'Reject'])
     for (const key of VOTE_KEYS) fire(byKey(node, key)!, 'click')
@@ -68,7 +70,7 @@ test('the four vote buttons mark my vote, and Reject asks first instead of votin
 test('confirming a reject shows Reject, which votes, and Cancel', () =>
   withFakeDom(() => {
     const { node, calls } = draw({ confirmingReject: true })
-    assert.deepEqual(keysOf(node), ['reject-confirm', 'reject-cancel', 'complete', 'auto-complete', 'checkout', 'walkthrough', 'share'])
+    assert.deepEqual(keysOf(node), ['reject-confirm', 'reject-cancel', 'complete', 'auto-complete', 'mark-draft', 'checkout', 'walkthrough', 'share'])
     assert.equal(find(node, n => n.attributes.get('role') === 'alertdialog')!.attributes.get('aria-label'), 'Confirm reject')
     fire(byKey(node, 'reject-confirm')!, 'click')
     fire(byKey(node, 'reject-cancel')!, 'click')
@@ -159,7 +161,7 @@ test('Cancel auto-complete shows only on an active pull request with auto-comple
     assert.equal(byKey(draw({ review: withPr({ autoComplete: true, status: 'abandoned' }) }).node, 'cancel-auto-complete'), undefined)
 
     const { node, calls } = draw({ review: withPr({ autoComplete: true }) })
-    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'cancel-auto-complete', 'checkout', 'walkthrough', 'share'])
+    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'cancel-auto-complete', 'mark-draft', 'checkout', 'walkthrough', 'share'])
     const cancel = byKey(node, 'cancel-auto-complete')!
     assert.deepEqual([cancel.className, cancel.attributes.get('aria-disabled')], ['button secondary small', undefined])
     fire(cancel, 'click')
@@ -169,7 +171,7 @@ test('Cancel auto-complete shows only on an active pull request with auto-comple
 test('confirming Cancel auto-complete asks first; Keep it and Esc keep it', () =>
   withFakeDom(() => {
     const { node, calls } = draw({ review: withPr({ autoComplete: true }), confirmingCancelAutoComplete: true })
-    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'cancel-ac-confirm', 'cancel-ac-keep', 'checkout', 'walkthrough', 'share'])
+    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'cancel-ac-confirm', 'cancel-ac-keep', 'mark-draft', 'checkout', 'walkthrough', 'share'])
     const dialog = find(node, n => n.attributes.get('aria-label') === 'Confirm cancel auto-complete')!
     assert.deepEqual([dialog.attributes.get('role'), textOf(dialog)], ['alertdialog', 'Cancel auto-complete?Cancel auto-completeKeep it'])
     assert.equal(byKey(node, 'cancel-ac-confirm')!.className, 'button danger small')
@@ -194,4 +196,57 @@ test('Cancel auto-complete is held while any write runs or completion is pending
     assert.deepEqual(held({}, ['vote']), ['Cancel auto-complete', null, false])
     const confirm = draw({ review, confirmingCancelAutoComplete: true }, ['write']).node
     assert.deepEqual([byKey(confirm, 'cancel-ac-confirm')!.disabled, byKey(confirm, 'cancel-ac-keep')!.disabled], [true, false])
+  }))
+
+test('an active draft offers Publish first; an active ready pull request offers Mark as draft; a closed one neither', () =>
+  withFakeDom(() => {
+    assert.deepEqual([canPublish(reviewOf()), canMarkDraft(reviewOf())], [false, true])
+    assert.deepEqual([canPublish(withPr({ isDraft: true })), canMarkDraft(withPr({ isDraft: true }))], [true, false])
+    assert.deepEqual([canPublish(withPr({ isDraft: true, status: 'abandoned' })), canMarkDraft(withPr({ status: 'completed' }))], [false, false])
+
+    const drafted = draw({ review: withPr({ isDraft: true }) })
+    assert.deepEqual(keysOf(drafted.node), [...VOTE_KEYS, 'publish', 'checkout', 'walkthrough', 'share'])
+    const publish = byKey(drafted.node, 'publish')!
+    assert.deepEqual([textOf(publish), publish.className, publish.title, publish.attributes.get('aria-disabled')], ['Publish', 'button small', 'Publish this draft so reviewers are notified and can vote', undefined])
+    fire(publish, 'click')
+    assert.deepEqual(drafted.calls, ['publish'])
+
+    const ready = draw()
+    const mark = byKey(ready.node, 'mark-draft')!
+    assert.deepEqual([textOf(mark), mark.className, mark.attributes.get('aria-disabled')], ['Mark as draft', 'button secondary small', undefined])
+    fire(mark, 'click')
+    assert.deepEqual(ready.calls, ['markDraft'])
+
+    for (const status of ['completed', 'abandoned'] as const) {
+      const keys = keysOf(draw({ review: withPr({ status, isDraft: status === 'abandoned' }) }).node)
+      assert.deepEqual([keys.includes('publish'), keys.includes('mark-draft')], [false, false], status)
+    }
+  }))
+
+test('Publish and Mark as draft are held while any write runs, and hold the other writes while they run', () =>
+  withFakeDom(() => {
+    const draft = withPr({ isDraft: true })
+    const state = (key: string, over: Partial<ActionsModel>, busy: ActionKind[]) => {
+      const node = byKey(draw(over, busy).node, key)!
+      return [textOf(node), node.attributes.get('aria-disabled') ?? null]
+    }
+    assert.deepEqual(state('publish', { review: draft }, ['draft']), ['Publishing…', 'true'])
+    assert.deepEqual(state('mark-draft', {}, ['draft']), ['Marking…', 'true'])
+    for (const busy of ['write', 'autoComplete', 'cancelAutoComplete'] as const) {
+      assert.deepEqual(state('publish', { review: draft }, [busy]), ['Publish', 'true'], busy)
+      assert.deepEqual(state('mark-draft', {}, [busy]), ['Mark as draft', 'true'], busy)
+    }
+    assert.deepEqual(state('mark-draft', { completing: true }, []), ['Mark as draft', 'true'])
+    assert.deepEqual(state('mark-draft', {}, ['vote']), ['Mark as draft', null])
+
+    const held = draw({}, ['draft']).node
+    assert.deepEqual([byKey(held, 'complete')!.disabled, byKey(held, 'auto-complete')!.disabled], [true, true])
+    const cancel = byKey(draw({ review: withPr({ autoComplete: true }) }, ['draft']).node, 'cancel-auto-complete')!
+    assert.equal(cancel.attributes.get('aria-disabled'), 'true')
+  }))
+
+test('a Reject confirm left open on a draft can no longer reject', () =>
+  withFakeDom(() => {
+    const { node } = draw({ confirmingReject: true, review: withPr({ isDraft: true }) })
+    assert.equal(byKey(node, 'reject-confirm')!.disabled, true)
   }))

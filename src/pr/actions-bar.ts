@@ -3,7 +3,7 @@ import { button, el } from './view'
 import { alsoRunCheck } from './walkthrough-view'
 
 /** `write` is the pull request write running now, such as Complete; one at a time. */
-export type ActionKind = 'vote' | 'autoComplete' | 'cancelAutoComplete' | 'checkout' | 'write'
+export type ActionKind = 'vote' | 'autoComplete' | 'cancelAutoComplete' | 'draft' | 'checkout' | 'write'
 
 export interface ActionsModel {
   review: PrReview
@@ -30,6 +30,8 @@ export interface ActionsHandlers {
   askCancelAutoComplete(): void
   keepAutoComplete(): void
   cancelAutoComplete(): void
+  publish(): void
+  markDraft(): void
   complete(): void
   checkout(): void
   cancelCheckout(): void
@@ -61,13 +63,21 @@ export function canCancelAutoComplete(review: PrReview): boolean {
   return review.pr.status === 'active' && review.pr.autoComplete
 }
 
+export function canPublish(review: PrReview): boolean {
+  return review.pr.status === 'active' && review.pr.isDraft
+}
+
+export function canMarkDraft(review: PrReview): boolean {
+  return review.pr.status === 'active' && !review.pr.isDraft
+}
+
 export function canComplete(review: PrReview): boolean {
   return review.pr.status === 'active' && !review.pr.isDraft
 }
 
 /** True while a pull request write runs or Azure DevOps is still completing, so no other write starts. */
 export function writing(model: Pick<ActionsModel, 'busy' | 'completing'>): boolean {
-  return model.busy.has('write') || model.busy.has('autoComplete') || model.busy.has('cancelAutoComplete') || model.completing === true
+  return model.busy.has('write') || model.busy.has('autoComplete') || model.busy.has('cancelAutoComplete') || model.busy.has('draft') || model.completing === true
 }
 
 export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTMLElement {
@@ -84,7 +94,7 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
     confirm.setAttribute('aria-label', 'Confirm reject')
     const yes = button(voting ? 'Rejecting…' : 'Reject', () => handlers.vote('reject'), 'button danger small')
     yes.dataset.key = 'reject-confirm'
-    yes.disabled = voting
+    yes.disabled = voting || off !== null
     const no = button('Cancel', handlers.cancelReject, 'button secondary small')
     no.dataset.key = 'reject-cancel'
     confirm.append(el('span', '', 'Reject this pull request?'), yes, no)
@@ -106,6 +116,15 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
   bar.append(votes)
   const more = el('div', 'more-actions')
   const gated = writing(model)
+  const drafting = model.busy.has('draft')
+  if (canPublish(review)) {
+    const publish = button(drafting ? 'Publishing…' : 'Publish', handlers.publish, 'button small')
+    publish.dataset.key = 'publish'
+    publish.title = 'Publish this draft so reviewers are notified and can vote'
+    // aria-disabled keeps focus on the button while the write runs.
+    if (gated) publish.setAttribute('aria-disabled', 'true')
+    more.append(publish)
+  }
   if (canComplete(review)) {
     const completing = model.completing === true || model.busy.has('write')
     const complete = button(completing ? 'Completing…' : 'Complete', handlers.complete, 'button small')
@@ -123,6 +142,13 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
     more.append(auto)
   }
   if (canCancelAutoComplete(review)) more.append(autoCompleteOn(model, handlers, gated))
+  if (canMarkDraft(review)) {
+    const mark = button(drafting ? 'Marking…' : 'Mark as draft', handlers.markDraft, 'button secondary small')
+    mark.dataset.key = 'mark-draft'
+    mark.title = 'Turn this pull request back into a draft while you keep working on it'
+    if (gated) mark.setAttribute('aria-disabled', 'true')
+    more.append(mark)
+  }
   const checking = model.busy.has('checkout')
   if (model.armed) {
     const armed = el('div', 'armed')

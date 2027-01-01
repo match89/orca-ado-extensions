@@ -31,6 +31,7 @@ export function registerReviewHandlers(orca: OrcaWorkerApi, { reviews, actions, 
   orca.panels.handle('reviews.completeOptions', input => writes.completeOptions(input))
   orca.panels.handle('reviews.complete', input => writes.complete(input))
   orca.panels.handle('reviews.cancelAutoComplete', input => writes.cancelAutoComplete(input))
+  orca.panels.handle('reviews.setDraft', input => writes.setDraft(input))
   orca.panels.handle('reviews.checkout', input => checkout(input))
   orca.panels.handle('reviews.openTab', input => openTab(input))
   orca.panels.handle('reviews.runPlan', input => runs.view(input))

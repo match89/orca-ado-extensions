@@ -16,6 +16,10 @@ import {
   COMPLETING,
   MERGE_CONFLICTS,
   MERGE_FAILED,
+  PR_ALREADY_DRAFT,
+  PR_ALREADY_PUBLISHED,
+  PR_MARKED_DRAFT,
+  PR_PUBLISHED,
   REVIEW_PR_CLOSED
 } from '../messages'
 import type { PrSettings } from '../prs/settings'
@@ -25,6 +29,7 @@ export interface ReviewWrites {
   completeOptions(key: ReviewKey): Promise<CompleteOptions>
   complete(input: CompleteInput): Promise<CompleteResult>
   cancelAutoComplete(key: ReviewKey): Promise<ReviewResult>
+  setDraft(input: ReviewKey & { draft: boolean }): Promise<ReviewResult>
 }
 
 export interface ReviewWritesDeps {
@@ -123,10 +128,25 @@ export function createReviewWrites({ http, reviews, settings, after, sleep = wai
     return { ok: true, message: AUTO_COMPLETE_CANCELED }
   }
 
+  async function setDraft(input: ReviewKey & { draft: boolean }): Promise<ReviewResult> {
+    const key = keyOf(input)
+    const draft = input.draft === true
+    const raw = await reviews.pullRequest(key)
+    if (raw.status !== 'active') return { ok: false, message: REVIEW_PR_CLOSED }
+    if ((raw.isDraft === true) === draft) return { ok: true, message: draft ? PR_ALREADY_DRAFT : PR_ALREADY_PUBLISHED }
+    try {
+      await updatePullRequest(http, key.org, key, { isDraft: draft })
+    } finally {
+      after(key.org)
+    }
+    return { ok: true, message: draft ? PR_MARKED_DRAFT : PR_PUBLISHED }
+  }
+
   return {
     completeOptions,
     complete: input => serial(input, () => attempt(() => complete(input), message => refused(message))),
-    cancelAutoComplete: input => serial(input, () => attempt(() => cancelAutoComplete(input), message => ({ ok: false, message })))
+    cancelAutoComplete: input => serial(input, () => attempt(() => cancelAutoComplete(input), message => ({ ok: false, message }))),
+    setDraft: input => serial(input, () => attempt(() => setDraft(input), message => ({ ok: false, message })))
   }
 }
 

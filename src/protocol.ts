@@ -119,6 +119,7 @@ declare module 'orca' {
     'reviews.completeOptions': { input: ReviewKey; output: CompleteOptions }
     'reviews.complete': { input: CompleteInput; output: CompleteResult }
     'reviews.cancelAutoComplete': { input: ReviewKey; output: ReviewResult }
+    'reviews.setDraft': { input: ReviewKey & { draft: boolean }; output: ReviewResult }
     'reviews.checkout': { input: ReviewKey; output: CheckoutResult }
     'reviews.openTab': { input: ReviewKey & { title: string }; output: { opened: boolean; message?: string } }
     'reviews.runPlan': { input: ReviewKey; output: PrRunView }
