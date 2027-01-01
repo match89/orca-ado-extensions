@@ -60,6 +60,7 @@ export function reviewOf(over: Partial<PrReview> = {}): PrReview {
     moreFiles: false,
     threads: REVIEW_THREADS,
     threadCount: REVIEW_THREADS.length,
+    sourceCommit: '4110a2000000000000000000000000000000a002',
     loadedAt: NOW,
     ...over
   }

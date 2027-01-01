@@ -270,6 +270,7 @@ export function createReviews(deps: ReviewsDeps): Reviews {
           moreFiles: changes.more,
           threads,
           threadCount: total,
+          sourceCommit: iteration.source,
           loadedAt: deps.now()
         }
         return fitReview(changes.more ? { ...review, message: REVIEW_FILES_CAPPED } : review, ANSWER_BUDGET_BYTES)

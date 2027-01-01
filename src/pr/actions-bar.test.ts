@@ -3,7 +3,7 @@ import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../boar
 import { prOf } from '../panel/prs/fixtures'
 import { reviewOf } from './fixtures'
 import type { PrReview } from '../shared/reviews'
-import { actionsBar, canAutoComplete, votesOff, type ActionKind, type ActionsHandlers, type ActionsModel } from './actions-bar'
+import { actionsBar, canAutoComplete, canComplete, votesOff, type ActionKind, type ActionsHandlers, type ActionsModel } from './actions-bar'
 
 const fake = (node: HTMLElement) => node as unknown as FakeNode
 const byKey = (root: FakeNode, key: string) => find(root, node => node.dataset.key === key)
@@ -20,6 +20,7 @@ function draw(over: Partial<ActionsModel> = {}, busy: ActionKind[] = []) {
     askReject: () => calls.push('askReject'),
     cancelReject: () => calls.push('cancelReject'),
     autoComplete: () => calls.push('autoComplete'),
+    complete: () => calls.push('complete'),
     checkout: () => calls.push('checkout'),
     cancelCheckout: () => calls.push('cancelCheckout'),
     share: () => calls.push('share'),
@@ -54,7 +55,7 @@ test('the four vote buttons mark my vote, and Reject asks first instead of votin
       assert.equal(byKey(node, key)!.title, 'Your current vote')
     }
     const { node, calls } = draw()
-    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'auto-complete', 'checkout', 'walkthrough', 'share'])
+    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'auto-complete', 'checkout', 'walkthrough', 'share'])
     assert.deepEqual(VOTE_KEYS.map(k => byKey(node, k)!.attributes.get('aria-pressed')), ['false', 'false', 'false', 'false'])
     assert.deepEqual(VOTE_KEYS.map(k => textOf(byKey(node, k)!)), ['Approve', 'Approve with suggestions', 'Wait for author', 'Reject'])
     for (const key of VOTE_KEYS) fire(byKey(node, key)!, 'click')
@@ -64,7 +65,7 @@ test('the four vote buttons mark my vote, and Reject asks first instead of votin
 test('confirming a reject shows Reject, which votes, and Cancel', () =>
   withFakeDom(() => {
     const { node, calls } = draw({ confirmingReject: true })
-    assert.deepEqual(keysOf(node), ['reject-confirm', 'reject-cancel', 'auto-complete', 'checkout', 'walkthrough', 'share'])
+    assert.deepEqual(keysOf(node), ['reject-confirm', 'reject-cancel', 'complete', 'auto-complete', 'checkout', 'walkthrough', 'share'])
     assert.equal(find(node, n => n.attributes.get('role') === 'alertdialog')!.attributes.get('aria-label'), 'Confirm reject')
     fire(byKey(node, 'reject-confirm')!, 'click')
     fire(byKey(node, 'reject-cancel')!, 'click')
@@ -106,7 +107,7 @@ test('busy disables only the buttons of the running action', () =>
     assert.deepEqual(disabled(draw().node), [])
     assert.deepEqual(disabled(draw({}, ['vote']).node), VOTE_KEYS)
     const auto = draw({}, ['autoComplete']).node
-    assert.deepEqual([disabled(auto), textOf(byKey(auto, 'auto-complete')!)], [['auto-complete'], 'Setting…'])
+    assert.deepEqual([disabled(auto), textOf(byKey(auto, 'auto-complete')!)], [['complete', 'auto-complete'], 'Setting…'])
     const checking = draw({}, ['checkout']).node
     assert.deepEqual([disabled(checking), textOf(byKey(checking, 'checkout')!)], [['checkout'], 'Checking out…'])
     assert.deepEqual(disabled(draw({ armed: { message: 'Waiting.' } }, ['checkout']).node), ['checkout-cancel'])
@@ -120,4 +121,28 @@ test('"Also run it" sits next to Walk me through, shows the saved choice and sen
     box.checked = false
     fire(box, 'change')
     assert.deepEqual(calls, ['alsoRun false'])
+  }))
+
+test('Complete is offered on active, ready pull requests and is held while any write runs or completion is pending', () =>
+  withFakeDom(() => {
+    assert.equal(canComplete(reviewOf()), true)
+    assert.equal(canComplete(withPr({ autoComplete: true })), true)
+    assert.equal(canComplete(withPr({ isDraft: true })), false)
+    assert.equal(canComplete(withPr({ status: 'completed' })), false)
+    for (const review of [withPr({ isDraft: true }), withPr({ status: 'abandoned' })]) assert.equal(byKey(draw({ review }).node, 'complete'), undefined)
+
+    const { node, calls } = draw()
+    const complete = byKey(node, 'complete')!
+    assert.deepEqual([textOf(complete), complete.className, complete.disabled, complete.attributes.get('aria-expanded')], ['Complete', 'button small', false, 'false'])
+    fire(complete, 'click')
+    assert.deepEqual(calls, ['complete'])
+    assert.equal(byKey(draw({ completeOpen: true }).node, 'complete')!.attributes.get('aria-expanded'), 'true')
+
+    const held = (over: Partial<ActionsModel>, busy: ActionKind[]) => {
+      const bar = draw(over, busy).node
+      return [textOf(byKey(bar, 'complete')!), byKey(bar, 'complete')!.disabled, byKey(bar, 'auto-complete')!.disabled]
+    }
+    assert.deepEqual(held({}, ['write']), ['Completing…', true, true])
+    assert.deepEqual(held({ completing: true }, []), ['Completing…', true, true])
+    assert.deepEqual(held({}, ['vote']), ['Complete', false, false])
   }))

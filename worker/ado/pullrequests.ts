@@ -24,6 +24,7 @@ export interface RawPullRequest {
   targetRefName: string
   isDraft?: boolean
   mergeStatus?: string
+  mergeFailureMessage?: string
   createdBy: { id: string; displayName: string }
   creationDate: string
   closedDate?: string

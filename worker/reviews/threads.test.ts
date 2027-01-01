@@ -53,6 +53,7 @@ function review(threads: ReviewThread[], threadCount: number, message?: string):
     moreFiles: message !== undefined,
     threads,
     threadCount,
+    sourceCommit: null,
     loadedAt: T0,
     ...(message ? { message } : {})
   }

@@ -1,0 +1,160 @@
+import { assert, test } from 'orca/testing'
+import type { AutoCompleteOptions } from '../../src/shared/prs'
+import type { CompleteInput, CompleteResult, ReviewKey } from '../../src/shared/reviews'
+import type { OrgStatus } from '../../src/shared/types'
+import { createAdoHttp } from '../ado/http'
+import { json, ORG, ORG_URL, PROJECT, REPO, type AdoCall } from '../boards/fake-ado'
+import { ME } from '../prs/fake-prs'
+import { fakeReviews } from './fake-reviews'
+import { createReviews } from './service'
+import { COMPLETE_REREADS, createReviewWrites } from './writes'
+
+const KEY: ReviewKey = { org: ORG, projectId: PROJECT, repoId: REPO, prId: 4110 }
+const SEEN = '4110a2000000000000000000000000000000a002'
+const DEFAULTS: AutoCompleteOptions = { mergeStrategy: 'squash', deleteSourceBranch: true, transitionWorkItems: false }
+const INPUT: CompleteInput = { ...KEY, ...DEFAULTS, sourceCommit: SEEN, message: '  Merged PR 4110: Harden the login redirect  ' }
+const COMPLETED: CompleteResult = { ok: true, message: 'Completed.', outcome: 'completed' }
+const PENDING: CompleteResult = { ok: true, message: 'Completing… Azure DevOps is still merging.', warn: true, outcome: 'pending' }
+
+const isPrPatch = (call: AdoCall) => call.method === 'PATCH' && call.path.endsWith('/pullrequests/4110')
+const isPermission = (call: AdoCall) => call.method === 'GET' && call.path.startsWith(`/${ORG}/_apis/permissions/`)
+const writesIn = (calls: readonly AdoCall[]) => calls.filter(call => call.method !== 'GET')
+
+function status(): OrgStatus {
+  return {
+    org: ORG,
+    url: ORG_URL,
+    method: 'pat',
+    state: 'connected',
+    account: { adoId: ME, uniqueName: 'alex@contoso.com', displayName: 'Alex Contoso', tenantId: null, objectId: null },
+    tokenStore: { kind: 'orca-secrets' },
+    boards: null,
+    codeProjects: 'all'
+  }
+}
+
+/** Each PATCH leaves the pull request as `after` says, and each later read moves it along `reads`. */
+function harness(reads: readonly Record<string, unknown>[] = [{ status: 'completed' }]) {
+  const ado = fakeReviews()
+  const http = createAdoHttp({ fetch: ado.fetch, authHeader: async () => 'Bearer test-credential', sleep: async () => {} })
+  const orgs = [status()]
+  const reviews = createReviews({ http, orgs: async () => structuredClone(orgs), now: () => 0 })
+  reviews.onOrgs(structuredClone(orgs))
+  const refreshed: string[] = []
+  const slept: number[] = []
+  const writes = createReviewWrites({
+    http,
+    reviews,
+    settings: { autoComplete: () => DEFAULTS },
+    after: org => refreshed.push(org),
+    sleep: async ms => {
+      slept.push(ms)
+      Object.assign(ado.review.pr!, later.shift() ?? {})
+    }
+  })
+  const later = [...reads]
+  ado.on(isPrPatch, () => json(200, { ...structuredClone(ado.review.pr), status: 'active', mergeStatus: 'queued' }))
+  ado.on(isPermission, () => json(200, { count: 1, value: [false] }))
+  return { ado, writes, refreshed, slept }
+}
+
+test('completeOptions offers the auto-complete settings, the default message and the bypass only when allowed', async () => {
+  const { ado, writes } = harness()
+  assert.deepEqual(await writes.completeOptions(KEY), {
+    defaults: DEFAULTS,
+    message: 'Merged PR 4110: Harden the login redirect',
+    canBypass: false,
+    sourceCommit: SEEN,
+    target: 'main'
+  })
+  const asked = ado.calls.find(isPermission)!
+  assert.equal(asked.query.get('tokens'), `repoV2/${PROJECT}/${REPO}/refs/heads/6d00610069006e00/`)
+  ado.on(isPermission, () => json(200, { count: 1, value: [true] }))
+  assert.equal((await writes.completeOptions(KEY)).canBypass, true)
+  ado.on(isPermission, () => json(500, { message: 'boom' }))
+  assert.equal((await writes.completeOptions(KEY)).canBypass, false)
+})
+
+test('complete sends the seen commit and the chosen options, trimmed, and reports Completed', async () => {
+  const { ado, writes, refreshed, slept } = harness()
+  assert.deepEqual(await writes.complete(INPUT), COMPLETED)
+  const [patch] = writesIn(ado.calls)
+  assert.deepEqual(patch.body, {
+    status: 'completed',
+    lastMergeSourceCommit: { commitId: SEEN },
+    completionOptions: { ...DEFAULTS, mergeCommitMessage: 'Merged PR 4110: Harden the login redirect', bypassPolicy: false }
+  })
+  assert.deepEqual([slept.length, refreshed], [1, [ORG]])
+
+  const bypass = harness()
+  const answer = await bypass.writes.complete({ ...INPUT, mergeStrategy: 'rebase', deleteSourceBranch: false, message: '  ', bypass: { reason: '  hotfix for the outage ' } })
+  assert.deepEqual(answer, COMPLETED)
+  assert.deepEqual(writesIn(bypass.ado.calls)[0].body.completionOptions, {
+    mergeStrategy: 'rebase',
+    deleteSourceBranch: false,
+    transitionWorkItems: false,
+    bypassPolicy: true,
+    bypassReason: 'hotfix for the outage'
+  })
+})
+
+test('complete refuses without writing when the commit, reason or strategy is missing, or the pull request is a draft or closed', async () => {
+  const cases: [Partial<CompleteInput> | ((h: ReturnType<typeof harness>) => void), string][] = [
+    [{ sourceCommit: ' ' }, "Couldn't tell which commit this tab shows. Refresh, then complete again."],
+    [{ bypass: { reason: '   ' } }, 'Give a reason for bypassing the branch policies.'],
+    [{ mergeStrategy: 'toString' as never }, 'Pick a merge strategy.'],
+    [h => (h.ado.review.pr!.isDraft = true), 'Publish this draft before completing it.'],
+    [h => (h.ado.review.pr!.status = 'completed'), 'This pull request is no longer active.']
+  ]
+  for (const [change, message] of cases) {
+    const h = harness()
+    const input = typeof change === 'function' ? (change(h), INPUT) : { ...INPUT, ...change }
+    assert.deepEqual(await h.writes.complete(input), { ok: false, message, outcome: 'refused' }, message)
+    assert.deepEqual([writesIn(h.ado.calls), h.refreshed], [[], []], message)
+  }
+})
+
+test('after the write, complete reads again until the merge lands, fails or time runs out', async () => {
+  const later = harness([{}, {}, { status: 'completed' }])
+  assert.deepEqual(await later.writes.complete(INPUT), COMPLETED)
+  assert.equal(later.slept.length, 3)
+
+  const conflicts = harness([{ mergeStatus: 'conflicts', mergeFailureMessage: 'TF401192: Conflicts in /src/auth/redirect.ts.' }])
+  assert.deepEqual(await conflicts.writes.complete(INPUT), { ok: false, message: 'TF401192: Conflicts in /src/auth/redirect.ts.', outcome: 'refused' })
+  const failed = harness([{ mergeStatus: 'rejectedByPolicy' }])
+  assert.deepEqual(await failed.writes.complete(INPUT), { ok: false, message: "Azure DevOps couldn't merge this pull request.", outcome: 'refused' })
+
+  const slow = harness([])
+  assert.deepEqual(await slow.writes.complete(INPUT), PENDING)
+  assert.deepEqual([slow.slept.length, slow.refreshed], [COMPLETE_REREADS, [ORG]])
+  assert.equal(writesIn(slow.ado.calls).length, 1)
+})
+
+test("complete passes on Azure DevOps' refusal and still refreshes the list", async () => {
+  const { ado, writes, refreshed } = harness()
+  const refusal = 'TF401181: The pull request cannot be completed because the required policies have not been met.'
+  ado.on(isPrPatch, () => json(400, { message: refusal }))
+  assert.deepEqual(await writes.complete(INPUT), { ok: false, message: refusal, outcome: 'refused' })
+  assert.deepEqual(refreshed, [ORG])
+})
+
+test('writes to one pull request run one at a time', async () => {
+  const { ado, writes } = harness()
+  let release!: () => void
+  const held = new Promise<void>(resolve => (release = resolve))
+  let patches = 0
+  ado.on(isPrPatch, async () => {
+    patches += 1
+    if (patches === 1) await held
+    ado.review.pr!.status = 'completed'
+    return json(200, { ...structuredClone(ado.review.pr), status: 'completed' })
+  })
+  const first = writes.complete(INPUT)
+  const second = writes.complete(INPUT)
+  for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(patches, 1)
+  release()
+  assert.deepEqual(await first, COMPLETED)
+  assert.deepEqual(await second, { ok: false, message: 'This pull request is no longer active.', outcome: 'refused' })
+  assert.equal(patches, 1)
+})

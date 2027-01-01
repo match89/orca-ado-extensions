@@ -81,7 +81,7 @@ function rawPrOf(over: Partial<RawPullRequest> = {}): RawPullRequest {
 function reviewOf(): PrReview {
   const pr = toPrSummary(rawPrOf(), 'contoso')
   const files = ['src/search.ts', 'src/filters.ts'].map(file => ({ path: file, originalPath: null, kind: 'edited' as const }))
-  return { key: { org: 'contoso', projectId: 'proj-1', repoId: 'repo-1', prId: 77 }, pr, description: 'Speeds up search.', myVote: 0, files, moreFiles: false, threads: [], threadCount: 0, loadedAt: T0 }
+  return { key: { org: 'contoso', projectId: 'proj-1', repoId: 'repo-1', prId: 77 }, pr, description: 'Speeds up search.', myVote: 0, files, moreFiles: false, threads: [], threadCount: 0, sourceCommit: null, loadedAt: T0 }
 }
 
 function runViewOf(over: Partial<RunSummary> = {}): RunView {

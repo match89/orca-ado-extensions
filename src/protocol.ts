@@ -9,7 +9,7 @@ import type { PipelinesOverview, ReleasesOverview } from './shared/overview'
 import type { ChangesView } from './shared/changes'
 import type { ActionFileText, SetupOverview, SetupRunInput, WriteActionFileInput } from './shared/setup'
 import type { WalkthroughChange, WalkthroughStartResult, WalkthroughState, WalkthroughUnderstoodInput } from './shared/walkthrough'
-import type { CheckoutResult, DiffRequest, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
+import type { CheckoutResult, CompleteInput, CompleteOptions, CompleteResult, DiffRequest, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, VoteChoice } from './shared/reviews'
 import type { Channel, ShareKind, SharePrefsView, ShareRequest, ShareResult } from './shared/share/types'
 import type { Sprint, SprintItemChanges, SprintItemDetail, SprintItems, TypeStates, WorkChange } from './shared/sprints'
 import type { ConnectFailure, ConnectionMethod, Identity, OrgStatus } from './shared/types'
@@ -116,6 +116,8 @@ declare module 'orca' {
     'reviews.reply': { input: ReviewKey & { threadId: number; text: string }; output: ReviewResult }
     'reviews.setStatus': { input: ReviewKey & { threadId: number; status: 'fixed' | 'active' }; output: ReviewResult }
     'reviews.comment': { input: ReviewKey & { text: string; path?: string; line?: number }; output: ReviewResult }
+    'reviews.completeOptions': { input: ReviewKey; output: CompleteOptions }
+    'reviews.complete': { input: CompleteInput; output: CompleteResult }
     'reviews.checkout': { input: ReviewKey; output: CheckoutResult }
     'reviews.openTab': { input: ReviewKey & { title: string }; output: { opened: boolean; message?: string } }
     'reviews.runPlan': { input: ReviewKey; output: PrRunView }

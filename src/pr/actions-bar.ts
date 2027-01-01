@@ -2,7 +2,8 @@ import type { PrReview, VoteChoice } from '../shared/reviews'
 import { button, el } from './view'
 import { alsoRunCheck } from './walkthrough-view'
 
-export type ActionKind = 'vote' | 'autoComplete' | 'checkout'
+/** `write` is the pull request write running now, such as Complete; one at a time. */
+export type ActionKind = 'vote' | 'autoComplete' | 'checkout' | 'write'
 
 export interface ActionsModel {
   review: PrReview
@@ -13,6 +14,10 @@ export interface ActionsModel {
   armed: { message: string } | null
   /** Walk me through also starts the pull request's Run. */
   alsoRun: boolean
+  /** The Complete dialog is open. */
+  completeOpen?: boolean
+  /** Azure DevOps is still merging after Complete. */
+  completing?: boolean
 }
 
 export interface ActionsHandlers {
@@ -20,6 +25,7 @@ export interface ActionsHandlers {
   askReject(): void
   cancelReject(): void
   autoComplete(): void
+  complete(): void
   checkout(): void
   cancelCheckout(): void
   share(): void
@@ -43,7 +49,16 @@ export function votesOff(review: PrReview): string | null {
 }
 
 export function canAutoComplete(review: PrReview): boolean {
-  return review.pr.status === 'active' && !review.pr.isDraft && !review.pr.autoComplete
+  return canComplete(review) && !review.pr.autoComplete
+}
+
+export function canComplete(review: PrReview): boolean {
+  return review.pr.status === 'active' && !review.pr.isDraft
+}
+
+/** True while a pull request write runs or Azure DevOps is still completing, so no other write starts. */
+export function writing(model: Pick<ActionsModel, 'busy' | 'completing'>): boolean {
+  return model.busy.has('write') || model.busy.has('autoComplete') || model.completing === true
 }
 
 export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTMLElement {
@@ -81,11 +96,21 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
   }
   bar.append(votes)
   const more = el('div', 'more-actions')
+  const gated = writing(model)
+  if (canComplete(review)) {
+    const completing = model.completing === true || model.busy.has('write')
+    const complete = button(completing ? 'Completing…' : 'Complete', handlers.complete, 'button small')
+    complete.dataset.key = 'complete'
+    complete.title = 'Merge the pull request now'
+    complete.setAttribute('aria-expanded', String(model.completeOpen === true))
+    complete.disabled = gated
+    more.append(complete)
+  }
   if (canAutoComplete(review)) {
     const auto = button(model.busy.has('autoComplete') ? 'Setting…' : 'Auto-complete', handlers.autoComplete, 'button secondary small')
     auto.dataset.key = 'auto-complete'
     auto.title = 'Complete the pull request once its policies pass'
-    auto.disabled = model.busy.has('autoComplete')
+    auto.disabled = gated
     more.append(auto)
   }
   const checking = model.busy.has('checkout')

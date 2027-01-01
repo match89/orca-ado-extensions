@@ -1,5 +1,5 @@
 import type { DiffText } from './diff'
-import type { PrKey, PrSummary } from './prs'
+import type { AutoCompleteOptions, PrKey, PrSummary } from './prs'
 
 export interface ReviewKey extends PrKey {
   org: string
@@ -93,6 +93,8 @@ export interface PrReview {
   moreFiles: boolean
   threads: ReviewThread[]
   threadCount: number
+  /** The source commit of the iteration shown, which Complete merges; null when unknown. */
+  sourceCommit: string | null
   loadedAt: number
   message?: string
 }
@@ -131,6 +133,31 @@ export interface ReviewResult {
   ok: boolean
   message: string
   warn?: true
+}
+
+/** What the Complete dialog opens with. */
+export interface CompleteOptions {
+  /** From the auto-complete settings; dialog changes aren't saved back. */
+  defaults: AutoCompleteOptions
+  /** Azure DevOps' default merge commit message. */
+  message: string
+  /** True only when Azure DevOps says you may bypass the target branch's policies. */
+  canBypass: boolean
+  /** The pull request's source commit now, to warn when it moved since the tab loaded. */
+  sourceCommit: string | null
+  target: string
+}
+
+export type CompleteInput = ReviewKey &
+  AutoCompleteOptions & {
+    /** The commit the user saw; Azure DevOps refuses when newer commits arrived. */
+    sourceCommit: string
+    message: string
+    bypass?: { reason: string }
+  }
+
+export interface CompleteResult extends ReviewResult {
+  outcome: 'completed' | 'pending' | 'refused'
 }
 
 export type CheckoutResult =

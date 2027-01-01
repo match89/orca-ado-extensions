@@ -63,6 +63,7 @@ import { createPrsService } from './prs/service'
 import { watchPrSettings } from './prs/settings'
 import { prShareSource } from './prs/share-source'
 import { createReviewActions } from './reviews/actions'
+import { createReviewWrites } from './reviews/writes'
 import type { ReviewKey } from '../src/shared/reviews'
 import { branchWorkspace, checkoutPr, checkoutPrAt, createMadeWorkspaces, type CheckoutDeps } from './reviews/checkout'
 import { createWalkthroughs } from './reviews/walkthrough'
@@ -323,6 +324,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     me: org => prs.me(org),
     after: org => void prs.reloadFresh(org).catch(() => {})
   })
+  const reviewWrites = createReviewWrites({
+    http,
+    reviews,
+    settings: prSettings,
+    after: org => void prs.reloadFresh(org).catch(() => {})
+  })
   const wiki = createWikiService({ http, orgs: () => connections.list(), entities })
   const prActions = createPrActions({ http, prs, settings: prSettings })
   const runActions = createRunActions({
@@ -521,6 +528,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   registerReviewHandlers(host, {
     reviews,
     actions: reviewActions,
+    writes: reviewWrites,
     checkout: key => checkoutPr(checkoutDeps, key),
     openTab: input => openPrTab({ call, fs, now: Date.now }, input),
     runs,

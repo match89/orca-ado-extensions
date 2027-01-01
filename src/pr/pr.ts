@@ -1,12 +1,12 @@
 import type { EditorDocument } from 'orca/frame'
 import { sameArm } from '../shared/work'
 import { messageOf, OPEN_LINK_UNAVAILABLE } from '../shared/messages'
-import type { ChangedFile, DiffFocus, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, ReviewThread, VoteChoice } from '../shared/reviews'
+import type { ChangedFile, CompleteOptions, CompleteResult, DiffFocus, FileDiff, PrCommits, PrContext, PrReview, PrStats, ReviewKey, ReviewResult, ReviewThread, VoteChoice } from '../shared/reviews'
 import { actionHandlersOf, createItemActions, type ItemActions } from '../board/item-actions'
 import { itemRequests } from '../board/item-requests'
 import type { PrTarget, PublishReviewInput } from '../shared/handback'
 import { LONG_WAIT as ACTION_WAIT } from '../shared/start-flow'
-import { actionsBar, votesOff, type ActionKind } from './actions-bar'
+import { actionsBar, canComplete, votesOff, writing, type ActionKind } from './actions-bar'
 import { actionsCard } from './actions-view'
 import { agentReviewCard, createPrHandback, type HandbackHandlers, type PrHandback, type ReviewChange } from './handback-view'
 import { checksCard, checksChip, commitsSection, workItemsCard, type ContextHandlers, type Loaded } from './context-view'
@@ -23,6 +23,7 @@ import { createShareSheet } from './share-sheet'
 import { commentsSection, composer, GENERAL_SLOT, keepingFocus, lineSlot, threadSlot, type CommentTarget, type ThreadHandlers } from './threads-view'
 import { bannerNode, card, el, header, overview, sectionBar, type Tone } from './view'
 import { isViewed, toggleViewed } from './viewed'
+import { COMPLETE_DIALOG, COMPLETE_FIRST_FIELD, completeBlocked, completeDialog, draftOf, type CompleteDraft } from './writes-view'
 import { IDLE } from '../shared/run'
 
 interface State {
@@ -57,6 +58,10 @@ interface State {
   commits: Loaded<PrCommits> | null
   commitsFor: number | null
   busy: Set<ActionKind>
+  /** The open Complete dialog, with the source commit and values it was opened with. */
+  complete: CompleteState | null
+  /** Set while Azure DevOps is still merging after Complete; the tab reads again until it's done. */
+  completing: boolean
   confirmingReject: boolean
   armed: { message: string } | null
   resolvedOpen: boolean | null
@@ -73,6 +78,13 @@ interface State {
   /** The custom actions and the Agent review drafts; each keeps its own state across repaints. */
   actions?: ItemActions
   handback?: PrHandback
+}
+
+interface CompleteState {
+  options: Loaded<CompleteOptions>
+  draft: CompleteDraft
+  /** The commit the tab showed when the dialog opened; Complete merges only that one. */
+  sourceCommit: string | null
 }
 
 interface WalkState {
@@ -92,6 +104,8 @@ const EDITOR_ONLY = 'This view opens only as the Azure DevOps pull request edito
 const LONG_WAIT = { timeoutMs: 60_000 }
 const STALE_MS = 60_000
 const BANNER_MS = 4_000
+const COMPLETING_EVERY_MS = 3_000
+const COMPLETING_READS = 10
 
 const root = document.getElementById('app') as HTMLElement
 const chrome = el('div', 'chrome')
@@ -257,8 +271,128 @@ const actionHandlers = {
         if (state === current) paint()
       })
   },
+  complete: () => openComplete(),
   walkthrough: () => walkMeThrough(),
   alsoRun: (on: boolean) => setAlsoRun(on)
+}
+
+const completeHandlers = {
+  edit: (change: Partial<CompleteDraft>) => {
+    const dialog = state?.complete
+    if (!dialog) return
+    const blocked = completeBlocked(completeModel(state!, dialog))
+    Object.assign(dialog.draft, change)
+    // Typing keeps its field; repaint only when what the dialog shows changes.
+    if ('message' in change || ('reason' in change && completeBlocked(completeModel(state!, dialog)) === blocked)) return
+    paint()
+  },
+  submit: () => submitComplete(),
+  cancel: () => closeComplete(),
+  retry: () => {
+    const current = state
+    if (current?.complete) fetchCompleteOptions(current, current.complete)
+  }
+}
+
+function completeModel(current: State, dialog: CompleteState) {
+  const { options, sourceCommit } = dialog
+  const moved = options.status === 'ready' && options.value.sourceCommit !== null && sourceCommit !== null && options.value.sourceCommit !== sourceCommit
+  const busy = current.busy.has('write')
+  return { options, draft: dialog.draft, busy, otherWrite: !busy && writing({ busy: current.busy, completing: current.completing }), moved }
+}
+
+function focusChrome(key: string): void {
+  chrome.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus()
+}
+
+function openComplete(): void {
+  const current = state
+  const review = current?.review
+  if (!current || !review || !canComplete(review) || writing({ busy: current.busy, completing: current.completing })) return
+  if (current.complete) return focusChrome(current.complete.options.status === 'ready' ? COMPLETE_FIRST_FIELD : 'complete:cancel')
+  const dialog: CompleteState = { options: { status: 'loading' }, draft: { mergeStrategy: 'noFastForward', deleteSourceBranch: false, transitionWorkItems: false, message: '', bypass: false, reason: '' }, sourceCommit: review.sourceCommit }
+  current.complete = dialog
+  fetchCompleteOptions(current, dialog)
+}
+
+function fetchCompleteOptions(current: State, dialog: CompleteState): void {
+  dialog.options = { status: 'loading' }
+  paint()
+  focusChrome('complete:cancel')
+  orca.plugin.request('reviews.completeOptions', current.ref, LONG_WAIT).then(
+    options => {
+      if (state !== current || current.complete !== dialog) return
+      dialog.options = { status: 'ready', value: options }
+      dialog.draft = draftOf(options)
+      paint()
+      focusChrome(COMPLETE_FIRST_FIELD)
+    },
+    error => {
+      if (state !== current || current.complete !== dialog) return
+      dialog.options = { status: 'failed', message: messageOf(error) }
+      paint()
+      focusChrome('complete:retry')
+    }
+  )
+}
+
+function closeComplete(): void {
+  const current = state
+  if (!current?.complete || current.busy.has('write')) return
+  current.complete = null
+  paint()
+  focusChrome('complete')
+}
+
+function submitComplete(): void {
+  const current = state
+  const dialog = current?.complete
+  if (!current || !dialog || dialog.options.status !== 'ready' || completeBlocked(completeModel(current, dialog)) !== null) return
+  const { draft } = dialog
+  const bypass = dialog.options.value.canBypass && draft.bypass ? { bypass: { reason: draft.reason } } : {}
+  current.busy.add('write')
+  paint()
+  orca.plugin
+    .request(
+      'reviews.complete',
+      {
+        ...current.ref,
+        mergeStrategy: draft.mergeStrategy,
+        deleteSourceBranch: draft.deleteSourceBranch,
+        transitionWorkItems: draft.transitionWorkItems,
+        message: draft.message,
+        sourceCommit: dialog.sourceCommit ?? '',
+        ...bypass
+      },
+      LONG_WAIT
+    )
+    .catch((error): CompleteResult => ({ ok: false, message: messageOf(error), outcome: 'refused' }))
+    .then(result => {
+      current.busy.delete('write')
+      if (state !== current) return
+      if (result.outcome !== 'refused' && current.complete === dialog) current.complete = null
+      if (result.outcome === 'pending') watchCompletion(current)
+      tell(result.message, !result.ok ? 'danger' : result.warn ? 'info' : 'success')
+      if (result.outcome !== 'refused') void load()
+    })
+}
+
+/** Reads the pull request again, a few times, until Azure DevOps finishes or fails the merge. */
+function watchCompletion(current: State): void {
+  current.completing = true
+  let reads = 0
+  const next = () =>
+    setTimeout(async () => {
+      if (state !== current) return
+      await load()
+      reads += 1
+      const pr = current.review?.pr
+      const settled = !pr || pr.status !== 'active' || pr.mergeStatus === 'conflicts' || pr.mergeStatus === 'failed'
+      if (state === current && !settled && reads < COMPLETING_READS) return void next()
+      current.completing = false
+      if (state === current) paint()
+    }, COMPLETING_EVERY_MS)
+  next()
 }
 
 /** Runs one header action at a time per kind; its result shows as a note, and the pull request reads again. */
@@ -277,16 +411,20 @@ function paint(): void {
   const current = state
   if (!current) return
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.key ?? null
+  // Someone closed or drafted the pull request meanwhile: there is nothing left to complete.
+  if (current.complete && current.review && !canComplete(current.review) && !current.busy.has('write')) current.complete = null
+  const chips = [checksChip(current.context), current.completing ? { text: 'Completing…', tone: 'info' } : null].filter(chip => chip !== null)
   const head = header(
-    { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language, chips: [checksChip(current.context)].filter(chip => chip !== null) },
+    { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language, chips },
     { refresh: () => (current.loading ? undefined : void load()), copyLink, copyBranch, openInAdo: () => openUrl(current.review?.pr.url) }
   )
   const parts: HTMLElement[] = [head]
-  if (current.review) parts.push(actionsBar({ review: current.review, busy: current.busy, confirmingReject: current.confirmingReject, armed: current.armed, alsoRun: current.walk.alsoRun }, actionHandlers))
+  if (current.review) parts.push(actionsBar({ review: current.review, busy: current.busy, confirmingReject: current.confirmingReject, armed: current.armed, alsoRun: current.walk.alsoRun, completeOpen: current.complete !== null, completing: current.completing }, actionHandlers))
+  if (current.review && current.complete) parts.push(completeDialog(completeModel(current, current.complete), completeHandlers))
   if (current.banner) parts.push(bannerNode(current.banner.text, current.banner.tone, dismissBanner))
   if (current.review?.message) parts.push(el('p', 'note muted', current.review.message))
   parts.push(sectionBar(current.section, current.review, choose))
-  chrome.replaceChildren(...parts)
+  keepingFocus(chrome, () => chrome.replaceChildren(...parts))
   if (root.firstChild !== chrome || root.lastChild !== body) root.replaceChildren(chrome, body)
   body.classList.toggle('files-body', current.review !== null && current.section === 'files')
   const section = current.section
@@ -1065,7 +1203,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), complete: null, completing: false, confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)
@@ -1115,6 +1253,8 @@ function onKey(event: KeyboardEvent): void {
     return
   }
   const target = event.target as HTMLElement | null
+  // The Complete dialog handles its own keys; letters typed there never move between files.
+  if (target?.closest?.(`.${COMPLETE_DIALOG}`)) return
   const typing = target?.closest?.('input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable="true"]') != null
   const action = keyAction({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, typing })
   const current = state
