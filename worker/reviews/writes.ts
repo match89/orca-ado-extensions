@@ -1,11 +1,13 @@
 import { messageOf } from '../../src/shared/messages'
 import { MERGE_STRATEGY_LABELS, type AutoCompleteOptions } from '../../src/shared/prs'
-import type { CompleteInput, CompleteOptions, CompleteResult, ReviewKey } from '../../src/shared/reviews'
+import type { CompleteInput, CompleteOptions, CompleteResult, ReviewKey, ReviewResult } from '../../src/shared/reviews'
 import type { AdoHttp } from '../ado/http'
 import { branchName } from '../ado/pr-links'
 import { canBypassPolicy, updatePullRequest } from '../ado/pr-writes'
 import type { RawPullRequest } from '../ado/pullrequests'
 import {
+  AUTO_COMPLETE_ALREADY_OFF,
+  AUTO_COMPLETE_CANCELED,
   COMPLETE_BAD_STRATEGY,
   COMPLETE_DRAFT,
   COMPLETE_NEEDS_REASON,
@@ -22,6 +24,7 @@ import type { Reviews } from './service'
 export interface ReviewWrites {
   completeOptions(key: ReviewKey): Promise<CompleteOptions>
   complete(input: CompleteInput): Promise<CompleteResult>
+  cancelAutoComplete(key: ReviewKey): Promise<ReviewResult>
 }
 
 export interface ReviewWritesDeps {
@@ -35,6 +38,9 @@ export interface ReviewWritesDeps {
 /** Completion merges in the background: read the pull request again this many times, this far apart. */
 export const COMPLETE_REREADS = 5
 export const COMPLETE_REREAD_MS = 2_000
+
+/** Azure DevOps clears auto-complete when it is set by nobody. */
+const NOBODY = '00000000-0000-0000-0000-000000000000'
 
 export function createReviewWrites({ http, reviews, settings, after, sleep = wait }: ReviewWritesDeps): ReviewWrites {
   const queues = new Map<string, Promise<unknown>>()
@@ -104,9 +110,23 @@ export function createReviewWrites({ http, reviews, settings, after, sleep = wai
     }
   }
 
+  async function cancelAutoComplete(input: ReviewKey): Promise<ReviewResult> {
+    const key = keyOf(input)
+    const raw = await reviews.pullRequest(key)
+    if (raw.status !== 'active') return { ok: false, message: REVIEW_PR_CLOSED }
+    if (!raw.autoCompleteSetBy) return { ok: true, message: AUTO_COMPLETE_ALREADY_OFF }
+    try {
+      await updatePullRequest(http, key.org, key, { autoCompleteSetBy: { id: NOBODY } })
+    } finally {
+      after(key.org)
+    }
+    return { ok: true, message: AUTO_COMPLETE_CANCELED }
+  }
+
   return {
     completeOptions,
-    complete: input => serial(input, () => attempt(() => complete(input)))
+    complete: input => serial(input, () => attempt(() => complete(input), message => refused(message))),
+    cancelAutoComplete: input => serial(input, () => attempt(() => cancelAutoComplete(input), message => ({ ok: false, message })))
   }
 }
 
@@ -124,11 +144,11 @@ function keyOf(input: ReviewKey): ReviewKey {
   return { org: input.org, projectId: input.projectId, repoId: input.repoId, prId: input.prId }
 }
 
-async function attempt(work: () => Promise<CompleteResult>): Promise<CompleteResult> {
+async function attempt<T>(work: () => Promise<T>, failed: (message: string) => T): Promise<T> {
   try {
     return await work()
   } catch (error) {
-    return refused(messageOf(error))
+    return failed(messageOf(error))
   }
 }
 

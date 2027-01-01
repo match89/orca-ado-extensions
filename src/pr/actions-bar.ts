@@ -3,7 +3,7 @@ import { button, el } from './view'
 import { alsoRunCheck } from './walkthrough-view'
 
 /** `write` is the pull request write running now, such as Complete; one at a time. */
-export type ActionKind = 'vote' | 'autoComplete' | 'checkout' | 'write'
+export type ActionKind = 'vote' | 'autoComplete' | 'cancelAutoComplete' | 'checkout' | 'write'
 
 export interface ActionsModel {
   review: PrReview
@@ -14,6 +14,8 @@ export interface ActionsModel {
   armed: { message: string } | null
   /** Walk me through also starts the pull request's Run. */
   alsoRun: boolean
+  /** True while Cancel auto-complete waits for its confirm. */
+  confirmingCancelAutoComplete?: boolean
   /** The Complete dialog is open. */
   completeOpen?: boolean
   /** Azure DevOps is still merging after Complete. */
@@ -25,6 +27,9 @@ export interface ActionsHandlers {
   askReject(): void
   cancelReject(): void
   autoComplete(): void
+  askCancelAutoComplete(): void
+  keepAutoComplete(): void
+  cancelAutoComplete(): void
   complete(): void
   checkout(): void
   cancelCheckout(): void
@@ -52,13 +57,17 @@ export function canAutoComplete(review: PrReview): boolean {
   return canComplete(review) && !review.pr.autoComplete
 }
 
+export function canCancelAutoComplete(review: PrReview): boolean {
+  return review.pr.status === 'active' && review.pr.autoComplete
+}
+
 export function canComplete(review: PrReview): boolean {
   return review.pr.status === 'active' && !review.pr.isDraft
 }
 
 /** True while a pull request write runs or Azure DevOps is still completing, so no other write starts. */
 export function writing(model: Pick<ActionsModel, 'busy' | 'completing'>): boolean {
-  return model.busy.has('write') || model.busy.has('autoComplete') || model.completing === true
+  return model.busy.has('write') || model.busy.has('autoComplete') || model.busy.has('cancelAutoComplete') || model.completing === true
 }
 
 export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTMLElement {
@@ -113,6 +122,7 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
     auto.disabled = gated
     more.append(auto)
   }
+  if (canCancelAutoComplete(review)) more.append(autoCompleteOn(model, handlers, gated))
   const checking = model.busy.has('checkout')
   if (model.armed) {
     const armed = el('div', 'armed')
@@ -140,4 +150,31 @@ export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTML
   more.append(share)
   bar.append(more)
   return bar
+}
+
+function autoCompleteOn(model: ActionsModel, handlers: ActionsHandlers, gated: boolean): HTMLElement {
+  if (model.confirmingCancelAutoComplete) {
+    const confirm = el('div', 'confirm')
+    confirm.setAttribute('role', 'alertdialog')
+    confirm.setAttribute('aria-label', 'Confirm cancel auto-complete')
+    confirm.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      handlers.keepAutoComplete()
+    })
+    const yes = button('Cancel auto-complete', handlers.cancelAutoComplete, 'button danger small')
+    yes.dataset.key = 'cancel-ac-confirm'
+    yes.disabled = gated
+    const keep = button('Keep it', handlers.keepAutoComplete, 'button secondary small')
+    keep.dataset.key = 'cancel-ac-keep'
+    confirm.append(el('span', '', 'Cancel auto-complete?'), yes, keep)
+    return confirm
+  }
+  const cancel = button(model.busy.has('cancelAutoComplete') ? 'Canceling…' : 'Cancel auto-complete', handlers.askCancelAutoComplete, 'button secondary small')
+  cancel.dataset.key = 'cancel-auto-complete'
+  cancel.title = 'Stop Azure DevOps from completing the pull request once its policies pass'
+  // aria-disabled keeps focus on the button while the cancel runs.
+  if (gated) cancel.setAttribute('aria-disabled', 'true')
+  return cancel
 }

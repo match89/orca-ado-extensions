@@ -3,7 +3,7 @@ import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../boar
 import { prOf } from '../panel/prs/fixtures'
 import { reviewOf } from './fixtures'
 import type { PrReview } from '../shared/reviews'
-import { actionsBar, canAutoComplete, canComplete, votesOff, type ActionKind, type ActionsHandlers, type ActionsModel } from './actions-bar'
+import { actionsBar, canAutoComplete, canCancelAutoComplete, canComplete, votesOff, type ActionKind, type ActionsHandlers, type ActionsModel } from './actions-bar'
 
 const fake = (node: HTMLElement) => node as unknown as FakeNode
 const byKey = (root: FakeNode, key: string) => find(root, node => node.dataset.key === key)
@@ -20,6 +20,9 @@ function draw(over: Partial<ActionsModel> = {}, busy: ActionKind[] = []) {
     askReject: () => calls.push('askReject'),
     cancelReject: () => calls.push('cancelReject'),
     autoComplete: () => calls.push('autoComplete'),
+    askCancelAutoComplete: () => calls.push('askCancelAutoComplete'),
+    keepAutoComplete: () => calls.push('keepAutoComplete'),
+    cancelAutoComplete: () => calls.push('cancelAutoComplete'),
     complete: () => calls.push('complete'),
     checkout: () => calls.push('checkout'),
     cancelCheckout: () => calls.push('cancelCheckout'),
@@ -145,4 +148,50 @@ test('Complete is offered on active, ready pull requests and is held while any w
     assert.deepEqual(held({}, ['write']), ['Completing…', true, true])
     assert.deepEqual(held({ completing: true }, []), ['Completing…', true, true])
     assert.deepEqual(held({}, ['vote']), ['Complete', false, false])
+  }))
+
+test('Cancel auto-complete shows only on an active pull request with auto-complete set', () =>
+  withFakeDom(() => {
+    assert.equal(canCancelAutoComplete(reviewOf()), false)
+    assert.equal(canCancelAutoComplete(withPr({ autoComplete: true })), true)
+    assert.equal(canCancelAutoComplete(withPr({ autoComplete: true, status: 'completed' })), false)
+    assert.equal(byKey(draw().node, 'cancel-auto-complete'), undefined)
+    assert.equal(byKey(draw({ review: withPr({ autoComplete: true, status: 'abandoned' }) }).node, 'cancel-auto-complete'), undefined)
+
+    const { node, calls } = draw({ review: withPr({ autoComplete: true }) })
+    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'cancel-auto-complete', 'checkout', 'walkthrough', 'share'])
+    const cancel = byKey(node, 'cancel-auto-complete')!
+    assert.deepEqual([cancel.className, cancel.attributes.get('aria-disabled')], ['button secondary small', undefined])
+    fire(cancel, 'click')
+    assert.deepEqual(calls, ['askCancelAutoComplete'])
+  }))
+
+test('confirming Cancel auto-complete asks first; Keep it and Esc keep it', () =>
+  withFakeDom(() => {
+    const { node, calls } = draw({ review: withPr({ autoComplete: true }), confirmingCancelAutoComplete: true })
+    assert.deepEqual(keysOf(node), [...VOTE_KEYS, 'complete', 'cancel-ac-confirm', 'cancel-ac-keep', 'checkout', 'walkthrough', 'share'])
+    const dialog = find(node, n => n.attributes.get('aria-label') === 'Confirm cancel auto-complete')!
+    assert.deepEqual([dialog.attributes.get('role'), textOf(dialog)], ['alertdialog', 'Cancel auto-complete?Cancel auto-completeKeep it'])
+    assert.equal(byKey(node, 'cancel-ac-confirm')!.className, 'button danger small')
+    fire(byKey(node, 'cancel-ac-confirm')!, 'click')
+    fire(byKey(node, 'cancel-ac-keep')!, 'click')
+    const esc = fire(byKey(node, 'cancel-ac-keep')!, 'keydown', { key: 'Escape' })
+    assert.equal(esc.defaultPrevented, true)
+    assert.deepEqual(calls, ['cancelAutoComplete', 'keepAutoComplete', 'keepAutoComplete'])
+  }))
+
+test('Cancel auto-complete is held while any write runs or completion is pending, and holds the other writes', () =>
+  withFakeDom(() => {
+    const review = withPr({ autoComplete: true })
+    const held = (over: Partial<ActionsModel>, busy: ActionKind[]) => {
+      const bar = draw({ review, ...over }, busy).node
+      const cancel = byKey(bar, 'cancel-auto-complete')!
+      return [textOf(cancel), cancel.attributes.get('aria-disabled') ?? null, byKey(bar, 'complete')!.disabled]
+    }
+    assert.deepEqual(held({}, ['cancelAutoComplete']), ['Canceling…', 'true', true])
+    assert.deepEqual(held({}, ['write']), ['Cancel auto-complete', 'true', true])
+    assert.deepEqual(held({ completing: true }, []), ['Cancel auto-complete', 'true', true])
+    assert.deepEqual(held({}, ['vote']), ['Cancel auto-complete', null, false])
+    const confirm = draw({ review, confirmingCancelAutoComplete: true }, ['write']).node
+    assert.deepEqual([byKey(confirm, 'cancel-ac-confirm')!.disabled, byKey(confirm, 'cancel-ac-keep')!.disabled], [true, false])
   }))

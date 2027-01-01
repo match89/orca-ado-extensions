@@ -158,3 +158,50 @@ test('writes to one pull request run one at a time', async () => {
   assert.deepEqual(await second, { ok: false, message: 'This pull request is no longer active.', outcome: 'refused' })
   assert.equal(patches, 1)
 })
+
+test('cancelAutoComplete clears auto-complete by setting it to nobody, and says so when it was already off', async () => {
+  const { ado, writes, refreshed } = harness()
+  ado.review.pr!.autoCompleteSetBy = { id: ME }
+  ado.on(isPrPatch, () => json(200, { ...structuredClone(ado.review.pr), autoCompleteSetBy: undefined }))
+  assert.deepEqual(await writes.cancelAutoComplete(KEY), { ok: true, message: 'Auto-complete canceled.' })
+  assert.deepEqual(writesIn(ado.calls).map(call => call.body), [{ autoCompleteSetBy: { id: '00000000-0000-0000-0000-000000000000' } }])
+  assert.deepEqual(refreshed, [ORG])
+
+  const off = harness()
+  delete off.ado.review.pr!.autoCompleteSetBy
+  assert.deepEqual(await off.writes.cancelAutoComplete(KEY), { ok: true, message: 'Auto-complete was already off.' })
+  assert.deepEqual([writesIn(off.ado.calls), off.refreshed], [[], []])
+})
+
+test("cancelAutoComplete refuses on a closed pull request and passes on Azure DevOps' refusal", async () => {
+  const closed = harness()
+  Object.assign(closed.ado.review.pr!, { status: 'abandoned', autoCompleteSetBy: { id: ME } })
+  assert.deepEqual(await closed.writes.cancelAutoComplete(KEY), { ok: false, message: 'This pull request is no longer active.' })
+  assert.deepEqual([writesIn(closed.ado.calls), closed.refreshed], [[], []])
+
+  const denied = harness()
+  denied.ado.review.pr!.autoCompleteSetBy = { id: ME }
+  denied.ado.on(isPrPatch, () => json(403, { message: 'TF401027: You need the Git Contribute permission.' }))
+  assert.deepEqual(await denied.writes.cancelAutoComplete(KEY), { ok: false, message: 'TF401027: You need the Git Contribute permission.' })
+  assert.deepEqual(denied.refreshed, [ORG])
+})
+
+test('cancelAutoComplete waits for a running complete and then finds the pull request closed', async () => {
+  const { ado, writes } = harness()
+  ado.review.pr!.autoCompleteSetBy = { id: ME }
+  let release!: () => void
+  const held = new Promise<void>(resolve => (release = resolve))
+  ado.on(isPrPatch, async () => {
+    await held
+    ado.review.pr!.status = 'completed'
+    return json(200, { ...structuredClone(ado.review.pr) })
+  })
+  const completing = writes.complete(INPUT)
+  const canceling = writes.cancelAutoComplete(KEY)
+  for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(writesIn(ado.calls).length, 1)
+  release()
+  assert.deepEqual(await completing, COMPLETED)
+  assert.deepEqual(await canceling, { ok: false, message: 'This pull request is no longer active.' })
+  assert.equal(writesIn(ado.calls).length, 1)
+})

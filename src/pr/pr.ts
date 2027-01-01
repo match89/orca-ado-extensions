@@ -6,7 +6,7 @@ import { actionHandlersOf, createItemActions, type ItemActions } from '../board/
 import { itemRequests } from '../board/item-requests'
 import type { PrTarget, PublishReviewInput } from '../shared/handback'
 import { LONG_WAIT as ACTION_WAIT } from '../shared/start-flow'
-import { actionsBar, canComplete, votesOff, writing, type ActionKind } from './actions-bar'
+import { actionsBar, canCancelAutoComplete, canComplete, votesOff, writing, type ActionKind } from './actions-bar'
 import { actionsCard } from './actions-view'
 import { agentReviewCard, createPrHandback, type HandbackHandlers, type PrHandback, type ReviewChange } from './handback-view'
 import { checksCard, checksChip, commitsSection, workItemsCard, type ContextHandlers, type Loaded } from './context-view'
@@ -63,6 +63,7 @@ interface State {
   /** Set while Azure DevOps is still merging after Complete; the tab reads again until it's done. */
   completing: boolean
   confirmingReject: boolean
+  confirmingCancelAutoComplete: boolean
   armed: { message: string } | null
   resolvedOpen: boolean | null
   /** Work items whose details the user unfolded. */
@@ -221,6 +222,26 @@ const actionHandlers = {
       const { results } = await orca.plugin.request('prs.autoComplete', { org, prs: [{ projectId, repoId, prId }] }, LONG_WAIT)
       return results.find(result => result.prId === prId) ?? { ok: false, message: "Azure DevOps didn't answer for this pull request." }
     })
+  },
+  askCancelAutoComplete: () => {
+    const current = state
+    if (!current || writing({ busy: current.busy, completing: current.completing })) return
+    current.confirmingCancelAutoComplete = true
+    paint()
+    focusChrome('cancel-ac-keep')
+  },
+  keepAutoComplete: () => {
+    if (!state) return
+    state.confirmingCancelAutoComplete = false
+    paint()
+    focusChrome('cancel-auto-complete')
+  },
+  cancelAutoComplete: () => {
+    const current = state
+    if (!current || writing({ busy: current.busy, completing: current.completing })) return
+    current.confirmingCancelAutoComplete = false
+    void act(current, 'cancelAutoComplete', ref => orca.plugin.request('reviews.cancelAutoComplete', ref, LONG_WAIT))
+    focusChrome('cancel-auto-complete')
   },
   checkout: () => {
     const current = state
@@ -413,13 +434,14 @@ function paint(): void {
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.key ?? null
   // Someone closed or drafted the pull request meanwhile: there is nothing left to complete.
   if (current.complete && current.review && !canComplete(current.review) && !current.busy.has('write')) current.complete = null
+  if (current.review && !canCancelAutoComplete(current.review)) current.confirmingCancelAutoComplete = false
   const chips = [checksChip(current.context), current.completing ? { text: 'Completing…', tone: 'info' } : null].filter(chip => chip !== null)
   const head = header(
     { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language, chips },
     { refresh: () => (current.loading ? undefined : void load()), copyLink, copyBranch, openInAdo: () => openUrl(current.review?.pr.url) }
   )
   const parts: HTMLElement[] = [head]
-  if (current.review) parts.push(actionsBar({ review: current.review, busy: current.busy, confirmingReject: current.confirmingReject, armed: current.armed, alsoRun: current.walk.alsoRun, completeOpen: current.complete !== null, completing: current.completing }, actionHandlers))
+  if (current.review) parts.push(actionsBar({ review: current.review, busy: current.busy, confirmingReject: current.confirmingReject, confirmingCancelAutoComplete: current.confirmingCancelAutoComplete, armed: current.armed, alsoRun: current.walk.alsoRun, completeOpen: current.complete !== null, completing: current.completing }, actionHandlers))
   if (current.review && current.complete) parts.push(completeDialog(completeModel(current, current.complete), completeHandlers))
   if (current.banner) parts.push(bannerNode(current.banner.text, current.banner.tone, dismissBanner))
   if (current.review?.message) parts.push(el('p', 'note muted', current.review.message))
@@ -1203,7 +1225,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), complete: null, completing: false, confirmingReject: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), complete: null, completing: false, confirmingReject: false, confirmingCancelAutoComplete: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)
