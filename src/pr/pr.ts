@@ -21,9 +21,9 @@ import { canWrite, runCard, runWithSavedInstall, writerSent, type RunHandlers, t
 import { foldersOf } from './tree'
 import { createShareSheet } from './share-sheet'
 import { commentsSection, composer, GENERAL_SLOT, keepingFocus, lineSlot, threadSlot, type CommentTarget, type ThreadHandlers } from './threads-view'
-import { bannerNode, card, el, header, overview, sectionBar, type Tone } from './view'
+import { bannerNode, card, el, header, overview, sectionBar, type InlineEdit, type Tone } from './view'
 import { isViewed, toggleViewed } from './viewed'
-import { COMPLETE_DIALOG, COMPLETE_FIRST_FIELD, completeBlocked, completeDialog, draftOf, type CompleteDraft } from './writes-view'
+import { canEdit, COMPLETE_DIALOG, COMPLETE_FIRST_FIELD, completeBlocked, completeDialog, descriptionEditor, draftOf, editPencil, INLINE_EDITOR, titleEditor, type CompleteDraft, type EditField, type EditHandlers, type Edits } from './writes-view'
 import { IDLE } from '../shared/run'
 
 interface State {
@@ -64,6 +64,8 @@ interface State {
   completing: boolean
   confirmingReject: boolean
   confirmingCancelAutoComplete: boolean
+  /** The title and description editors, while open. */
+  edits: Edits
   armed: { message: string } | null
   resolvedOpen: boolean | null
   /** Work items whose details the user unfolded. */
@@ -428,16 +430,99 @@ function setDraft(draft: boolean): void {
   })
 }
 
-/** Runs one header action at a time per kind; its result shows as a note, and the pull request reads again. */
-async function act(current: State, kind: ActionKind, send: (ref: ReviewKey) => Promise<ReviewResult>): Promise<void> {
+/**
+ * Runs one header action at a time per kind; its result shows as a note, and the pull request reads again.
+ * `settle` sees the result first, while the tab still shows this pull request.
+ */
+async function act(current: State, kind: ActionKind, send: (ref: ReviewKey) => Promise<ReviewResult>, settle?: (result: ReviewResult) => void): Promise<void> {
   if (current.busy.has(kind)) return
   current.busy.add(kind)
   paint()
   const result = await send(current.ref).catch((error): ReviewResult => ({ ok: false, message: messageOf(error) }))
   current.busy.delete(kind)
   if (state !== current) return
+  settle?.(result)
   tell(result.message, !result.ok ? 'danger' : result.warn ? 'info' : 'success')
   await load()
+}
+
+const editHandlers: EditHandlers = {
+  start: field => {
+    const current = state
+    const review = current?.review
+    if (!current || !review || !canEdit(review)) return
+    if (!current.edits[field]) {
+      if (field === 'title') current.edits.title = { text: review.pr.title, busy: false }
+      else current.edits.description = { text: review.rawDescription, tab: 'write', busy: false }
+      paint()
+    }
+    if (field === 'description' && current.edits.description?.tab === 'preview') return focusAny('edit:description:preview')
+    focusAny(`edit:${field}:input`)
+    const typing = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+    if (typing?.dataset?.key === `edit:${field}:input`) typing.setSelectionRange?.(typing.value.length, typing.value.length)
+  },
+  change: (field, text) => {
+    const edit = state?.edits[field]
+    // Typing keeps its field; the editor reads the text from here on the next repaint.
+    if (edit && !edit.busy) edit.text = text
+  },
+  tab: tab => {
+    const edit = state?.edits.description
+    if (!edit || edit.tab === tab) return
+    edit.tab = tab
+    paint()
+  },
+  save: field => saveEdit(field),
+  cancel: field => {
+    const current = state
+    if (!current?.edits[field] || current.edits[field].busy) return
+    delete current.edits[field]
+    paint()
+    focusAny(`edit:${field}`)
+  }
+}
+
+function focusAny(key: string): void {
+  const selector = `[data-key="${key}"]`
+  ;(chrome.querySelector<HTMLElement>(selector) ?? body.querySelector<HTMLElement>(selector))?.focus()
+}
+
+function saveEdit(field: EditField): void {
+  const current = state
+  const edit = current?.edits[field]
+  if (!current || !edit || edit.busy || writing({ busy: current.busy, completing: current.completing })) return
+  edit.busy = true
+  const text = edit.text
+  void act(
+    current,
+    'edit',
+    ref => orca.plugin.request('reviews.edit', field === 'title' ? { ...ref, title: text } : { ...ref, description: text }, LONG_WAIT),
+    result => {
+      edit.busy = false
+      // A refusal keeps the editor and its text; the banner says why.
+      if (!result.ok || current.edits[field] !== edit) return
+      delete current.edits[field]
+      // Show the saved text until the reload lands, so the pencil never reopens on the old one.
+      const review = current.review
+      if (review) {
+        current.review = field === 'title' ? { ...review, pr: { ...review.pr, title: text.trim() } } : { ...review, rawDescription: text, description: text }
+      }
+      paint()
+      focusAny(`edit:${field}`)
+    }
+  )
+}
+
+/** The pencil for `field`, or its editor while open; nothing once the pull request is closed. */
+function inlineEdit(current: State, review: PrReview, field: EditField): InlineEdit {
+  if (field === 'title' && current.edits.title) return { editor: titleEditor(current.edits.title, otherWrite(current, current.edits.title.busy), editHandlers) }
+  if (field === 'description' && current.edits.description)
+    return { editor: descriptionEditor(current.edits.description, otherWrite(current, current.edits.description.busy), url => openUrl(url), editHandlers) }
+  return canEdit(review) ? { pencil: editPencil(field, editHandlers) } : {}
+}
+
+function otherWrite(current: State, busy: boolean): boolean {
+  return !busy && writing({ busy: current.busy, completing: current.completing })
 }
 
 function paint(): void {
@@ -448,9 +533,14 @@ function paint(): void {
   if (current.complete && current.review && !canComplete(current.review) && !current.busy.has('write')) current.complete = null
   if (current.review && !canCancelAutoComplete(current.review)) current.confirmingCancelAutoComplete = false
   if (current.review && votesOff(current.review)) current.confirmingReject = false
+  // Closed meanwhile: there is nothing left to edit.
+  if (current.review && !canEdit(current.review)) {
+    if (!current.edits.title?.busy) delete current.edits.title
+    if (!current.edits.description?.busy) delete current.edits.description
+  }
   const chips = [checksChip(current.context), current.completing ? { text: 'Completing…', tone: 'info' } : null].filter(chip => chip !== null)
   const head = header(
-    { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language, chips },
+    { prId: current.ref.prId, review: current.review, loading: current.loading, openable: orca.shell !== undefined, now: Date.now(), locale: navigator.language, chips, title: current.review ? inlineEdit(current, current.review, 'title') : undefined },
     { refresh: () => (current.loading ? undefined : void load()), copyLink, copyBranch, openInAdo: () => openUrl(current.review?.pr.url) }
   )
   const parts: HTMLElement[] = [head]
@@ -507,7 +597,7 @@ function sectionBody(review: PrReview, section: Exclude<Section, 'files'>): HTML
   if (current) fetchRun(current, review)
   const run = current ? runCard(current.run, runHandlers) : null
   const extra = [run, agent, actions, workItemsCard(context, parts), card('Add a comment', composer(GENERAL_SLOT, 'Comment on the pull request…', {}, handlers))]
-  return overview(review, url => openUrl(url), extra.filter(node => node !== null), [checksCard(context, parts)])
+  return overview(review, url => openUrl(url), extra.filter(node => node !== null), [checksCard(context, parts)], current ? inlineEdit(current, review, 'description') : {})
 }
 
 const customActionHandlers = actionHandlersOf(() => state?.actions ?? null)
@@ -1238,7 +1328,7 @@ async function load(): Promise<void> {
 function openRef(ref: ReviewKey): void {
   state?.actions?.dispose()
   state?.handback?.dispose()
-  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), complete: null, completing: false, confirmingReject: false, confirmingCancelAutoComplete: false, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
+  const next: State = { ref, review: null, loading: false, failure: null, section: 'overview', banner: null, recalled: true, filter: '', file: null, collapsed: new Set(), viewed: {}, mode: 'unified', expanded: new Map(), stats: null, statsFor: null, drafts: new Map(), writes: new Map(), composer: null, reveal: null, commentsVersion: 0, context: null, contextFor: null, commits: null, commitsFor: null, busy: new Set(), complete: null, completing: false, confirmingReject: false, confirmingCancelAutoComplete: false, edits: {}, armed: null, resolvedOpen: null, openItems: new Set(), run: { view: null, failure: null, status: IDLE, install: true, busy: false, writer: { busy: false, sent: null } }, runFor: null, walk: { read: null, busy: false, open: new Set(), saving: new Map(), current: null, seq: 0, alsoRun: alsoRunChoice }, walkFor: null, walkDiffs: new Map() }
   state = next
   shareSheet.close()
   if (armTimer !== null) clearTimeout(armTimer)
@@ -1288,8 +1378,8 @@ function onKey(event: KeyboardEvent): void {
     return
   }
   const target = event.target as HTMLElement | null
-  // The Complete dialog handles its own keys; letters typed there never move between files.
-  if (target?.closest?.(`.${COMPLETE_DIALOG}`)) return
+  // The Complete dialog and the inline editors handle their own keys; letters typed there never move between files.
+  if (target?.closest?.(`.${COMPLETE_DIALOG}`) || target?.closest?.(`.${INLINE_EDITOR}`)) return
   const typing = target?.closest?.('input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable="true"]') != null
   const action = keyAction({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, typing })
   const current = state

@@ -190,10 +190,13 @@ export function keepingFocus(scope: HTMLElement, redraw: () => void): void {
   const typing = tag === 'textarea' || tag === 'input' ? (active as HTMLTextAreaElement | HTMLInputElement) : null
   // Checkboxes and the like have no caret; their selectionStart is null.
   const selection = typing && typeof typing.selectionStart === 'number' && typeof typing.selectionEnd === 'number' ? [typing.selectionStart, typing.selectionEnd] : null
+  const scrolled = typing?.scrollTop ?? 0
   redraw()
   if (!key || typeof scope.querySelectorAll !== 'function') return
   const next = [...scope.querySelectorAll<HTMLElement>('[data-key]')].find(node => node.dataset.key === key)
   if (!next || next === active) return
   next.focus()
   if (selection) (next as HTMLTextAreaElement).setSelectionRange?.(selection[0]!, selection[1]!)
+  // A long text box keeps the part being typed in view.
+  if (scrolled > 0) next.scrollTop = scrolled
 }

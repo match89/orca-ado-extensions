@@ -48,6 +48,7 @@ function review(threads: ReviewThread[], threadCount: number, message?: string):
     key: { org: ORG, projectId: PROJECT, repoId: REPO, prId: 4110 },
     pr: toPrSummary(pr(), ORG),
     description: 'Fixes the open redirect.',
+    rawDescription: 'Fixes the open redirect.',
     myVote: 0,
     files: [{ path: '/src/auth/redirect.ts', originalPath: null, kind: 'edited' }],
     moreFiles: message !== undefined,

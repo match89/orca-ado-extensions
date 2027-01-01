@@ -1,6 +1,6 @@
 import { messageOf } from '../../src/shared/messages'
 import { MERGE_STRATEGY_LABELS, type AutoCompleteOptions } from '../../src/shared/prs'
-import type { CompleteInput, CompleteOptions, CompleteResult, ReviewKey, ReviewResult } from '../../src/shared/reviews'
+import { MAX_PR_DESCRIPTION, MAX_PR_TITLE, type CompleteInput, type CompleteOptions, type CompleteResult, type PrEdit, type ReviewKey, type ReviewResult } from '../../src/shared/reviews'
 import type { AdoHttp } from '../ado/http'
 import { branchName } from '../ado/pr-links'
 import { canBypassPolicy, updatePullRequest } from '../ado/pr-writes'
@@ -14,13 +14,20 @@ import {
   COMPLETE_NO_COMMIT,
   COMPLETED,
   COMPLETING,
+  DESCRIPTION_SAVED,
+  DESCRIPTION_TOO_LONG,
+  EDIT_NO_CHANGES,
+  EDIT_ONE_FIELD,
   MERGE_CONFLICTS,
   MERGE_FAILED,
   PR_ALREADY_DRAFT,
   PR_ALREADY_PUBLISHED,
   PR_MARKED_DRAFT,
   PR_PUBLISHED,
-  REVIEW_PR_CLOSED
+  REVIEW_PR_CLOSED,
+  TITLE_EMPTY,
+  TITLE_SAVED,
+  TITLE_TOO_LONG
 } from '../messages'
 import type { PrSettings } from '../prs/settings'
 import type { Reviews } from './service'
@@ -30,6 +37,7 @@ export interface ReviewWrites {
   complete(input: CompleteInput): Promise<CompleteResult>
   cancelAutoComplete(key: ReviewKey): Promise<ReviewResult>
   setDraft(input: ReviewKey & { draft: boolean }): Promise<ReviewResult>
+  edit(input: ReviewKey & PrEdit): Promise<ReviewResult>
 }
 
 export interface ReviewWritesDeps {
@@ -142,11 +150,32 @@ export function createReviewWrites({ http, reviews, settings, after, sleep = wai
     return { ok: true, message: draft ? PR_MARKED_DRAFT : PR_PUBLISHED }
   }
 
+  async function edit(input: ReviewKey & PrEdit): Promise<ReviewResult> {
+    const key = keyOf(input)
+    const title = typeof input.title === 'string' ? input.title.trim() : null
+    const description = typeof input.description === 'string' ? sameLines(input.description) : null
+    if ((title === null) === (description === null)) return { ok: false, message: EDIT_ONE_FIELD }
+    if (title === '') return { ok: false, message: TITLE_EMPTY }
+    if (title !== null && title.length > MAX_PR_TITLE) return { ok: false, message: TITLE_TOO_LONG }
+    if (description !== null && description.length > MAX_PR_DESCRIPTION) return { ok: false, message: DESCRIPTION_TOO_LONG }
+    const raw = await reviews.pullRequest(key)
+    if (raw.status !== 'active') return { ok: false, message: REVIEW_PR_CLOSED }
+    const before = title !== null ? raw.title : raw.description
+    if ((title ?? description) === sameLines(typeof before === 'string' ? before : '')) return { ok: true, message: EDIT_NO_CHANGES }
+    try {
+      await updatePullRequest(http, key.org, key, title !== null ? { title } : { description })
+    } finally {
+      after(key.org)
+    }
+    return { ok: true, message: title !== null ? TITLE_SAVED : DESCRIPTION_SAVED }
+  }
+
   return {
     completeOptions,
     complete: input => serial(input, () => attempt(() => complete(input), message => refused(message))),
     cancelAutoComplete: input => serial(input, () => attempt(() => cancelAutoComplete(input), message => ({ ok: false, message }))),
-    setDraft: input => serial(input, () => attempt(() => setDraft(input), message => ({ ok: false, message })))
+    setDraft: input => serial(input, () => attempt(() => setDraft(input), message => ({ ok: false, message }))),
+    edit: input => serial(input, () => attempt(() => edit(input), message => ({ ok: false, message })))
   }
 }
 
@@ -158,6 +187,11 @@ function outcomeOf(raw: RawPullRequest | null | undefined): CompleteResult | nul
   if (raw.mergeStatus === 'conflicts') return refused(failure ?? MERGE_CONFLICTS)
   if (raw.mergeStatus === 'failure' || raw.mergeStatus === 'rejectedByPolicy') return refused(failure ?? MERGE_FAILED)
   return null
+}
+
+/** Text boxes hand back \n line ends; Azure DevOps may keep \r\n, which is the same text. */
+function sameLines(text: string): string {
+  return text.replace(/\r\n?/g, '\n')
 }
 
 function keyOf(input: ReviewKey): ReviewKey {

@@ -49,6 +49,7 @@ export function reviewOf(over: Partial<PrReview> = {}): PrReview {
       reviewers: [reviewerOf('Alex Contoso', 0, { id: 'u-contoso' }), reviewerOf('Dennis Ritchie', 10, { isRequired: true })]
     }),
     description: 'Fixes the open redirect reported in #1211.\n\n- Decode the target once before checking it.\n- Refuse protocol-relative targets.',
+    rawDescription: 'Fixes the open redirect reported in #1211.\n\n- Decode the target once before checking it.\n- Refuse protocol-relative targets.',
     myVote: 0,
     files: [
       { path: '/src/auth/redirect.ts', originalPath: null, kind: 'edited' },

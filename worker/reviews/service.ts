@@ -265,6 +265,7 @@ export function createReviews(deps: ReviewsDeps): Reviews {
           key,
           pr,
           description: panelMarkdown(textOr(raw.description, ''), { maxBytes: MAX_DESCRIPTION_BYTES, resolve: () => pr.url, people }),
+          rawDescription: textOr(raw.description, ''),
           myVote: pr.reviewers.find(reviewer => sameId(reviewer.id, me))?.vote ?? 0,
           files: changes.files.map(changedFile),
           moreFiles: changes.more,

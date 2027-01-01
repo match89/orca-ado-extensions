@@ -1,7 +1,21 @@
 import { assert, test } from 'orca/testing'
 import { find, findAll, fire, textOf, withFakeDom, type FakeNode } from '../board/fake-dom'
 import type { CompleteOptions } from '../shared/reviews'
-import { completeDialog, draftOf, type CompleteDraft, type CompleteHandlers, type CompleteModel } from './writes-view'
+import { reviewOf } from './fixtures'
+import { header, overview } from './view'
+import {
+  canEdit,
+  completeDialog,
+  descriptionEditor,
+  draftOf,
+  editPencil,
+  titleEditor,
+  type CompleteDraft,
+  type CompleteHandlers,
+  type CompleteModel,
+  type DescriptionEdit,
+  type EditHandlers
+} from './writes-view'
 
 const fake = (node: HTMLElement) => node as unknown as FakeNode
 const byKey = (root: FakeNode, key: string) => find(root, node => node.dataset.key === key)
@@ -132,4 +146,127 @@ test('another write on the pull request holds Complete and says why', () =>
     assert.equal(go.title, 'Wait for the other change to this pull request to finish.')
     fire(go, 'click')
     assert.deepEqual(calls, [])
+  }))
+
+function editHandlers() {
+  const calls: string[] = []
+  const handlers: EditHandlers = {
+    start: field => calls.push(`start:${field}`),
+    change: (field, text) => calls.push(`change:${field}:${text}`),
+    tab: tab => calls.push(`tab:${tab}`),
+    save: field => calls.push(`save:${field}`),
+    cancel: field => calls.push(`cancel:${field}`)
+  }
+  return { calls, handlers }
+}
+
+const keyDown = (node: FakeNode, key: string, init: { ctrlKey?: boolean; metaKey?: boolean } = {}) => fire(node, 'keydown', { key, ...init })
+
+test('pencils show on active pull requests, drafts included, beside the title and in the description card', () =>
+  withFakeDom(() => {
+    assert.deepEqual([canEdit(reviewOf()), canEdit(reviewOf({ pr: { ...reviewOf().pr, isDraft: true } }))], [true, true])
+    assert.deepEqual(['completed', 'abandoned'].map(status => canEdit(reviewOf({ pr: { ...reviewOf().pr, status: status as 'completed' } }))), [false, false])
+    const { calls, handlers } = editHandlers()
+    const head = fake(header({ prId: 4110, review: reviewOf(), loading: false, openable: true, now: 0, locale: 'en', title: { pencil: editPencil('title', handlers) } }, { refresh() {}, copyLink() {}, copyBranch() {}, openInAdo() {} }))
+    const pencil = byKey(head, 'edit:title')!
+    assert.deepEqual([pencil.parent!.className, pencil.attributes.get('aria-label')], ['head-title', 'Edit title'])
+    const view = fake(overview(reviewOf(), () => {}, [], [], { pencil: editPencil('description', handlers) }))
+    const described = byKey(view, 'edit:description')!
+    assert.deepEqual([described.parent!.className, textOf(described.parent!), described.attributes.get('aria-label')], ['card-head', 'Description', 'Edit description'])
+    fire(pencil, 'click')
+    fire(described, 'click')
+    assert.deepEqual(calls, ['start:title', 'start:description'])
+  }))
+
+test('the title editor stands in for the title, prefilled, and Enter or Ctrl/Cmd+Enter saves while Esc cancels', () =>
+  withFakeDom(() => {
+    const { calls, handlers } = editHandlers()
+    const head = fake(header({ prId: 4110, review: reviewOf(), loading: false, openable: true, now: 0, locale: 'en', title: { editor: titleEditor({ text: 'Harden it', busy: false }, false, handlers) } }, { refresh() {}, copyLink() {}, copyBranch() {}, openInAdo() {} }))
+    assert.equal(find(head, node => node.tagName === 'h1'), undefined)
+    assert.deepEqual(keysOf(head).slice(0, 3), ['edit:title:input', 'edit:title:save', 'edit:title:cancel'])
+    const input = byKey(head, 'edit:title:input')!
+    assert.equal(input.value, 'Harden it')
+    input.value = 'Harden it twice'
+    fire(input, 'input')
+    const enter = keyDown(input, 'Enter')
+    assert.ok(enter.defaultPrevented && enter.propagationStopped)
+    keyDown(input, 'Enter', { metaKey: true })
+    keyDown(byKey(head, 'edit:title:cancel')!, 'Enter', { ctrlKey: true })
+    // Plain Enter on Cancel presses Cancel, not Save.
+    keyDown(byKey(head, 'edit:title:cancel')!, 'Enter')
+    keyDown(input, 'Escape')
+    fire(byKey(head, 'edit:title:save')!, 'click')
+    fire(byKey(head, 'edit:title:cancel')!, 'click')
+    assert.deepEqual(calls, ['change:title:Harden it twice', 'save:title', 'save:title', 'save:title', 'cancel:title', 'save:title', 'cancel:title'])
+  }))
+
+test('while saving, or while another write runs, Save is held and says why; typing stays possible only in the latter', () =>
+  withFakeDom(() => {
+    const busy = editHandlers()
+    const saving = fake(titleEditor({ text: 'Harden it', busy: true }, false, busy.handlers))
+    const save = byKey(saving, 'edit:title:save')!
+    assert.deepEqual([textOf(save), save.attributes.get('aria-disabled'), byKey(saving, 'edit:title:cancel')!.attributes.get('aria-disabled'), byKey(saving, 'edit:title:input')!.readOnly], ['Saving…', 'true', 'true', true])
+    fire(save, 'click')
+    keyDown(byKey(saving, 'edit:title:input')!, 'Enter')
+    keyDown(byKey(saving, 'edit:title:input')!, 'Escape')
+    fire(byKey(saving, 'edit:title:cancel')!, 'click')
+    assert.deepEqual(busy.calls, [])
+
+    const other = editHandlers()
+    const gated = fake(descriptionEditor({ text: 'Body', tab: 'write', busy: false }, true, () => {}, other.handlers))
+    const held = byKey(gated, 'edit:description:save')!
+    assert.deepEqual([held.attributes.get('aria-disabled'), held.title, byKey(gated, 'edit:description:input')!.readOnly], ['true', 'Wait for the other change to this pull request to finish.', false])
+    keyDown(byKey(gated, 'edit:description:input')!, 'Enter', { ctrlKey: true })
+    fire(byKey(gated, 'edit:description:cancel')!, 'click')
+    assert.deepEqual(other.calls, ['cancel:description'])
+  }))
+
+test('the description editor has Write and Preview tabs; Write is a prefilled textarea, Preview renders the draft', () =>
+  withFakeDom(() => {
+    const { calls, handlers } = editHandlers()
+    const draw = (over: Partial<DescriptionEdit> = {}) =>
+      fake(descriptionEditor({ text: 'Fixes **the** redirect.\n\n- one', tab: 'write', busy: false, ...over }, false, () => {}, handlers))
+    const write = draw()
+    const tabs = findAll(write, node => node.attributes.get('role') === 'tab')
+    assert.deepEqual(tabs.map(tab => [tab.dataset.key, textOf(tab), tab.attributes.get('aria-selected')]), [
+      ['edit:description:write', 'Write', 'true'],
+      ['edit:description:preview', 'Preview', 'false']
+    ])
+    assert.equal(tabs[0].parent!.attributes.get('role'), 'tablist')
+    const area = byKey(write, 'edit:description:input')!
+    assert.deepEqual([area.tagName, area.value, (area as unknown as { rows: number }).rows], ['textarea', 'Fixes **the** redirect.\n\n- one', 10])
+    fire(tabs[1], 'click')
+    keyDown(area, 'Enter')
+    keyDown(area, 'Enter', { ctrlKey: true })
+    keyDown(tabs[0], 'Escape')
+    assert.deepEqual(calls, ['tab:preview', 'save:description', 'cancel:description'])
+
+    const preview = draw({ tab: 'preview' })
+    assert.equal(byKey(preview, 'edit:description:input'), undefined)
+    assert.ok(find(preview, node => node.tagName === 'strong' && textOf(node) === 'the'))
+    assert.ok(find(preview, node => node.tagName === 'li' && textOf(node) === 'one'))
+    assert.ok(textOf(draw({ tab: 'preview', text: '  ' })).includes('Nothing to preview.'))
+  }))
+
+test('the editors replace the description in its card and the title in the header', () =>
+  withFakeDom(() => {
+    const { handlers } = editHandlers()
+    const view = fake(overview(reviewOf(), () => {}, [], [], { editor: descriptionEditor({ text: 'Raw', tab: 'write', busy: false }, false, () => {}, handlers), pencil: editPencil('description', handlers) }))
+    assert.equal(byKey(view, 'edit:description'), undefined)
+    assert.ok(!textOf(view).includes('Fixes the open redirect'))
+    assert.equal(byKey(view, 'edit:description:input')!.value, 'Raw')
+  }))
+
+test('a counter shows near the limit and marks text over it', () =>
+  withFakeDom(() => {
+    const { handlers } = editHandlers()
+    const counter = (node: FakeNode) => find(node, item => item.className.startsWith('edit-counter'))!
+    const short = fake(descriptionEditor({ text: 'x'.repeat(3599), tab: 'write', busy: false }, false, () => {}, handlers))
+    assert.equal(counter(short).hidden, true)
+    const area = byKey(short, 'edit:description:input')!
+    area.value = 'x'.repeat(4001)
+    fire(area, 'input')
+    assert.deepEqual([counter(short).hidden, textOf(counter(short)), counter(short).className], [false, '4,001 / 4,000', 'edit-counter over'])
+    const near = fake(titleEditor({ text: 'x'.repeat(360), busy: false }, false, handlers))
+    assert.deepEqual([counter(near).hidden, textOf(counter(near))], [false, '360 / 400'])
   }))

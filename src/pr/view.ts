@@ -26,6 +26,14 @@ export interface HeaderModel {
   locale: string
   /** Chips worked out apart from the pull request, such as the checks. */
   chips?: readonly { text: string; tone: string }[]
+  /** The title's pencil, or the editor that stands in for the title while it is edited. */
+  title?: InlineEdit
+}
+
+/** An inline editor's parts: the pencil that opens it, or the editor while open. */
+export interface InlineEdit {
+  pencil?: HTMLElement | null
+  editor?: HTMLElement | null
 }
 
 const APPROVING_VOTE = 5
@@ -67,7 +75,9 @@ export function header(model: HeaderModel, actions: HeaderActions): HTMLElement 
   const node = el('header', 'head')
   const main = el('div', 'head-main')
   const titleRow = el('div', 'head-title')
-  titleRow.append(el('span', 'pr-id', `!${model.prId}`), el('h1', 'title', review?.pr.title ?? 'Pull request'))
+  titleRow.append(el('span', 'pr-id', `!${model.prId}`))
+  if (model.title?.editor) titleRow.append(model.title.editor)
+  else titleRow.append(el('h1', 'title', review?.pr.title ?? 'Pull request'), ...(model.title?.pencil ? [model.title.pencil] : []))
   main.append(titleRow)
   if (review) {
     const { pr } = review
@@ -149,25 +159,42 @@ function reviewerRow(reviewer: PrReviewer): HTMLElement {
   return row
 }
 
+/** A card whose title row also holds `tools`, such as a pencil. */
+export function cardWithTools(title: string, tools: readonly HTMLElement[], ...children: (Node | string)[]): HTMLElement {
+  if (tools.length === 0) return card(title, ...children)
+  const node = el('section', 'card')
+  const head = el('div', 'card-head')
+  head.append(el('h2', 'card-title', title), ...tools)
+  node.append(head, ...children)
+  return node
+}
+
 export function card(title: string, ...children: (Node | string)[]): HTMLElement {
   const node = el('section', 'card')
   node.append(el('h2', 'card-title', title), ...children)
   return node
 }
 
-/** The description and reviewers, with `extra` cards under the description and `aside` cards under the reviewers. */
-export function overview(review: PrReview, open: (url: string) => void, extra: readonly HTMLElement[] = [], aside: readonly HTMLElement[] = []): HTMLElement {
+/**
+ * The description and reviewers, with `extra` cards under the description and `aside` cards under the reviewers;
+ * `edit` puts a pencil in the description's title row, or its editor in place of the description.
+ */
+export function overview(review: PrReview, open: (url: string) => void, extra: readonly HTMLElement[] = [], aside: readonly HTMLElement[] = [], edit: InlineEdit = {}): HTMLElement {
   const node = el('div', 'overview')
-  const description = el('div', 'rich')
-  if (review.description.trim() === '') description.append(el('p', 'muted', 'No description.'))
-  else description.append(renderRich(review.description, open))
+  let description: HTMLElement
+  if (edit.editor) description = edit.editor
+  else {
+    description = el('div', 'rich')
+    if (review.description.trim() === '') description.append(el('p', 'muted', 'No description.'))
+    else description.append(renderRich(review.description, open))
+  }
   const list = el('ul', 'reviewers')
   const reviewers = orderedReviewers(review.pr.reviewers)
   list.append(...reviewers.slice(0, MAX_REVIEWERS).map(reviewerRow))
   const side = card('Reviewers', reviewers.length === 0 ? el('p', 'muted', 'No reviewers yet.') : list)
   if (reviewers.length > MAX_REVIEWERS) side.append(el('p', 'muted small', `Showing ${MAX_REVIEWERS} of ${reviewers.length} reviewers.`))
   const main = el('div', 'overview-main')
-  main.append(card('Description', description), ...extra)
+  main.append(cardWithTools('Description', !edit.editor && edit.pencil ? [edit.pencil] : [], description), ...extra)
   const column = el('div', 'overview-side')
   column.append(side, ...aside)
   node.append(main, column)

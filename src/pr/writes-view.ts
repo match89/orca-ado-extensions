@@ -1,5 +1,7 @@
+import { icon } from '../board/icons'
+import { renderRich } from '../board/rich-text'
 import { MERGE_STRATEGY_LABELS, type AutoCompleteOptions, type MergeStrategy } from '../shared/prs'
-import type { CompleteOptions } from '../shared/reviews'
+import { MAX_PR_DESCRIPTION, MAX_PR_TITLE, type CompleteOptions } from '../shared/reviews'
 import type { Loaded } from './context-view'
 import { button, el } from './view'
 
@@ -161,4 +163,161 @@ function check(label: string, key: string, checked: boolean, busy: boolean, chan
   })
   wrap.append(box, el('span', '', label))
   return wrap
+}
+
+export type EditField = 'title' | 'description'
+export type DescriptionTab = 'write' | 'preview'
+
+export interface TitleEdit {
+  text: string
+  busy: boolean
+}
+
+export interface DescriptionEdit {
+  text: string
+  tab: DescriptionTab
+  busy: boolean
+}
+
+/** The open inline editors; their text lives here so a repaint keeps it. */
+export interface Edits {
+  title?: TitleEdit
+  description?: DescriptionEdit
+}
+
+export interface EditHandlers {
+  start(field: EditField): void
+  change(field: EditField, text: string): void
+  tab(tab: DescriptionTab): void
+  save(field: EditField): void
+  cancel(field: EditField): void
+}
+
+/** The class on both inline editors; the tab's shortcuts leave keys typed inside them alone. */
+export const INLINE_EDITOR = 'inline-edit'
+const LIMITS: Record<EditField, number> = { title: MAX_PR_TITLE, description: MAX_PR_DESCRIPTION }
+/** The counter shows from this share of the limit on. */
+const COUNTER_FROM = 0.9
+
+/** Anyone may edit the title and description of an active pull request, drafts included. */
+export function canEdit(review: { pr: { status: string } }): boolean {
+  return review.pr.status === 'active'
+}
+
+export function editPencil(field: EditField, handlers: EditHandlers): HTMLButtonElement {
+  const node = button('', () => handlers.start(field), 'icon-button edit-pencil')
+  const label = `Edit ${field}`
+  node.dataset.key = `edit:${field}`
+  node.setAttribute('aria-label', label)
+  node.title = label
+  node.append(icon('pencil'))
+  return node
+}
+
+/** Why Save can't be pressed yet, or null when it can. */
+export function saveBlocked(busy: boolean, otherWrite: boolean): string | null {
+  if (busy) return 'Saving…'
+  if (otherWrite) return 'Wait for the other change to this pull request to finish.'
+  return null
+}
+
+export function titleEditor(edit: TitleEdit, otherWrite: boolean, handlers: EditHandlers): HTMLElement {
+  const node = el('div', `${INLINE_EDITOR} title-edit`)
+  const input = el('input', 'input title-input')
+  input.type = 'text'
+  input.dataset.key = 'edit:title:input'
+  input.setAttribute('aria-label', 'Title')
+  input.value = edit.text
+  input.readOnly = edit.busy
+  const counter = counterOf('title', edit.text)
+  input.addEventListener('input', () => {
+    handlers.change('title', input.value)
+    showCount(counter, 'title', input.value)
+  })
+  node.append(input, counter, editorButtons('title', edit.busy, otherWrite, handlers, 'Enter saves · Esc cancels'))
+  onEditorKeys(node, 'title', edit.busy, otherWrite, handlers, input)
+  return node
+}
+
+export function descriptionEditor(edit: DescriptionEdit, otherWrite: boolean, open: (url: string) => void, handlers: EditHandlers): HTMLElement {
+  const node = el('div', `${INLINE_EDITOR} description-edit`)
+  const tabs = el('div', 'edit-tabs')
+  tabs.setAttribute('role', 'tablist')
+  tabs.setAttribute('aria-label', 'Description')
+  for (const [tab, label] of [['write', 'Write'], ['preview', 'Preview']] as const) {
+    const each = button(label, () => handlers.tab(tab), 'section-tab edit-tab')
+    each.dataset.key = `edit:description:${tab}`
+    each.setAttribute('role', 'tab')
+    each.setAttribute('aria-selected', String(edit.tab === tab))
+    tabs.append(each)
+  }
+  node.append(tabs)
+  if (edit.tab === 'write') {
+    const area = el('textarea', 'input description-input')
+    area.dataset.key = 'edit:description:input'
+    area.setAttribute('aria-label', 'Description (Markdown)')
+    area.rows = 10
+    area.value = edit.text
+    area.readOnly = edit.busy
+    const counter = counterOf('description', edit.text)
+    area.addEventListener('input', () => {
+      handlers.change('description', area.value)
+      showCount(counter, 'description', area.value)
+    })
+    node.append(area, counter)
+  } else {
+    const preview = el('div', 'rich description-preview')
+    if (edit.text.trim() === '') preview.append(el('p', 'muted', 'Nothing to preview.'))
+    else preview.append(renderRich(edit.text, open))
+    node.append(preview, counterOf('description', edit.text))
+  }
+  node.append(editorButtons('description', edit.busy, otherWrite, handlers, 'Markdown · Ctrl/Cmd+Enter saves · Esc cancels'))
+  onEditorKeys(node, 'description', edit.busy, otherWrite, handlers, null)
+  return node
+}
+
+function editorButtons(field: EditField, busy: boolean, otherWrite: boolean, handlers: EditHandlers, hint: string): HTMLElement {
+  const blocked = saveBlocked(busy, otherWrite)
+  const save = button(busy ? 'Saving…' : 'Save', () => {
+    if (blocked === null) handlers.save(field)
+  }, 'button small')
+  save.dataset.key = `edit:${field}:save`
+  if (blocked !== null) {
+    save.setAttribute('aria-disabled', 'true')
+    save.title = blocked
+  }
+  const cancel = button('Cancel', () => {
+    if (!busy) handlers.cancel(field)
+  }, 'button secondary small')
+  cancel.dataset.key = `edit:${field}:cancel`
+  if (busy) cancel.setAttribute('aria-disabled', 'true')
+  return row(save, cancel, el('span', 'muted small', hint))
+}
+
+/** Esc cancels and Ctrl/Cmd+Enter saves anywhere in the editor; plain Enter saves only in `enterSaves`. */
+function onEditorKeys(node: HTMLElement, field: EditField, busy: boolean, otherWrite: boolean, handlers: EditHandlers, enterSaves: HTMLElement | null): void {
+  node.addEventListener('keydown', event => {
+    if (event.isComposing) return
+    const saving = event.key === 'Enter' && (event.ctrlKey || event.metaKey || (enterSaves !== null && event.target === enterSaves && !event.shiftKey && !event.altKey))
+    if (event.key !== 'Escape' && !saving) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.key === 'Escape') {
+      if (!busy) handlers.cancel(field)
+    } else if (saveBlocked(busy, otherWrite) === null) handlers.save(field)
+  })
+}
+
+function counterOf(field: EditField, text: string): HTMLElement {
+  const node = el('span', 'edit-counter')
+  node.setAttribute('aria-live', 'polite')
+  showCount(node, field, text)
+  return node
+}
+
+function showCount(node: HTMLElement, field: EditField, text: string): void {
+  const limit = LIMITS[field]
+  node.hidden = text.length < limit * COUNTER_FROM
+  node.classList.toggle('over', text.length > limit)
+  node.textContent = `${text.length.toLocaleString('en-US')} / ${limit.toLocaleString('en-US')}`
 }

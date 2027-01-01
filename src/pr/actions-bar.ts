@@ -2,8 +2,8 @@ import type { PrReview, VoteChoice } from '../shared/reviews'
 import { button, el } from './view'
 import { alsoRunCheck } from './walkthrough-view'
 
-/** `write` is the pull request write running now, such as Complete; one at a time. */
-export type ActionKind = 'vote' | 'autoComplete' | 'cancelAutoComplete' | 'draft' | 'checkout' | 'write'
+/** `write` is the pull request write running now, such as Complete; one at a time. `edit` saves the title or description. */
+export type ActionKind = 'vote' | 'autoComplete' | 'cancelAutoComplete' | 'draft' | 'checkout' | 'write' | 'edit'
 
 export interface ActionsModel {
   review: PrReview
@@ -77,7 +77,7 @@ export function canComplete(review: PrReview): boolean {
 
 /** True while a pull request write runs or Azure DevOps is still completing, so no other write starts. */
 export function writing(model: Pick<ActionsModel, 'busy' | 'completing'>): boolean {
-  return model.busy.has('write') || model.busy.has('autoComplete') || model.busy.has('cancelAutoComplete') || model.busy.has('draft') || model.completing === true
+  return model.busy.has('write') || model.busy.has('autoComplete') || model.busy.has('cancelAutoComplete') || model.busy.has('draft') || model.busy.has('edit') || model.completing === true
 }
 
 export function actionsBar(model: ActionsModel, handlers: ActionsHandlers): HTMLElement {

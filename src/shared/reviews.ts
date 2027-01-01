@@ -88,6 +88,8 @@ export interface PrReview {
   key: ReviewKey
   pr: PrSummary
   description: string
+  /** The description as Azure DevOps keeps it, unprocessed; the description editor starts from it. */
+  rawDescription: string
   myVote: number
   files: ChangedFile[]
   moreFiles: boolean
@@ -155,6 +157,13 @@ export type CompleteInput = ReviewKey &
     message: string
     bypass?: { reason: string }
   }
+
+/** Azure DevOps' limits on a pull request's title and description, in characters. */
+export const MAX_PR_TITLE = 400
+export const MAX_PR_DESCRIPTION = 4000
+
+/** One field to change: the title or the description. */
+export type PrEdit = { title: string; description?: never } | { description: string; title?: never }
 
 export interface CompleteResult extends ReviewResult {
   outcome: 'completed' | 'pending' | 'refused'

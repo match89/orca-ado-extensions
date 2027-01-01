@@ -228,6 +228,22 @@
       .button.danger { background: var(--orca-destructive); color: var(--orca-destructive-foreground, #fff); border-color: var(--orca-destructive); }
       .more-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .armed { display: inline-flex; align-items: center; gap: 8px; }
+      .edit-pencil { align-self: center; padding: 3px; color: var(--orca-muted-foreground); opacity: 0.45; }
+      .edit-pencil svg { width: 13px; height: 13px; }
+      .head-title:hover .edit-pencil, .card:hover .edit-pencil, .edit-pencil:hover, .edit-pencil:focus-visible { opacity: 1; color: var(--orca-foreground); }
+      .edit-pencil:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+      .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+      .card-head .card-title { margin: 0; }
+      .inline-edit { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+      .inline-edit .input { width: 100%; padding: 5px 8px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); background: var(--orca-background); color: inherit; font: inherit; font-size: 12.5px; }
+      .inline-edit .input:focus { outline: 2px solid var(--orca-ring); outline-offset: -1px; }
+      .inline-edit .title-input { font-size: 16px; font-weight: 600; }
+      .inline-edit .description-input { resize: vertical; min-height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; }
+      .edit-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--orca-border); }
+      .edit-tab { padding: 4px 8px 5px; font-size: 12px; }
+      .description-preview { min-height: 120px; padding: 6px 2px; }
+      .edit-counter { align-self: flex-end; font-size: 11px; color: var(--orca-muted-foreground); }
+      .edit-counter.over { color: var(--orca-destructive); font-weight: 600; }
       .complete-dialog { display: flex; flex-direction: column; gap: 8px; margin: 8px 20px; max-width: 560px; border-left: 3px solid var(--orca-ring); }
       .complete-dialog .card-title { margin: 0; }
       .complete-dialog p { margin: 0; }

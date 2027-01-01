@@ -55,7 +55,7 @@ function harness(reads: readonly Record<string, unknown>[] = [{ status: 'complet
   const later = [...reads]
   ado.on(isPrPatch, () => json(200, { ...structuredClone(ado.review.pr), status: 'active', mergeStatus: 'queued' }))
   ado.on(isPermission, () => json(200, { count: 1, value: [false] }))
-  return { ado, writes, refreshed, slept }
+  return { ado, writes, reviews, refreshed, slept }
 }
 
 test('completeOptions offers the auto-complete settings, the default message and the bypass only when allowed', async () => {
@@ -262,4 +262,56 @@ test('setDraft waits for a running cancel auto-complete, then reads the pull req
   assert.deepEqual(await canceling, { ok: true, message: 'Auto-complete canceled.' })
   assert.deepEqual(await drafting, { ok: true, message: 'Already a draft.' })
   assert.equal(writesIn(ado.calls).length, 1)
+})
+
+test('edit changes only the title, trimmed, or only the description, and says which was saved', async () => {
+  const title = harness()
+  assert.deepEqual(await title.writes.edit({ ...KEY, title: '  Harden the login redirect for good  ' }), { ok: true, message: 'Title saved.' })
+  assert.deepEqual(writesIn(title.ado.calls).map(call => call.body), [{ title: 'Harden the login redirect for good' }])
+  assert.deepEqual(title.refreshed, [ORG])
+
+  const description = harness()
+  assert.deepEqual(await description.writes.edit({ ...KEY, description: '  Now with **tests**.\n' }), { ok: true, message: 'Description saved.' })
+  assert.deepEqual(writesIn(description.ado.calls).map(call => call.body), [{ description: '  Now with **tests**.\n' }])
+  assert.deepEqual(description.refreshed, [ORG])
+})
+
+test('edit refuses an empty or too long title, a too long description, both or neither field, and a closed pull request', async () => {
+  const cases: [Record<string, unknown> | ((h: ReturnType<typeof harness>) => void), string][] = [
+    [{ title: '   ' }, "The title can't be empty."],
+    [{ title: 'x'.repeat(401) }, 'Keep the title to 400 characters or fewer.'],
+    [{ description: 'x'.repeat(4001) }, 'Keep the description to 4,000 characters or fewer.'],
+    [{ title: 'A', description: 'B' }, 'Change either the title or the description.'],
+    [{}, 'Change either the title or the description.'],
+    [h => (h.ado.review.pr!.status = 'abandoned'), 'This pull request is no longer active.']
+  ]
+  for (const [change, message] of cases) {
+    const h = harness()
+    const input = typeof change === 'function' ? (change(h), { ...KEY, title: 'New title' }) : { ...KEY, ...change }
+    assert.deepEqual(await h.writes.edit(input as never), { ok: false, message }, message)
+    assert.deepEqual([writesIn(h.ado.calls), h.refreshed], [[], []], message)
+  }
+  const longest = harness()
+  assert.equal((await longest.writes.edit({ ...KEY, title: 'x'.repeat(400) })).ok, true)
+  assert.equal((await longest.writes.edit({ ...KEY, description: 'x'.repeat(4000) })).ok, true)
+})
+
+test('edit says there is nothing to save when the field matches Azure DevOps, mentions, links and line ends included', async () => {
+  const { ado, writes, reviews, refreshed } = harness()
+  ado.review.pr!.description = 'Thanks @<9d1c2b3a-4444-4e5f-8a6b-7c8d9e0f1a2b>!\r\n\r\nSee [the notes](/docs/notes.md) and ![shot](../img/a.png).'
+  const review = await reviews.open(KEY)
+  assert.equal(review.rawDescription, ado.review.pr!.description)
+  assert.notEqual(review.description, review.rawDescription)
+  // A text box hands the description back with \n line ends.
+  const typed = review.rawDescription.replace(/\r\n/g, '\n')
+  assert.deepEqual(await writes.edit({ ...KEY, description: typed }), { ok: true, message: 'No changes to save.' })
+  assert.deepEqual(await writes.edit({ ...KEY, title: ` ${ado.review.pr!.title} ` }), { ok: true, message: 'No changes to save.' })
+  assert.deepEqual([writesIn(ado.calls), refreshed], [[], []])
+})
+
+test("edit passes on Azure DevOps' refusal and still refreshes the list", async () => {
+  const { ado, writes, refreshed } = harness()
+  ado.on(isPrPatch, () => json(403, { message: 'TF401027: You need the Git Contribute permission.' }))
+  assert.deepEqual(await writes.edit({ ...KEY, title: 'New title' }), { ok: false, message: 'TF401027: You need the Git Contribute permission.' })
+  assert.deepEqual(refreshed, [ORG])
 })

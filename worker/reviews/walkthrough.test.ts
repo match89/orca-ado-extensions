@@ -67,7 +67,7 @@ async function walkthroughsIn(dir: string, over: Over) {
     handbacks,
     store,
     pullRequest: async () => ({ ...RAW, lastMergeSourceCommit: { commitId: commit } }),
-    review: async key => ({ key, pr: toPrSummary(RAW, 'contoso'), description: 'Fixes it.', myVote: 0, files: [], moreFiles: false, threads: [], threadCount: 0, sourceCommit: null, loadedAt: 1 }),
+    review: async key => ({ key, pr: toPrSummary(RAW, 'contoso'), description: 'Fixes it.', rawDescription: 'Fixes it.', myVote: 0, files: [], moreFiles: false, threads: [], threadCount: 0, sourceCommit: null, loadedAt: 1 }),
     fileDiff: async () => { throw new Error('no files') },
     commits: async () => ({ commits: [{ id: 'new2' }, { id: 'new1' }, { id: MADE.toLowerCase() }] }) as any,
     checkout: async () => ({ result: { status: 'opened', message: 'Opened web-app.' }, workspace }),
